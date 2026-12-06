@@ -63,6 +63,10 @@
   #status{font-family:ui-monospace,monospace;font-size:11px;color:var(--muted);margin-top:12px;min-height:15px;line-height:1.4}
   #resetBtn{margin-top:12px;width:100%}
 
+  .tools{display:flex;gap:4px;margin-top:4px}
+  .tools button{flex:1;padding:4px 4px;font-size:11px}
+  .tools button.active{border-color:var(--straw);background:rgba(242,230,166,0.18)}
+
   #hints{
     position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:10;
     font-size:11px;color:var(--muted);letter-spacing:0.5px;
@@ -92,11 +96,20 @@
     <label>height <span class="val" id="heightVal">60</span></label>
     <input type="range" id="heightSlider" min="10" max="160" step="5" value="60">
   </div>
+  <div class="row">
+    <label>objects <span class="val" id="objVal">0</span></label>
+    <div class="tools">
+      <button type="button" data-tool="tree">tree</button>
+      <button type="button" data-tool="cube">cube</button>
+      <button type="button" data-tool="marker">marker</button>
+      <button type="button" data-tool="erase">erase</button>
+    </div>
+  </div>
   <button id="resetBtn" type="button">reset view</button>
   <div id="status"></div>
 </div>
 
-<div id="hints">drag to pan · scroll to zoom · drop an image anywhere</div>
+<div id="hints">click to place · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
 
 <div id="legend">
   <span>high</span>
@@ -124,6 +137,8 @@ let imageSrc = null;    // Image or canvas to re-sample from
 let dims = null;        // source image dims [w, h]
 let label = 'demo terrain';
 let dirty = true;
+let objects = [];       // {i, j, type}
+let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase'
 
 const canvas = document.getElementById('terrain');
 const ctx = canvas.getContext('2d');
@@ -191,6 +206,8 @@ function render(){
   ctx.strokeStyle = 'rgba(242,230,166,0.85)';
   ctx.lineWidth = 2;
   ctx.stroke(boundary);
+
+  drawObjects();
 }
 
 // ---------- heightmap ----------
@@ -293,8 +310,10 @@ function valueNoise(w, h, seed, cell){
 // ---------- status / view ----------
 function updateStatus(){
   const d = dims ? `${dims[0]}×${dims[1]} → ` : '';
+  const o = objects.length ? ` · ${objects.length} object${objects.length > 1 ? 's' : ''}` : '';
+  document.getElementById('objVal').textContent = objects.length;
   document.getElementById('status').textContent =
-    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×`;
+    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}`;
 }
 
 function resetView(){
@@ -319,6 +338,7 @@ window.addEventListener('resize', resize);
 const pointers = new Map();
 let pointerDown = false, lastX = 0, lastY = 0;
 let pinch = null;
+let downX = 0, downY = 0;
 
 canvas.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -326,6 +346,7 @@ canvas.addEventListener('pointerdown', e => {
     pointerDown = true;
     lastX = e.clientX; lastY = e.clientY;
     pinch = null;
+    downX = e.clientX; downY = e.clientY;
   }
   try { canvas.setPointerCapture(e.pointerId); } catch (e) { /* synthetic pointer (tests) */ }
   canvas.classList.add('dragging');
@@ -384,8 +405,22 @@ function endPointer(e){
     canvas.classList.remove('dragging');
   }
 }
-canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointerup', e => {
+  const wasSingle = pointers.size === 1;
+  endPointer(e);
+  // a click (no drag) places an object with the active tool
+  if (wasSingle && pinch === null && e.button === 0 &&
+      Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
+    const t = pickTile(e.clientX, e.clientY);
+    if (t) placeObject(t.i, t.j, tool);
+  }
+});
 canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const t = pickTile(e.clientX, e.clientY);
+  if (t) placeObject(t.i, t.j, 'erase');
+});
 
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
@@ -425,6 +460,8 @@ document.getElementById('fileInput').addEventListener('change', e => {
 document.getElementById('resSlider').addEventListener('input', e => setResolution(+e.target.value));
 document.getElementById('heightSlider').addEventListener('input', e => setHeight(+e.target.value));
 document.getElementById('resetBtn').addEventListener('click', resetView);
+document.querySelectorAll('.tools button').forEach(b =>
+  b.addEventListener('click', () => setTool(b.dataset.tool)));
 
 function setResolution(n){
   N = clamp(n, 32, 256);
@@ -455,6 +492,155 @@ window.addEventListener('drop', e => {
   if (f && f.type.startsWith('image/')) loadImage(f);
 });
 
+// ---------- objects ----------
+const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6' };
+const STORE_KEY = 'terrain-objects-v1';
+
+function saveObjects(){
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(objects)); } catch (e) {}
+}
+
+function loadObjects(){
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    objects = Array.isArray(arr) ? arr.filter(o =>
+      o && typeof o.i === 'number' && typeof o.j === 'number' &&
+      ['tree', 'cube', 'marker'].includes(o.type)) : [];
+  } catch (e) { objects = []; }
+}
+
+function placeObject(i, j, type){
+  if (i < 0 || i >= N || j < 0 || j >= N) return;
+  const k = objects.findIndex(o => o.i === i && o.j === j);
+  if (type === 'erase'){
+    if (k >= 0) objects.splice(k, 1);
+  } else {
+    if (k >= 0) objects[k].type = type;
+    else objects.push({ i, j, type });
+  }
+  saveObjects();
+  dirty = true;
+  updateStatus();
+}
+
+function removeObject(i, j){ placeObject(i, j, 'erase'); }
+
+function clearObjects(){
+  objects = [];
+  saveObjects();
+  dirty = true;
+  updateStatus();
+}
+
+function setTool(type){
+  tool = type;
+  document.querySelectorAll('.tools button').forEach(b =>
+    b.classList.toggle('active', b.dataset.tool === type));
+}
+
+// nearest tile whose top-face centre is under the cursor (screen px)
+function pickTile(mx, my){
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const Wd = N + 1;
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  // same viewport culling as render()
+  const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
+  const wy0 = (-Hh / 2) / scale + camY - hs, wy1 = (Hh / 2) / scale + camY;
+  const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
+  const b0 = wx0 / C, b1 = wx1 / C;
+  const iMin = Math.max(0, Math.floor((a0 + b0) / 2) - 1);
+  const iMax = Math.min(N, Math.ceil((a1 + b1) / 2) + 1);
+  const jMin = Math.max(0, Math.floor((a0 - b1) / 2) - 1);
+  const jMax = Math.min(N, Math.ceil((a1 - b0) / 2) + 1);
+  let best = null, bestD = Infinity;
+  for (let j = jMin; j < jMax; j++){
+    for (let i = iMin; i < iMax; i++){
+      const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+      const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+      const havg = (h00 + h10 + h11 + h01) / 4;
+      const cx = sx(i + 0.5, j + 0.5, havg);
+      const cy = sy(i + 0.5, j + 0.5, havg);
+      const d = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
+      if (d < bestD){ bestD = d; best = { i, j }; }
+    }
+  }
+  if (!best || bestD > (3.5 * C * scale) * (3.5 * C * scale)) return null;
+  return best;
+}
+
+function drawObjects(){
+  if (!objects.length) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const Wd = N + 1;
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  // sort far-to-near so near tiles (larger i+j) draw on top
+  const sorted = objects.slice().sort((a, b) => (a.i + a.j) - (b.i + b.j));
+  ctx.lineWidth = 1.5;
+  for (const o of sorted){
+    const { i, j, type } = o;
+    if (i < 0 || i >= N || j < 0 || j >= N) continue;
+    const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+    const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+    const havg = (h00 + h10 + h11 + h01) / 4;
+    const cx = sx(i + 0.5, j + 0.5, havg);
+    const cy = sy(i + 0.5, j + 0.5, havg);
+    drawObjectShape(type, cx, cy, scale);
+  }
+}
+
+function drawObjectShape(type, cx, cy, s){
+  ctx.strokeStyle = OBJ_COLORS[type];
+  if (type === 'marker'){
+    // stem + small diamond
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy - 10 * s);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 13 * s);
+    ctx.lineTo(cx + 4 * s, cy - 10 * s);
+    ctx.lineTo(cx, cy - 7 * s);
+    ctx.lineTo(cx - 4 * s, cy - 10 * s);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (type === 'tree'){
+    // trunk + conical canopy
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy - 10 * s);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 9 * s, cy - 10 * s);
+    ctx.lineTo(cx + 9 * s, cy - 10 * s);
+    ctx.lineTo(cx, cy - 26 * s);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (type === 'cube'){
+    // wireframe cube, side 8s
+    const a = 4 * s, c = 2 * s, top = cy - 8 * s;
+    const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
+    const b = t.map(p => [p[0], p[1] + 8 * s]);
+    ctx.beginPath();
+    t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    b.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+    ctx.closePath();
+    ctx.stroke();
+    for (let k = 0; k < 4; k++){
+      ctx.beginPath();
+      ctx.moveTo(t[k][0], t[k][1]);
+      ctx.lineTo(b[k][0], b[k][1]);
+      ctx.stroke();
+    }
+  }
+}
+
 // ---------- test hooks (used by tmp/terrain-test harness) ----------
 function countPixels(){
   const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -476,13 +662,21 @@ window.__terrain = {
   setResolution,
   setHeight,
   heightAt,
-  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels() }; },
+  placeObject,
+  removeObject,
+  clearObjects,
+  setTool,
+  pickTile,
+  objects: () => objects.slice(),
+  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool }; },
 };
 
 // ---------- init ----------
 resize();
 makeDemo();
 resetView();
+loadObjects();
+setTool('tree');
 requestAnimationFrame(frame);
 
 function frame(){

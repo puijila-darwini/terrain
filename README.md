@@ -21,6 +21,8 @@ Image pipeline:
 
 | Input | Action |
 |---|---|
+| click | place the selected object on the tile under the cursor |
+| right-click | erase the object on that tile |
 | drag | pan (grab semantics — terrain follows the cursor) |
 | wheel | zoom, anchored on the cursor |
 | two-finger pinch | zoom |
@@ -29,6 +31,16 @@ Image pipeline:
 
 Images: drag & drop or paste. A procedural demo terrain renders by default,
 so the page is never empty.
+
+## Objects
+
+Three wireframe object types — tree, cube, marker — placed on tiles via the
+tool buttons in the control card (click to place, right-click or the erase
+tool to remove). An object sits on the tile's actual top face (average of the
+four corner heights), so it follows the terrain. Picking uses the nearest
+top-face centre within an acceptance radius, so it stays accurate on sloped
+ground. Objects persist in `localStorage` (`terrain-objects-v1`); the clear
+button (or `clearObjects()`) removes them all.
 
 ## Box integration
 
@@ -39,7 +51,7 @@ deleting that row — registry edits are live, no restart.
 
 ## Testing
 
-Headless-Chrome harness with 8 checks (harness kept at
+Headless-Chrome harness with 15 checks (harness kept at
 `~/ai/tmp/terrain-test/harness.html`; the page copy there must be
 re-copied after each change to `index.html`):
 
@@ -52,10 +64,11 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
   --dump-dom http://127.0.0.1:8098/harness.html
 ```
 
-Expected: `8/8 passed`.
+Expected: `15/15 passed`.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
-`resetView`, `setResolution`, `setHeight`, `heightAt`, `state` for
-programmatic driving (used by the harness).
+`resetView`, `setResolution`, `setHeight`, `heightAt`, `placeObject`,
+`removeObject`, `clearObjects`, `setTool`, `pickTile`, `objects`, `state`
+for programmatic driving (used by the harness).
