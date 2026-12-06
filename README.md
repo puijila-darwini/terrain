@@ -23,7 +23,7 @@ Image pipeline:
 |---|---|
 | click | place the selected object on the tile under the cursor |
 | right-click | erase the object on that tile |
-| drag | pan (grab semantics — terrain follows the cursor) |
+| drag | pan (grab semantics — terrain follows the cursor); with the flatten tool active, drag paints instead |
 | wheel | zoom, anchored on the cursor |
 | two-finger pinch | zoom |
 | arrow keys | pan |
@@ -42,6 +42,20 @@ top-face centre within an acceptance radius, so it stays accurate on sloped
 ground. Objects persist in `localStorage` (`terrain-objects-v1`); the clear
 button (or `clearObjects()`) removes them all.
 
+## Terrain manipulation
+
+The **flatten** tool (with the brush-radius slider, 1–10 tiles, default 2)
+shapes the terrain itself. Click or drag: the target height is captured from
+the terrain point under the cursor at stroke start, then every vertex within
+the brush radius is set to that height — a flat plateau. The brush centre is
+height-aware: `gridPos` solves the projection by fixed point, because the
+vertical lift (`h * hs`) shifts the `(i+j)` coordinate by up to
+`hs/(C*scale)` tiles, so the brush lands on the tile actually under the cursor
+(on flat ground the two coincide). Each stroke (click or drag) pushes one
+undo entry; the **undo** button restores the height map (stack of up to 20
+snapshots, cleared when the source image or resolution changes). Flattening
+is the prerequisite for multi-block plops — multi-tile objects follow.
+
 ## Box integration
 
 Served by boxweb's `handler` tier (the bytes live in this tree, no extra
@@ -51,7 +65,7 @@ deleting that row — registry edits are live, no restart.
 
 ## Testing
 
-Headless-Chrome harness with 15 checks (harness kept at
+Headless-Chrome harness with 18 checks (harness kept at
 `~/ai/tmp/terrain-test/harness.html`; the page copy there must be
 re-copied after each change to `index.html`):
 
@@ -64,11 +78,12 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
   --dump-dom http://127.0.0.1:8098/harness.html
 ```
 
-Expected: `15/15 passed`.
+Expected: `18/18 passed`.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
-`resetView`, `setResolution`, `setHeight`, `heightAt`, `placeObject`,
-`removeObject`, `clearObjects`, `setTool`, `pickTile`, `objects`, `state`
-for programmatic driving (used by the harness).
+`resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
+`placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
+`gridPos`, `flattenRegion`, `setBrushRadius`, `pushUndo`, `undo`, `objects`,
+`brushRadius`, `state` for programmatic driving (used by the harness).

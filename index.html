@@ -105,6 +105,14 @@
       <button type="button" data-tool="erase">erase</button>
     </div>
   </div>
+  <div class="row">
+    <label>terrain <span class="val" id="brushVal">2</span></label>
+    <div class="tools">
+      <button type="button" data-tool="flatten">flatten</button>
+      <button type="button" id="undoBtn">undo</button>
+    </div>
+    <input type="range" id="brushSlider" min="1" max="10" step="1" value="2" title="brush radius (tiles)">
+  </div>
   <button id="resetBtn" type="button">reset view</button>
   <div id="status"></div>
 </div>
@@ -138,7 +146,11 @@ let dims = null;        // source image dims [w, h]
 let label = 'demo terrain';
 let dirty = true;
 let objects = [];       // {i, j, type}
-let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase'
+let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten'
+let brushRadius = 2;    // flatten brush radius (tiles)
+let flattenTarget = 0;  // target height for the active flatten stroke
+const undoStack = [];   // Float32Array snapshots of H (oldest first)
+const UNDO_MAX = 20;
 
 const canvas = document.getElementById('terrain');
 const ctx = canvas.getContext('2d');
@@ -223,6 +235,7 @@ function normalize(){
 }
 
 function resample(){
+  undoStack.length = 0;
   const w = N + 1, h = N + 1;
   const tmp = document.createElement('canvas');
   tmp.width = w; tmp.height = h;
@@ -241,6 +254,7 @@ function resample(){
 }
 
 function makeDemo(){
+  undoStack.length = 0;
   const w = N + 1, h = N + 1;
   const n1 = valueNoise(w, h, 1337, 16);
   const n2 = valueNoise(w, h, 4242, 5);
@@ -347,6 +361,12 @@ canvas.addEventListener('pointerdown', e => {
     lastX = e.clientX; lastY = e.clientY;
     pinch = null;
     downX = e.clientX; downY = e.clientY;
+    if (tool === 'flatten' && e.button === 0){
+      const pos = gridPos(e.clientX, e.clientY);
+      flattenTarget = heightAtF(pos.i, pos.j);
+      pushUndo();
+      flattenRegion(pos.i, pos.j, brushRadius, flattenTarget);
+    }
   }
   try { canvas.setPointerCapture(e.pointerId); } catch (e) { /* synthetic pointer (tests) */ }
   canvas.classList.add('dragging');
@@ -385,11 +405,16 @@ canvas.addEventListener('pointermove', e => {
     dirty = true;
     updateStatus();
   } else if (pointerDown){
-    const dx = e.clientX - lastX, dy = e.clientY - lastY;
-    lastX = e.clientX; lastY = e.clientY;
-    camX -= dx / scale;
-    camY -= dy / scale;
-    dirty = true;
+    if (tool === 'flatten' && e.button === 0){
+      const pos = gridPos(e.clientX, e.clientY);
+      flattenRegion(pos.i, pos.j, brushRadius, flattenTarget);
+    } else {
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      camX -= dx / scale;
+      camY -= dy / scale;
+      dirty = true;
+    }
   }
 });
 
@@ -411,6 +436,7 @@ canvas.addEventListener('pointerup', e => {
   // a click (no drag) places an object with the active tool
   if (wasSingle && pinch === null && e.button === 0 &&
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
+    if (tool === 'flatten') return; // flatten already applied on down/move
     const t = pickTile(e.clientX, e.clientY);
     if (t) placeObject(t.i, t.j, tool);
   }
@@ -460,7 +486,9 @@ document.getElementById('fileInput').addEventListener('change', e => {
 document.getElementById('resSlider').addEventListener('input', e => setResolution(+e.target.value));
 document.getElementById('heightSlider').addEventListener('input', e => setHeight(+e.target.value));
 document.getElementById('resetBtn').addEventListener('click', resetView);
-document.querySelectorAll('.tools button').forEach(b =>
+document.getElementById('undoBtn').addEventListener('click', undo);
+document.getElementById('brushSlider').addEventListener('input', e => setBrushRadius(+e.target.value));
+document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 
 function setResolution(n){
@@ -536,8 +564,12 @@ function clearObjects(){
 
 function setTool(type){
   tool = type;
-  document.querySelectorAll('.tools button').forEach(b =>
+  document.querySelectorAll('[data-tool]').forEach(b =>
     b.classList.toggle('active', b.dataset.tool === type));
+  const hints = document.getElementById('hints');
+  hints.textContent = type === 'flatten'
+    ? 'drag to flatten · right-click to erase · scroll to zoom · drop an image anywhere'
+    : 'click to place · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
 }
 
 // nearest tile whose top-face centre is under the cursor (screen px)
@@ -641,6 +673,78 @@ function drawObjectShape(type, cx, cy, s){
   }
 }
 
+// ---------- terrain manipulation ----------
+// bilinear height at a float grid position (i, j)
+function heightAtF(i, j){
+  if (!H) return 0;
+  const Wd = N + 1;
+  const i0 = Math.floor(clamp(i, 0, N - 1));
+  const j0 = Math.floor(clamp(j, 0, N - 1));
+  const fx = clamp(i - i0, 0, 1), fy = clamp(j - j0, 0, 1);
+  const h00 = H[j0 * Wd + i0];
+  const h10 = H[j0 * Wd + i0 + 1];
+  const h01 = H[(j0 + 1) * Wd + i0];
+  const h11 = H[(j0 + 1) * Wd + i0 + 1];
+  const top = h00 + (h10 - h00) * fx;
+  const bot = h01 + (h11 - h01) * fx;
+  return top + (bot - top) * fy;
+}
+
+// screen px -> grid (i, j) float, height-aware: the terrain point under the
+// cursor. Solves s = a0 + k*height((s+b)/2, (s-b)/2) for s = i+j by fixed point
+// (8 iters), because the vertical lift (h*hs) shifts the (i+j) coordinate by
+// up to hs/(C*scale) tiles.
+function gridPos(mx, my){
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const b = (mx - W / 2) / (C * scale) + camX / C;
+  const a0 = (my - Hh / 2) / ((C / 2) * scale) + camY / (C / 2);
+  const k = hs / ((C / 2) * scale);
+  let s = a0;
+  for (let iter = 0; iter < 8; iter++){
+    const i = (s + b) / 2, j = (s - b) / 2;
+    const sNew = a0 + k * heightAtF(i, j);
+    if (Math.abs(sNew - s) < 1e-4) { s = sNew; break; }
+    s = sNew;
+  }
+  return { i: (s + b) / 2, j: (s - b) / 2 };
+}
+
+// set every vertex within `radius` tiles of (ci, cj) to `target` (0..1)
+function flattenRegion(ci, cj, radius, target){
+  const r = radius;
+  const i0 = Math.max(0, Math.floor(ci - r));
+  const i1 = Math.min(N, Math.ceil(ci + r));
+  const j0 = Math.max(0, Math.floor(cj - r));
+  const j1 = Math.min(N, Math.ceil(cj + r));
+  const Wd = N + 1;
+  const r2 = r * r;
+  for (let j = j0; j <= j1; j++){
+    for (let i = i0; i <= i1; i++){
+      const dx = i - ci, dy = j - cj;
+      if (dx * dx + dy * dy <= r2) H[j * Wd + i] = target;
+    }
+  }
+  dirty = true;
+}
+
+function pushUndo(){
+  if (!H) return;
+  undoStack.push(new Float32Array(H));
+  if (undoStack.length > UNDO_MAX) undoStack.shift();
+}
+
+function undo(){
+  if (!undoStack.length) return;
+  H = undoStack.pop();
+  dirty = true;
+  updateStatus();
+}
+
+function setBrushRadius(r){
+  brushRadius = clamp(r, 1, 10);
+  document.getElementById('brushVal').textContent = brushRadius;
+}
+
 // ---------- test hooks (used by tmp/terrain-test harness) ----------
 function countPixels(){
   const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -662,13 +766,20 @@ window.__terrain = {
   setResolution,
   setHeight,
   heightAt,
+  heightAtF,
   placeObject,
   removeObject,
   clearObjects,
   setTool,
   pickTile,
+  gridPos,
+  flattenRegion,
+  setBrushRadius,
+  pushUndo,
+  undo,
   objects: () => objects.slice(),
-  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool }; },
+  get brushRadius(){ return brushRadius; },
+  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, brushRadius }; },
 };
 
 // ---------- init ----------
