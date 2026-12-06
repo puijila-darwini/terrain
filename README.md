@@ -39,8 +39,19 @@ tool buttons in the control card (click to place, right-click or the erase
 tool to remove). An object sits on the tile's actual top face (average of the
 four corner heights), so it follows the terrain. Picking uses the nearest
 top-face centre within an acceptance radius, so it stays accurate on sloped
-ground. Objects persist in `localStorage` (`terrain-objects-v1`); the clear
-button (or `clearObjects()`) removes them all.
+ground.
+
+**Multi-tile plops**: the size slider (1–8, default 1) sets the object's
+footprint in tiles (square). Placing a size-`n` object centres an `n`×`n`
+block on the clicked tile (clamped to the map edge) and flattens that block to
+the height under the cursor, so the object sits on a flat plateau — it reuses
+the flatten tool's machinery, so a plop is reversible with undo. A size-1
+object is a single tile and is not flattened (unchanged from before). The
+object is drawn at the footprint's centre, scaled by the footprint size.
+Erasing (right-click or the erase tool) removes the whole object whose
+footprint contains the clicked tile. Objects persist in `localStorage`
+(`terrain-objects-v1`); the clear button (or `clearObjects()`) removes them
+all. Old saved objects (no size) load as size 1.
 
 ## Terrain manipulation
 
@@ -53,8 +64,9 @@ vertical lift (`h * hs`) shifts the `(i+j)` coordinate by up to
 `hs/(C*scale)` tiles, so the brush lands on the tile actually under the cursor
 (on flat ground the two coincide). Each stroke (click or drag) pushes one
 undo entry; the **undo** button restores the height map (stack of up to 20
-snapshots, cleared when the source image or resolution changes). Flattening
-is the prerequisite for multi-block plops — multi-tile objects follow.
+snapshots, cleared when the source image or resolution changes). Multi-tile
+plops reuse this flatten: placing a size-`n` object levels its `n`×`n`
+footprint to the cursor height (see Objects).
 
 ## Box integration
 
@@ -65,7 +77,7 @@ deleting that row — registry edits are live, no restart.
 
 ## Testing
 
-Headless-Chrome harness with 18 checks (harness kept at
+Headless-Chrome harness with 22 checks (harness kept at
 `~/ai/tmp/terrain-test/harness.html`; the page copy there must be
 re-copied after each change to `index.html`):
 
@@ -78,12 +90,13 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
   --dump-dom http://127.0.0.1:8098/harness.html
 ```
 
-Expected: `18/18 passed`.
+Expected: `22/22 passed`.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
-`gridPos`, `flattenRegion`, `setBrushRadius`, `pushUndo`, `undo`, `objects`,
-`brushRadius`, `state` for programmatic driving (used by the harness).
+`gridPos`, `flattenRegion`, `flattenRect`, `setBrushRadius`, `setObjSize`,
+`pushUndo`, `undo`, `objects`, `brushRadius`, `objSize`, `state` for
+programmatic driving (used by the harness).

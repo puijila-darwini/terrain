@@ -104,6 +104,8 @@
       <button type="button" data-tool="marker">marker</button>
       <button type="button" data-tool="erase">erase</button>
     </div>
+    <label>size <span class="val" id="sizeVal">1</span></label>
+    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square)">
   </div>
   <div class="row">
     <label>terrain <span class="val" id="brushVal">2</span></label>
@@ -148,6 +150,7 @@ let dirty = true;
 let objects = [];       // {i, j, type}
 let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten'
 let brushRadius = 2;    // flatten brush radius (tiles)
+let objSize = 1;        // object footprint size in tiles (square; 1 = single tile)
 let flattenTarget = 0;  // target height for the active flatten stroke
 const undoStack = [];   // Float32Array snapshots of H (oldest first)
 const UNDO_MAX = 20;
@@ -438,7 +441,7 @@ canvas.addEventListener('pointerup', e => {
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
     if (tool === 'flatten') return; // flatten already applied on down/move
     const t = pickTile(e.clientX, e.clientY);
-    if (t) placeObject(t.i, t.j, tool);
+    if (t) placeObject(t.i, t.j, tool, objSize);
   }
 });
 canvas.addEventListener('pointercancel', endPointer);
@@ -488,6 +491,7 @@ document.getElementById('heightSlider').addEventListener('input', e => setHeight
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('undoBtn').addEventListener('click', undo);
 document.getElementById('brushSlider').addEventListener('input', e => setBrushRadius(+e.target.value));
+document.getElementById('sizeSlider').addEventListener('input', e => setObjSize(+e.target.value));
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 
@@ -533,20 +537,38 @@ function loadObjects(){
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return;
     const arr = JSON.parse(raw);
-    objects = Array.isArray(arr) ? arr.filter(o =>
-      o && typeof o.i === 'number' && typeof o.j === 'number' &&
-      ['tree', 'cube', 'marker'].includes(o.type)) : [];
+    objects = Array.isArray(arr) ? arr
+      .filter(o =>
+        o && typeof o.i === 'number' && typeof o.j === 'number' &&
+        ['tree', 'cube', 'marker'].includes(o.type))
+      // v1 entries have no size; default to 1 so old objects load unchanged
+      .map(o => ({ i: o.i, j: o.j, type: o.type, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
+      : [];
   } catch (e) { objects = []; }
 }
 
-function placeObject(i, j, type){
+function placeObject(i, j, type, size){
   if (i < 0 || i >= N || j < 0 || j >= N) return;
-  const k = objects.findIndex(o => o.i === i && o.j === j);
+  if (!size) size = 1;
+  size = clamp(size, 1, N);
+  // top-left tile of a `size`×`size` footprint centred on the clicked tile,
+  // clamped so the whole footprint stays in bounds
+  const i0 = clamp(i - Math.floor((size - 1) / 2), 0, N - size);
+  const j0 = clamp(j - Math.floor((size - 1) / 2), 0, N - size);
+  // an object whose footprint contains the clicked tile (size 1 = exact match)
+  const k = objects.findIndex(o => i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
   if (type === 'erase'){
     if (k >= 0) objects.splice(k, 1);
   } else {
+    if (size > 1){
+      // flatten the footprint to the height under the cursor so the object
+      // sits on a flat plateau (a 1×1 plop is a no-op, as before)
+      const target = heightAtF(i0 + size / 2, j0 + size / 2);
+      pushUndo();
+      flattenRect(i0, j0, size, size, target);
+    }
     if (k >= 0) objects[k].type = type;
-    else objects.push({ i, j, type });
+    else objects.push({ i: i0, j: j0, type, size });
   }
   saveObjects();
   dirty = true;
@@ -609,18 +631,19 @@ function drawObjects(){
   const Wd = N + 1;
   const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
   const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
-  // sort far-to-near so near tiles (larger i+j) draw on top
-  const sorted = objects.slice().sort((a, b) => (a.i + a.j) - (b.i + b.j));
+  // sort far-to-near so near objects (larger i+j) draw on top
+  const sorted = objects.slice().sort((a, b) => (a.i + a.j + a.size) - (b.i + b.j + b.size));
   ctx.lineWidth = 1.5;
   for (const o of sorted){
-    const { i, j, type } = o;
+    const { i, j, type, size } = o;
     if (i < 0 || i >= N || j < 0 || j >= N) continue;
-    const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
-    const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+    // average of the footprint's four corner vertices (flat after plop)
+    const h00 = H[j * Wd + i], h10 = H[j * Wd + i + size];
+    const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
     const havg = (h00 + h10 + h11 + h01) / 4;
-    const cx = sx(i + 0.5, j + 0.5, havg);
-    const cy = sy(i + 0.5, j + 0.5, havg);
-    drawObjectShape(type, cx, cy, scale);
+    const cx = sx(i + size / 2, j + size / 2, havg);
+    const cy = sy(i + size / 2, j + size / 2, havg);
+    drawObjectShape(type, cx, cy, scale * size);
   }
 }
 
@@ -727,6 +750,16 @@ function flattenRegion(ci, cj, radius, target){
   dirty = true;
 }
 
+// set every vertex in the axis-aligned block (i0..i0+w)×(j0..j0+h) to `target` —
+// the (size+1)×(size+1) vertex footprint of a multi-tile object
+function flattenRect(i0, j0, w, h, target){
+  const Wd = N + 1;
+  for (let vj = j0; vj <= j0 + h; vj++){
+    for (let vi = i0; vi <= i0 + w; vi++) H[vj * Wd + vi] = target;
+  }
+  dirty = true;
+}
+
 function pushUndo(){
   if (!H) return;
   undoStack.push(new Float32Array(H));
@@ -743,6 +776,11 @@ function undo(){
 function setBrushRadius(r){
   brushRadius = clamp(r, 1, 10);
   document.getElementById('brushVal').textContent = brushRadius;
+}
+
+function setObjSize(s){
+  objSize = clamp(s, 1, 8);
+  document.getElementById('sizeVal').textContent = objSize;
 }
 
 // ---------- test hooks (used by tmp/terrain-test harness) ----------
@@ -774,12 +812,15 @@ window.__terrain = {
   pickTile,
   gridPos,
   flattenRegion,
+  flattenRect,
   setBrushRadius,
+  setObjSize,
   pushUndo,
   undo,
   objects: () => objects.slice(),
   get brushRadius(){ return brushRadius; },
-  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, brushRadius }; },
+  get objSize(){ return objSize; },
+  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, brushRadius, objSize }; },
 };
 
 // ---------- init ----------
