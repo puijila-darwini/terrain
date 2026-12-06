@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Terrain — luminosity to isometric wireframe</title>
+<style>
+  :root{
+    --phthalo:#0B1F1A; --phthalo-deep:#071310; --phthalo-card:#143329; --phthalo-border:#2A4F44;
+    --straw:#F2E6A6; --straw-soft:#E8D9A0; --straw-gold:#D4C47A;
+    --royal:#6B3FA0; --royal-bright:#8A5BC7; --royal-soft:#9B7ED8;
+    --muted:#8FB3A3; --text:#F0E8C8;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    background:var(--phthalo);
+    color:var(--straw);
+    font-family:system-ui,sans-serif;
+    overflow:hidden;
+    user-select:none;
+    -webkit-user-select:none;
+    touch-action:none;
+  }
+  #terrain{position:fixed;inset:0;display:block;cursor:grab}
+  #terrain.dragging{cursor:grabbing}
+
+  /* --- control card (house style: Nilotic Greenhouse, copied from police/dashboard) --- */
+  #controls{
+    position:fixed;top:14px;left:14px;z-index:10;width:252px;
+    background:var(--phthalo-card);
+    border:1px solid var(--phthalo-border);
+    border-top:4px solid var(--royal);
+    border-left:4px solid var(--royal);
+    border-bottom:2px solid var(--straw-gold);
+    border-radius:2px;
+    padding:12px 14px 14px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+    box-shadow:0 6px 18px rgba(0,0,0,0.35), inset 0 4px 0 var(--straw);
+    clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
+  }
+  .cardhead{
+    position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    border:1px solid var(--straw);border-radius:999px;
+    padding:6px 8px 6px 16px;margin-bottom:12px;margin-right:14px;
+    background:#08110E;
+  }
+  .cardhead::after{content:'';position:absolute;top:8px;bottom:8px;right:-11px;width:5px;border-radius:3px;background:linear-gradient(180deg, var(--straw), var(--straw-gold))}
+  .cardhead h3{font-size:12px;color:var(--straw-soft);letter-spacing:1.5px;text-transform:uppercase}
+  .pill{padding:1px 8px;border-radius:0;font-size:10px;border:1px solid var(--royal-soft);background:rgba(107,63,160,0.18);color:var(--straw);clip-path:polygon(6px 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 6px 100%, 0 50%)}
+
+  button{padding:5px 10px;border-radius:2px;border:1px solid var(--royal);border-bottom:2px solid var(--straw);background:rgba(107,63,160,0.18);color:var(--text);cursor:pointer;font-size:12px}
+  button:hover{border-color:var(--straw)}
+  #loadBtn{width:100%}
+
+  .row{display:flex;flex-direction:column;gap:4px;margin-top:12px}
+  .row label{font-size:11px;color:var(--straw-soft);display:flex;justify-content:space-between}
+  .row label .val{font-family:ui-monospace,monospace;color:var(--straw)}
+  input[type=range]{width:100%;appearance:none;-webkit-appearance:none;height:4px;background:var(--phthalo-border);border-radius:2px;outline:none}
+  input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--straw);border:2px solid var(--royal);cursor:pointer}
+  input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--straw);border:2px solid var(--royal);cursor:pointer}
+
+  #status{font-family:ui-monospace,monospace;font-size:11px;color:var(--muted);margin-top:12px;min-height:15px;line-height:1.4}
+  #resetBtn{margin-top:12px;width:100%}
+
+  #hints{
+    position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:10;
+    font-size:11px;color:var(--muted);letter-spacing:0.5px;
+    background:rgba(8,17,14,0.7);border:1px solid var(--phthalo-border);
+    padding:4px 14px;border-radius:999px;pointer-events:none;white-space:nowrap;
+  }
+
+  #legend{position:fixed;bottom:14px;right:14px;z-index:10;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
+  #legend .bar{width:10px;height:110px;border:1px solid var(--phthalo-border);background:linear-gradient(to top, rgb(53,99,76), rgb(231,221,160))}
+
+  #dropzone{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(7,19,16,0.72);cursor:pointer}
+  #dropzone .box{border:2px dashed var(--straw-gold);padding:30px 50px;font-size:15px;color:var(--straw);text-align:center;border-radius:4px;letter-spacing:0.5px}
+</style>
+</head>
+<body>
+<canvas id="terrain"></canvas>
+
+<div id="controls">
+  <div class="cardhead"><h3>heightmap terrain</h3><span class="pill">wireframe</span></div>
+  <button id="loadBtn" type="button">load image…</button>
+  <input type="file" id="fileInput" accept="image/*" hidden>
+  <div class="row">
+    <label>resolution <span class="val" id="resVal">128</span></label>
+    <input type="range" id="resSlider" min="32" max="256" step="16" value="128">
+  </div>
+  <div class="row">
+    <label>height <span class="val" id="heightVal">60</span></label>
+    <input type="range" id="heightSlider" min="10" max="160" step="5" value="60">
+  </div>
+  <button id="resetBtn" type="button">reset view</button>
+  <div id="status"></div>
+</div>
+
+<div id="hints">drag to pan · scroll to zoom · drop an image anywhere</div>
+
+<div id="legend">
+  <span>high</span>
+  <div class="bar"></div>
+  <span>low</span>
+</div>
+
+<div id="dropzone"><div class="box">drop an image here</div></div>
+
+<script>
+'use strict';
+
+// ---------- constants ----------
+const C = 8;            // isometric cell size: half of the diamond's horizontal diagonal (px at zoom 1)
+const B = 8;            // height colour bands
+const ZMIN = 0.05, ZMAX = 10;
+
+// ---------- state ----------
+let N = 128;            // cells per side (N+1 height samples)
+let hs = 60;            // height scale (px at zoom 1)
+let H = null;           // Float32Array (N+1)*(N+1), normalised 0..1
+let scale = 1;
+let camX = 0, camY = 0; // world point at the screen centre
+let imageSrc = null;    // Image or canvas to re-sample from
+let dims = null;        // source image dims [w, h]
+let label = 'demo terrain';
+let dirty = true;
+
+const canvas = document.getElementById('terrain');
+const ctx = canvas.getContext('2d');
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------- colour ----------
+function bandColor(k){
+  const t = (k + 0.5) / B;
+  return `rgb(${Math.round(40 + 202 * t)},${Math.round(90 + 140 * t)},${Math.round(70 + 96 * t)})`;
+}
+
+// ---------- render ----------
+function render(){
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  ctx.clearRect(0, 0, W, Hh);
+
+  // viewport in world coords (the -hs on wy0 lets lifted cells at the top edge stay in view)
+  const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
+  const wy0 = (-Hh / 2) / scale + camY - hs, wy1 = (Hh / 2) / scale + camY;
+
+  // a = i + j, b = i - j
+  const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
+  const b0 = wx0 / C, b1 = wx1 / C;
+  const iMin = Math.max(0, Math.floor((a0 + b0) / 2) - 1);
+  const iMax = Math.min(N, Math.ceil((a1 + b1) / 2) + 1);
+  const jMin = Math.max(0, Math.floor((a0 - b1) / 2) - 1);
+  const jMax = Math.min(N, Math.ceil((a1 - b0) / 2) + 1);
+
+  const bands = [];
+  for (let k = 0; k < B; k++) bands.push(new Path2D());
+  const boundary = new Path2D();
+
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+
+  const addEdge = (i0, j0, h0, i1, j1, h1, isBoundary) => {
+    const x0 = sx(i0, j0, h0), y0 = sy(i0, j0, h0);
+    const x1 = sx(i1, j1, h1), y1 = sy(i1, j1, h1);
+    if (isBoundary){ boundary.moveTo(x0, y0); boundary.lineTo(x1, y1); return; }
+    const b = Math.min(B - 1, Math.floor(((h0 + h1) / 2) * B));
+    const p = bands[b];
+    p.moveTo(x0, y0); p.lineTo(x1, y1);
+  };
+
+  const Wd = N + 1;
+  for (let j = jMin; j < jMax; j++){
+    for (let i = iMin; i < iMax; i++){
+      const h00 = H[j * Wd + i];
+      const h10 = H[j * Wd + i + 1];
+      const h11 = H[(j + 1) * Wd + i + 1];
+      const h01 = H[(j + 1) * Wd + i];
+      addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
+      addEdge(i, j, h00, i, j + 1, h01, false);                 // j-direction edge
+      if (j === N - 1) addEdge(i, N, h01, i + 1, N, h11, true); // boundary (bottom)
+      if (i === N - 1) addEdge(N, j, h11, N, j + 1, H[(j + 1) * Wd + N], true); // boundary (right)
+    }
+  }
+
+  for (let k = 0; k < B; k++){
+    ctx.strokeStyle = bandColor(k);
+    ctx.lineWidth = 1;
+    ctx.stroke(bands[k]);
+  }
+  ctx.strokeStyle = 'rgba(242,230,166,0.85)';
+  ctx.lineWidth = 2;
+  ctx.stroke(boundary);
+}
+
+// ---------- heightmap ----------
+function normalize(){
+  let min = 1, max = 0;
+  for (let p = 0; p < H.length; p++){
+    if (H[p] < min) min = H[p];
+    if (H[p] > max) max = H[p];
+  }
+  const range = max - min;
+  if (range < 1e-4) range = 1;
+  for (let p = 0; p < H.length; p++) H[p] = (H[p] - min) / range;
+}
+
+function resample(){
+  const w = N + 1, h = N + 1;
+  const tmp = document.createElement('canvas');
+  tmp.width = w; tmp.height = h;
+  const tctx = tmp.getContext('2d', { willReadFrequently: true });
+  tctx.imageSmoothingEnabled = true;
+  tctx.drawImage(imageSrc, 0, 0, w, h);
+  const data = tctx.getImageData(0, 0, w, h).data;
+  H = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++){
+    // Rec. 709 luminosity
+    H[p] = (0.2126 * data[p * 4] + 0.7152 * data[p * 4 + 1] + 0.0722 * data[p * 4 + 2]) / 255;
+  }
+  normalize();
+  dirty = true;
+  updateStatus();
+}
+
+function makeDemo(){
+  const w = N + 1, h = N + 1;
+  const n1 = valueNoise(w, h, 1337, 16);
+  const n2 = valueNoise(w, h, 4242, 5);
+  H = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++){
+    H[p] = clamp(0.45 + 0.40 * n1[p] + 0.15 * n2[p], 0, 1);
+  }
+  imageSrc = null;
+  dims = null;
+  label = 'demo terrain';
+  normalize();
+  dirty = true;
+  updateStatus();
+}
+
+function loadImage(file){
+  const img = new Image();
+  img.onload = () => {
+    imageSrc = img;
+    dims = [img.width, img.height];
+    label = file.name;
+    resample();
+  };
+  img.onerror = () => { label = 'load failed'; updateStatus(); };
+  img.src = URL.createObjectURL(file);
+}
+
+function setSource(src, lab){
+  imageSrc = src;
+  dims = [src.width, src.height];
+  label = lab;
+  resample();
+}
+
+function mulberry32(seed){
+  return function(){
+    seed |= 0;
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function valueNoise(w, h, seed, cell){
+  const rand = mulberry32(seed);
+  const cw = Math.ceil(w / cell) + 1, ch = Math.ceil(h / cell) + 1;
+  const lattice = new Float32Array(cw * ch);
+  for (let p = 0; p < lattice.length; p++) lattice[p] = rand();
+  const smooth = t => t * t * (3 - 2 * t);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++){
+    for (let x = 0; x < w; x++){
+      const gx = x / cell, gy = y / cell;
+      const x0 = Math.floor(gx), y0 = Math.floor(gy);
+      const tx = smooth(gx - x0), ty = smooth(gy - y0);
+      const a = lattice[y0 * cw + x0];
+      const b = lattice[y0 * cw + x0 + 1];
+      const c = lattice[(y0 + 1) * cw + x0];
+      const d = lattice[(y0 + 1) * cw + x0 + 1];
+      out[y * w + x] = (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
+    }
+  }
+  return out;
+}
+
+// ---------- status / view ----------
+function updateStatus(){
+  const d = dims ? `${dims[0]}×${dims[1]} → ` : '';
+  document.getElementById('status').textContent =
+    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×`;
+}
+
+function resetView(){
+  camX = 0;
+  camY = N * C / 2 - hs / 2;
+  scale = 1;
+  dirty = true;
+  updateStatus();
+}
+
+function resize(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineCap = 'round';
+  dirty = true;
+}
+window.addEventListener('resize', resize);
+
+// ---------- pan / zoom / pinch ----------
+const pointers = new Map();
+let pointerDown = false, lastX = 0, lastY = 0;
+let pinch = null;
+
+canvas.addEventListener('pointerdown', e => {
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1){
+    pointerDown = true;
+    lastX = e.clientX; lastY = e.clientY;
+    pinch = null;
+  }
+  try { canvas.setPointerCapture(e.pointerId); } catch (e) { /* synthetic pointer (tests) */ }
+  canvas.classList.add('dragging');
+});
+
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  p.x = e.clientX; p.y = e.clientY;
+  if (pointers.size >= 2){
+    if (!pinch){
+      const a = [...pointers.values()];
+      pinch = {
+        dist: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y),
+        midX: (a[0].x + a[1].x) / 2,
+        midY: (a[0].y + a[1].y) / 2,
+      };
+      return;
+    }
+    const a = [...pointers.values()];
+    const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+    const midX = (a[0].x + a[1].x) / 2;
+    const midY = (a[0].y + a[1].y) / 2;
+    // pan by midpoint delta (grab semantics: terrain follows the fingers)
+    camX -= (midX - pinch.midX) / scale;
+    camY -= (midY - pinch.midY) / scale;
+    // zoom by distance ratio, anchored on the midpoint
+    const factor = pinch.dist / Math.max(dist, 1e-6);
+    const ns = clamp(scale * factor, ZMIN, ZMAX);
+    const wx = (pinch.midX - canvas.clientWidth / 2) / scale + camX;
+    const wy = (pinch.midY - canvas.clientHeight / 2) / scale + camY;
+    scale = ns;
+    camX = wx - (pinch.midX - canvas.clientWidth / 2) / scale;
+    camY = wy - (pinch.midY - canvas.clientHeight / 2) / scale;
+    pinch = { dist, midX, midY };
+    dirty = true;
+    updateStatus();
+  } else if (pointerDown){
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    camX -= dx / scale;
+    camY -= dy / scale;
+    dirty = true;
+  }
+});
+
+function endPointer(e){
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 1){
+    const p = [...pointers.values()][0];
+    pointerDown = true;
+    lastX = p.x; lastY = p.y;
+  } else {
+    pointerDown = false;
+    canvas.classList.remove('dragging');
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = Math.exp(-e.deltaY * 0.0015);
+  const ns = clamp(scale * factor, ZMIN, ZMAX);
+  const mx = e.clientX, my = e.clientY;
+  // zoom anchored on the cursor: the world point under it stays put
+  const wx = (mx - canvas.clientWidth / 2) / scale + camX;
+  const wy = (my - canvas.clientHeight / 2) / scale + camY;
+  scale = ns;
+  camX = wx - (mx - canvas.clientWidth / 2) / scale;
+  camY = wy - (my - canvas.clientHeight / 2) / scale;
+  dirty = true;
+  updateStatus();
+}, { passive: false });
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown'){
+    e.preventDefault();
+    const d = 120 / scale;
+    if (e.key === 'ArrowLeft') camX -= d;
+    else if (e.key === 'ArrowRight') camX += d;
+    else if (e.key === 'ArrowUp') camY -= d;
+    else camY += d;
+    dirty = true;
+  }
+  if (e.key === 'r' || e.key === 'R') resetView();
+  if (e.key === ' ') resetView();
+});
+
+// ---------- wiring ----------
+document.getElementById('loadBtn').addEventListener('click', () => document.getElementById('fileInput').click());
+document.getElementById('fileInput').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) loadImage(f);
+});
+document.getElementById('resSlider').addEventListener('input', e => setResolution(+e.target.value));
+document.getElementById('heightSlider').addEventListener('input', e => setHeight(+e.target.value));
+document.getElementById('resetBtn').addEventListener('click', resetView);
+
+function setResolution(n){
+  N = clamp(n, 32, 256);
+  document.getElementById('resVal').textContent = N;
+  if (imageSrc) resample(); else makeDemo();
+  resetView();
+}
+
+function setHeight(h){
+  hs = h;
+  document.getElementById('heightVal').textContent = h;
+  dirty = true;
+}
+
+// drag & drop
+const dropzone = document.getElementById('dropzone');
+window.addEventListener('dragover', e => {
+  e.preventDefault();
+  dropzone.style.display = 'flex';
+});
+window.addEventListener('dragleave', e => {
+  if (!e.relatedTarget || !e.relatedTarget.closest('#dropzone')) dropzone.style.display = 'none';
+});
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.style.display = 'none';
+  const f = e.dataTransfer.files[0];
+  if (f && f.type.startsWith('image/')) loadImage(f);
+});
+
+// ---------- test hooks (used by tmp/terrain-test harness) ----------
+function countPixels(){
+  const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  let n = 0;
+  for (let p = 0; p < d.length; p += 4) if (d[p + 3] > 0) n++;
+  return n;
+}
+
+function heightAt(i, j){
+  if (!H) return null;
+  return H[j * (N + 1) + i];
+}
+
+window.__terrain = {
+  setSource,
+  loadImage,
+  makeDemo,
+  resetView,
+  setResolution,
+  setHeight,
+  heightAt,
+  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels() }; },
+};
+
+// ---------- init ----------
+resize();
+makeDemo();
+resetView();
+requestAnimationFrame(frame);
+
+function frame(){
+  if (dirty){ render(); dirty = false; }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
