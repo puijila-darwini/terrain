@@ -23,7 +23,7 @@ Image pipeline:
 |---|---|
 | click | place the selected object on the tile under the cursor |
 | right-click | erase the object on that tile |
-| drag | pan (grab semantics — terrain follows the cursor); with the flatten tool active, drag paints instead |
+| drag | pan (grab semantics — terrain follows the cursor); with a terrain tool active, drag draws the lasso outline instead |
 | wheel | zoom, anchored on the cursor |
 | two-finger pinch | zoom |
 | arrow keys | pan |
@@ -55,18 +55,31 @@ all. Old saved objects (no size) load as size 1.
 
 ## Terrain manipulation
 
-The **flatten** tool (with the brush-radius slider, 1–10 tiles, default 2)
-shapes the terrain itself. Click or drag: the target height is captured from
-the terrain point under the cursor at stroke start, then every vertex within
-the brush radius is set to that height — a flat plateau. The brush centre is
-height-aware: `gridPos` solves the projection by fixed point, because the
-vertical lift (`h * hs`) shifts the `(i+j)` coordinate by up to
-`hs/(C*scale)` tiles, so the brush lands on the tile actually under the cursor
-(on flat ground the two coincide). Each stroke (click or drag) pushes one
-undo entry; the **undo** button restores the height map (stack of up to 20
+Four terrain tools — **flatten**, **raise**, **lower**, **smooth** — shape the
+terrain itself. All four are **lasso-driven**: click and drag to draw a closed
+outline; the enclosed area is the region of effect (there is no brush radius).
+Points are captured at ≥0.25 tile spacing and the lasso commits on release
+when it has ≥3 points. The affected vertices are the grid vertices strictly
+inside the outline (a vertex lying exactly on an edge resolves outside, so the
+region is deterministic).
+
+- **flatten** — the target height is captured from the terrain point under the
+  cursor at stroke start, then every vertex in the lasso is set to that height
+  — a flat plateau.
+- **raise** — every vertex in the lasso is raised by the *amount*: `H = min(1, H + amount)`.
+- **lower** — every vertex in the lasso is lowered by the *amount*: `H = max(0, H - amount)`.
+- **smooth** — one pass of 4-neighbour averaging over a snapshot of the lasso
+  vertices (neighbours only, no self term), softening the region.
+
+The **amount** slider (0.05–1, step 0.05, default 0.2) controls raise/lower.
+The lasso centre is height-aware: `gridPos` solves the projection by fixed
+point, because the vertical lift (`h * hs`) shifts the `(i+j)` coordinate by up
+to `hs/(C*scale)` tiles, so the outline lands on the tiles actually under the
+cursor (on flat ground the two coincide). Each committed lasso pushes one undo
+entry; the **undo** button restores the height map (stack of up to 20
 snapshots, cleared when the source image or resolution changes). Multi-tile
-plops reuse this flatten: placing a size-`n` object levels its `n`×`n`
-footprint to the cursor height (see Objects).
+plops use a rectangular flatten (`flattenRect`): placing a size-`n` object
+levels its `n`×`n` footprint to the cursor height (see Objects).
 
 ## Box integration
 
@@ -77,7 +90,7 @@ deleting that row — registry edits are live, no restart.
 
 ## Testing
 
-Headless-Chrome harness with 22 checks (harness kept at
+Headless-Chrome harness with 23 checks (harness kept at
 `~/ai/tmp/terrain-test/harness.html`; the page copy there must be
 re-copied after each change to `index.html`):
 
@@ -90,13 +103,20 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
   --dump-dom http://127.0.0.1:8098/harness.html
 ```
 
-Expected: `22/22 passed`.
+Expected: `23/23 passed`.
+
+Note: on this box the headless-Chrome CLI can hang at GPU-process init
+(after a reboot) and Playwright's Chromium can crash under software rendering
+of the canvas. The core lasso logic (checks 15–16) is also verified with a
+node script (`~/ai/tmp/terrain-test/lasso-node-test.js`), which is the
+reliable path when the browser is unstable.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
-`gridPos`, `flattenRegion`, `flattenRect`, `setBrushRadius`, `setObjSize`,
-`pushUndo`, `undo`, `objects`, `brushRadius`, `objSize`, `state` for
+`gridPos`, `flattenRect`, `setAmount`, `pointInPolygon`, `lassoVertices`,
+`applyLasso`, `setObjSize`, `pushUndo`, `undo`, `objects`, `amount`,
+`lassoPath`, `objSize`, `state` for
 programmatic driving (used by the harness).

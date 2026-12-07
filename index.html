@@ -108,12 +108,17 @@
     <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square)">
   </div>
   <div class="row">
-    <label>terrain <span class="val" id="brushVal">2</span></label>
+    <label>terrain <span class="val" id="amountVal">0.20</span></label>
     <div class="tools">
       <button type="button" data-tool="flatten">flatten</button>
+      <button type="button" data-tool="raise">raise</button>
+      <button type="button" data-tool="lower">lower</button>
+      <button type="button" data-tool="smooth">smooth</button>
+    </div>
+    <input type="range" id="amountSlider" min="0.05" max="1" step="0.05" value="0.2" title="raise/lower amount">
+    <div class="tools">
       <button type="button" id="undoBtn">undo</button>
     </div>
-    <input type="range" id="brushSlider" min="1" max="10" step="1" value="2" title="brush radius (tiles)">
   </div>
   <button id="resetBtn" type="button">reset view</button>
   <div id="status"></div>
@@ -148,10 +153,11 @@ let dims = null;        // source image dims [w, h]
 let label = 'demo terrain';
 let dirty = true;
 let objects = [];       // {i, j, type}
-let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten'
-let brushRadius = 2;    // flatten brush radius (tiles)
+let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
+let amount = 0.2;       // raise/lower amount (0.05..1)
 let objSize = 1;        // object footprint size in tiles (square; 1 = single tile)
-let flattenTarget = 0;  // target height for the active flatten stroke
+let flattenTarget = 0;  // target height for the active lasso (flatten)
+let lassoPath = null;   // array of {i, j} grid points while a lasso is being drawn
 const undoStack = [];   // Float32Array snapshots of H (oldest first)
 const UNDO_MAX = 20;
 
@@ -222,7 +228,28 @@ function render(){
   ctx.lineWidth = 2;
   ctx.stroke(boundary);
 
+  drawLasso();
   drawObjects();
+}
+
+// draw the in-progress lasso: closed outline projected over the terrain
+// surface (points are height-aware) with a faint fill
+function drawLasso(){
+  if (!lassoPath || lassoPath.length < 2) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const sx = (i, j) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j) => ((i + j) * (C / 2) - heightAtF(i, j) * hs - camY) * scale + Hh / 2;
+  ctx.beginPath();
+  lassoPath.forEach((p, k) => {
+    const x = sx(p.i, p.j), y = sy(p.i, p.j);
+    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(242,230,166,0.08)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(242,230,166,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 }
 
 // ---------- heightmap ----------
@@ -364,11 +391,12 @@ canvas.addEventListener('pointerdown', e => {
     lastX = e.clientX; lastY = e.clientY;
     pinch = null;
     downX = e.clientX; downY = e.clientY;
-    if (tool === 'flatten' && e.button === 0){
+    if (isTerrainTool(tool) && e.button === 0){
       const pos = gridPos(e.clientX, e.clientY);
       flattenTarget = heightAtF(pos.i, pos.j);
+      lassoPath = [pos];
       pushUndo();
-      flattenRegion(pos.i, pos.j, brushRadius, flattenTarget);
+      dirty = true;
     }
   }
   try { canvas.setPointerCapture(e.pointerId); } catch (e) { /* synthetic pointer (tests) */ }
@@ -408,9 +436,12 @@ canvas.addEventListener('pointermove', e => {
     dirty = true;
     updateStatus();
   } else if (pointerDown){
-    if (tool === 'flatten' && e.button === 0){
+    if (isTerrainTool(tool) && e.button === 0){
+      // extend the lasso as the cursor moves (min 0.25 tile between points)
       const pos = gridPos(e.clientX, e.clientY);
-      flattenRegion(pos.i, pos.j, brushRadius, flattenTarget);
+      const last = lassoPath[lassoPath.length - 1];
+      if (Math.hypot(pos.i - last.i, pos.j - last.j) > 0.25) lassoPath.push(pos);
+      dirty = true;
     } else {
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
@@ -435,16 +466,27 @@ function endPointer(e){
 }
 canvas.addEventListener('pointerup', e => {
   const wasSingle = pointers.size === 1;
+  // capture the lasso BEFORE endPointer so the commit sees the full path
+  const lasso = lassoPath;
+  lassoPath = null;
   endPointer(e);
+  // commit the lasso: apply the active terrain tool over the enclosed region
+  if (isTerrainTool(tool) && e.button === 0 && lasso && lasso.length >= 3){
+    const verts = lassoVertices(lasso);
+    if (verts.length) applyLasso(verts, flattenTarget);
+  }
   // a click (no drag) places an object with the active tool
   if (wasSingle && pinch === null && e.button === 0 &&
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
-    if (tool === 'flatten') return; // flatten already applied on down/move
+    if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
     const t = pickTile(e.clientX, e.clientY);
     if (t) placeObject(t.i, t.j, tool, objSize);
   }
 });
-canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('pointercancel', e => {
+  lassoPath = null; // abandon an in-progress lasso
+  endPointer(e);
+});
 canvas.addEventListener('contextmenu', e => {
   e.preventDefault();
   const t = pickTile(e.clientX, e.clientY);
@@ -490,7 +532,7 @@ document.getElementById('resSlider').addEventListener('input', e => setResolutio
 document.getElementById('heightSlider').addEventListener('input', e => setHeight(+e.target.value));
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('undoBtn').addEventListener('click', undo);
-document.getElementById('brushSlider').addEventListener('input', e => setBrushRadius(+e.target.value));
+document.getElementById('amountSlider').addEventListener('input', e => setAmount(+e.target.value));
 document.getElementById('sizeSlider').addEventListener('input', e => setObjSize(+e.target.value));
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -589,8 +631,9 @@ function setTool(type){
   document.querySelectorAll('[data-tool]').forEach(b =>
     b.classList.toggle('active', b.dataset.tool === type));
   const hints = document.getElementById('hints');
-  hints.textContent = type === 'flatten'
-    ? 'drag to flatten · right-click to erase · scroll to zoom · drop an image anywhere'
+  const lassoHint = { flatten: 'lasso to flatten', raise: 'lasso to raise', lower: 'lasso to lower', smooth: 'lasso to smooth' }[type];
+  hints.textContent = lassoHint
+    ? lassoHint + ' · right-click to erase · scroll to zoom · drop an image anywhere'
     : 'click to place · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
 }
 
@@ -732,20 +775,83 @@ function gridPos(mx, my){
   return { i: (s + b) / 2, j: (s - b) / 2 };
 }
 
-// set every vertex within `radius` tiles of (ci, cj) to `target` (0..1)
-function flattenRegion(ci, cj, radius, target){
-  const r = radius;
-  const i0 = Math.max(0, Math.floor(ci - r));
-  const i1 = Math.min(N, Math.ceil(ci + r));
-  const j0 = Math.max(0, Math.floor(cj - r));
-  const j1 = Math.min(N, Math.ceil(cj + r));
-  const Wd = N + 1;
-  const r2 = r * r;
+// terrain tools that act on the lassoed region (no brush radius)
+const TERRAIN_TOOLS = new Set(['flatten', 'raise', 'lower', 'smooth']);
+function isTerrainTool(t){ return TERRAIN_TOOLS.has(t); }
+
+// ray-cast point-in-polygon: is grid vertex (i, j) inside the closed lasso
+// polygon? Boundary vertices resolve to outside (deterministic): a vertex that
+// lies exactly on an edge is not considered inside.
+function pointInPolygon(i, j, poly){
+  const n = poly.length;
+  const eps = 1e-9;
+  for (let a = 0; a < n; a++){
+    const p1 = poly[a], p2 = poly[(a + 1) % n];
+    const cross = (p2.i - p1.i) * (j - p1.j) - (p2.j - p1.j) * (i - p1.i);
+    if (Math.abs(cross) <= eps &&
+        i >= Math.min(p1.i, p2.i) - eps && i <= Math.max(p1.i, p2.i) + eps &&
+        j >= Math.min(p1.j, p2.j) - eps && j <= Math.max(p1.j, p2.j) + eps){
+      return false;
+    }
+  }
+  let inside = false;
+  for (let a = 0; a < n; a++){
+    const p1 = poly[a], p2 = poly[(a + 1) % n];
+    if (((p1.j > j) !== (p2.j > j)) &&
+        i < (p2.i - p1.i) * (j - p1.j) / (p2.j - p1.j) + p1.i){
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// every vertex (i, j) strictly inside the closed lasso polygon (bbox-bounded)
+function lassoVertices(lasso){
+  const verts = [];
+  if (!lasso || lasso.length < 3) return verts;
+  let iMin = Infinity, iMax = -Infinity, jMin = Infinity, jMax = -Infinity;
+  for (const p of lasso){
+    if (p.i < iMin) iMin = p.i;
+    if (p.i > iMax) iMax = p.i;
+    if (p.j < jMin) jMin = p.j;
+    if (p.j > jMax) jMax = p.j;
+  }
+  const i0 = Math.max(0, Math.floor(iMin));
+  const i1 = Math.min(N, Math.ceil(iMax));
+  const j0 = Math.max(0, Math.floor(jMin));
+  const j1 = Math.min(N, Math.ceil(jMax));
   for (let j = j0; j <= j1; j++){
     for (let i = i0; i <= i1; i++){
-      const dx = i - ci, dy = j - cj;
-      if (dx * dx + dy * dy <= r2) H[j * Wd + i] = target;
+      if (pointInPolygon(i, j, lasso)) verts.push({ i, j });
     }
+  }
+  return verts;
+}
+
+// apply the active terrain tool to the lassoed vertices. `target` is only used
+// for flatten (height under the cursor at stroke start); raise/lower use the
+// relative `amount`; smooth is one 4-neighbour averaging pass over a snapshot
+// so every vertex reads its pre-smooth neighbours.
+function applyLasso(verts, target){
+  if (!verts.length) return;
+  const Wd = N + 1;
+  if (tool === 'smooth'){
+    const snap = H.slice();
+    for (const { i, j } of verts){
+      const idx = j * Wd + i;
+      let sum = 0, n = 0;
+      if (i > 0){ sum += snap[idx - 1]; n++; }
+      if (i < N){ sum += snap[idx + 1]; n++; }
+      if (j > 0){ sum += snap[idx - Wd]; n++; }
+      if (j < N){ sum += snap[idx + Wd]; n++; }
+      H[idx] = sum / n;
+    }
+  } else if (tool === 'raise'){
+    for (const { i, j } of verts) H[j * Wd + i] = Math.min(1, H[j * Wd + i] + amount);
+  } else if (tool === 'lower'){
+    for (const { i, j } of verts) H[j * Wd + i] = Math.max(0, H[j * Wd + i] - amount);
+  } else if (tool === 'flatten'){
+    for (const { i, j } of verts) H[j * Wd + i] = target;
   }
   dirty = true;
 }
@@ -773,9 +879,9 @@ function undo(){
   updateStatus();
 }
 
-function setBrushRadius(r){
-  brushRadius = clamp(r, 1, 10);
-  document.getElementById('brushVal').textContent = brushRadius;
+function setAmount(a){
+  amount = clamp(a, 0.05, 1);
+  document.getElementById('amountVal').textContent = amount.toFixed(2);
 }
 
 function setObjSize(s){
@@ -811,16 +917,19 @@ window.__terrain = {
   setTool,
   pickTile,
   gridPos,
-  flattenRegion,
   flattenRect,
-  setBrushRadius,
+  setAmount,
+  pointInPolygon,
+  lassoVertices,
+  applyLasso,
   setObjSize,
   pushUndo,
   undo,
   objects: () => objects.slice(),
-  get brushRadius(){ return brushRadius; },
+  get amount(){ return amount; },
+  get lassoPath(){ return lassoPath; },
   get objSize(){ return objSize; },
-  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, brushRadius, objSize }; },
+  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize }; },
 };
 
 // ---------- init ----------
