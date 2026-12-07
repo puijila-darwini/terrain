@@ -106,10 +106,22 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
 Expected: `23/23 passed`.
 
 Note: on this box the headless-Chrome CLI can hang at GPU-process init
-(after a reboot) and Playwright's Chromium can crash under software rendering
-of the canvas. The core lasso logic (checks 15–16) is also verified with a
-node script (`~/ai/tmp/terrain-test/lasso-node-test.js`), which is the
-reliable path when the browser is unstable.
+(after a reboot), so the full 23-check harness above is the primary gate but
+may need a retry. The core lasso logic (checks 15–16) is also verified with a
+node script (`~/ai/tmp/terrain-test/lasso-node-test.js`), which is the most
+reliable path. The pointer-lasso *interaction* (check 17's browser e2e) is
+verified end-to-end with a Playwright script
+(`~/ai/tmp/terrain-test/lasso-e2e.js`) that drives the real page in headless
+Chrome — it clicks a terrain tool, draws a lasso, and asserts the enclosed
+region is modified while the camera does not pan. That invocation works here
+(the bare Chrome CLI is what hangs at GPU init, not Playwright):
+
+```sh
+cd ~/ai/tmp/terrain-test
+cp ../../small/terrain/index.html terrain-live.html
+python3 -m http.server 8098 --bind 127.0.0.1 &
+node lasso-e2e.js   # 7/7 assertions; exit 0 on pass
+```
 
 ## Test hooks
 

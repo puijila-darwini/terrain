@@ -409,6 +409,7 @@ canvas.addEventListener('pointermove', e => {
   p.x = e.clientX; p.y = e.clientY;
   if (pointers.size >= 2){
     if (!pinch){
+      lassoPath = null; // pinch (pan/zoom) takes over; abandon any lasso
       const a = [...pointers.values()];
       pinch = {
         dist: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y),
@@ -436,8 +437,11 @@ canvas.addEventListener('pointermove', e => {
     dirty = true;
     updateStatus();
   } else if (pointerDown){
-    if (isTerrainTool(tool) && e.button === 0){
-      // extend the lasso as the cursor moves (min 0.25 tile between points)
+    if (lassoPath !== null){
+      // extend the lasso as the cursor moves (min 0.25 tile between points).
+      // lassoPath is the reliable "in progress" signal: it is set on
+      // pointerdown for terrain tools and cleared on pointerup/pointercancel.
+      // (e.button is -1 on pointermove, not 0, so it cannot gate the lasso.)
       const pos = gridPos(e.clientX, e.clientY);
       const last = lassoPath[lassoPath.length - 1];
       if (Math.hypot(pos.i - last.i, pos.j - last.j) > 0.25) lassoPath.push(pos);
