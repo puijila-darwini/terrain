@@ -106,6 +106,7 @@
       <button type="button" data-tool="tree">tree</button>
       <button type="button" data-tool="cube">cube</button>
       <button type="button" data-tool="marker">marker</button>
+      <button type="button" data-tool="walker">walker</button>
       <button type="button" data-tool="erase">erase</button>
     </div>
     <label>size <span class="val" id="sizeVal">1</span></label>
@@ -600,7 +601,7 @@ window.addEventListener('drop', e => {
 });
 
 // ---------- objects ----------
-const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6' };
+const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0' };
 const STORE_KEY = 'terrain-objects-v1';
 
 function saveObjects(){
@@ -615,10 +616,13 @@ function loadObjects(){
     objects = Array.isArray(arr) ? arr
       .filter(o =>
         o && typeof o.i === 'number' && typeof o.j === 'number' &&
-        ['tree', 'cube', 'marker'].includes(o.type))
+        ['tree', 'cube', 'marker', 'walker'].includes(o.type))
       // v1 entries have no size; default to 1 so old objects load unchanged
       .map(o => ({ i: o.i, j: o.j, type: o.type, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
       : [];
+    // walkers are live: give each a first step time on load
+    for (const o of objects)
+      if (o.type === 'walker') o.next = performance.now() + (600 + Math.random() * 900);
   } catch (e) { objects = []; }
 }
 
@@ -626,6 +630,7 @@ function placeObject(i, j, type, size){
   if (i < 0 || i >= N || j < 0 || j >= N) return;
   if (!size) size = 1;
   size = clamp(size, 1, N);
+  if (type === 'walker') size = 1; // a walker is always a single tile
   // top-left tile of a `size`×`size` footprint centred on the clicked tile,
   // clamped so the whole footprint stays in bounds
   const i0 = clamp(i - Math.floor((size - 1) / 2), 0, N - size);
@@ -644,6 +649,11 @@ function placeObject(i, j, type, size){
     }
     if (k >= 0) objects[k].type = type;
     else objects.push({ i: i0, j: j0, type, size });
+    if (type === 'walker'){
+      // a freshly placed (or re-typed) walker gets its own wander clock
+      const w = k >= 0 ? objects[k] : objects[objects.length - 1];
+      w.next = performance.now() + (600 + Math.random() * 900);
+    }
   }
   saveObjects();
   dirty = true;
@@ -657,6 +667,30 @@ function clearObjects(){
   saveObjects();
   dirty = true;
   updateStatus();
+}
+
+// walkers: each steps to a random in-bounds neighbour tile on its own clock.
+// `o.next` is the timestamp (performance.now(), ms) of the next step.
+function stepWalkers(now){
+  let moved = false;
+  for (const o of objects){
+    if (o.type !== 'walker') continue;
+    if (typeof o.next !== 'number') o.next = now + (600 + Math.random() * 900);
+    if (now < o.next) continue;
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const options = dirs.map(([di, dj]) => [o.i + di, o.j + dj])
+      .filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N);
+    if (options.length){
+      const [ni, nj] = options[(Math.random() * options.length) | 0];
+      o.i = ni; o.j = nj;
+      moved = true;
+    }
+    o.next = now + (600 + Math.random() * 900); // 600–1500 ms per step
+  }
+  if (moved){
+    dirty = true;
+    saveObjects();
+  }
 }
 
 function setTool(type){
@@ -750,8 +784,8 @@ function drawObjectShape(type, cx, cy, s){
     ctx.lineTo(cx, cy - 26 * s);
     ctx.closePath();
     ctx.stroke();
-  } else if (type === 'cube'){
-    // wireframe cube, side 8s
+  } else if (type === 'cube' || type === 'walker'){
+    // wireframe cube, side 8s (the walker is a cube too — it just moves)
     const a = 4 * s, c = 2 * s, top = cy - 8 * s;
     const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
     const b = t.map(p => [p[0], p[1] + 8 * s]);
@@ -965,7 +999,9 @@ window.__terrain = {
   setObjSize,
   pushUndo,
   undo,
+  stepWalkers,
   objects: () => objects.slice(),
+  walkers: () => objects.filter(o => o.type === 'walker').slice(),
   get amount(){ return amount; },
   get water(){ return water; },
   get lassoPath(){ return lassoPath; },
@@ -982,6 +1018,7 @@ setTool('tree');
 requestAnimationFrame(frame);
 
 function frame(){
+  stepWalkers(performance.now());
   if (dirty){ render(); dirty = false; }
   requestAnimationFrame(frame);
 }

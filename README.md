@@ -92,6 +92,17 @@ the waterline lighter teal). The outer boundary is split the same way — straw
 where it's land, teal where it's submerged. Moving the slider only re-renders:
 it changes no heights and pushes no undo entry.
 
+## Walkers
+
+The **walker** is a fourth object type (after tree/cube/marker): a single-tile
+wireframe cube that wanders the map on its own. Click to place one (the size
+slider is ignored — a walker is always size 1); it then steps to a random
+in-bounds neighbour tile every 600–1500 ms, always sitting on the current
+height of the tile it occupies. Walkers persist in localStorage like the other
+objects — on reload each keeps its position and resumes wandering with a fresh
+step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
+from the static green cube.
+
 ## Box integration
 
 Served by boxweb's `handler` tier (the bytes live in this tree, no extra
@@ -133,6 +144,7 @@ cp ../../small/terrain/index.html terrain-live.html
 python3 -m http.server 8098 --bind 127.0.0.1 &
 node lasso-e2e.js   # 7/7 assertions; exit 0 on pass
 node water-e2e.js   # 12/12 assertions; exit 0 on pass
+node walker-e2e.js  # 9/9 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -141,12 +153,19 @@ pixels (all wet), at 0.5 both are present, and the water-pixel count is
 monotonic in the level. It also drives the slider's `input` event to check
 the user path updates `state.water` and the label.
 
+`walker-e2e.js` verifies the walker: it selects the walker tool, clicks the
+canvas to place one (asserting type/size/bounds), checks the cube is drawn
+(purple pixels), forces a deterministic step via `stepWalkers` (position
+changes, stays in bounds), and samples the position over ~2.5 s to confirm the
+walker moves on its own and stays in bounds.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
 `gridPos`, `flattenRect`, `setAmount`, `setWater`, `pointInPolygon`,
-`lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`, `undo`, `objects`,
-`amount`, `water`, `lassoPath`, `objSize`, `state` for
+`lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`, `undo`,
+`stepWalkers`, `objects`, `walkers`, `amount`, `water`, `lassoPath`,
+`objSize`, `state` for
 programmatic driving (used by the harness).
