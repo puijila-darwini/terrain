@@ -81,6 +81,17 @@ snapshots, cleared when the source image or resolution changes). Multi-tile
 plops use a rectangular flatten (`flattenRect`): placing a size-`n` object
 levels its `n`×`n` footprint to the cursor height (see Objects).
 
+## Water
+
+A single datum level (the **water** slider, 0–1, step 0.01, default 0.5)
+splits the heightmap into land and wet: every wireframe edge whose endpoint
+average height is below the datum is drawn as water, everything at or above
+it is land. Land keeps the existing height-banded colour (dark green → straw);
+submerged edges get a depth-graded blue (deeper bands darker navy, bands near
+the waterline lighter teal). The outer boundary is split the same way — straw
+where it's land, teal where it's submerged. Moving the slider only re-renders:
+it changes no heights and pushes no undo entry.
+
 ## Box integration
 
 Served by boxweb's `handler` tier (the bytes live in this tree, no extra
@@ -121,14 +132,21 @@ cd ~/ai/tmp/terrain-test
 cp ../../small/terrain/index.html terrain-live.html
 python3 -m http.server 8098 --bind 127.0.0.1 &
 node lasso-e2e.js   # 7/7 assertions; exit 0 on pass
+node water-e2e.js   # 12/12 assertions; exit 0 on pass
 ```
+
+`water-e2e.js` verifies the water datum by pixel count: with the water level
+at 0 the canvas has zero water-ish pixels (all land), at 1 zero land-ish
+pixels (all wet), at 0.5 both are present, and the water-pixel count is
+monotonic in the level. It also drives the slider's `input` event to check
+the user path updates `state.water` and the label.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
-`gridPos`, `flattenRect`, `setAmount`, `pointInPolygon`, `lassoVertices`,
-`applyLasso`, `setObjSize`, `pushUndo`, `undo`, `objects`, `amount`,
-`lassoPath`, `objSize`, `state` for
+`gridPos`, `flattenRect`, `setAmount`, `setWater`, `pointInPolygon`,
+`lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`, `undo`, `objects`,
+`amount`, `water`, `lassoPath`, `objSize`, `state` for
 programmatic driving (used by the harness).

@@ -97,6 +97,10 @@
     <input type="range" id="heightSlider" min="10" max="160" step="5" value="60">
   </div>
   <div class="row">
+    <label>water <span class="val" id="waterVal">0.50</span></label>
+    <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
+  </div>
+  <div class="row">
     <label>objects <span class="val" id="objVal">0</span></label>
     <div class="tools">
       <button type="button" data-tool="tree">tree</button>
@@ -155,6 +159,7 @@ let dirty = true;
 let objects = [];       // {i, j, type}
 let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
 let amount = 0.2;       // raise/lower amount (0.05..1)
+let water = 0.5;        // datum level in normalised height (0..1); below = wet
 let objSize = 1;        // object footprint size in tiles (square; 1 = single tile)
 let flattenTarget = 0;  // target height for the active lasso (flatten)
 let lassoPath = null;   // array of {i, j} grid points while a lasso is being drawn
@@ -170,6 +175,13 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function bandColor(k){
   const t = (k + 0.5) / B;
   return `rgb(${Math.round(40 + 202 * t)},${Math.round(90 + 140 * t)},${Math.round(70 + 96 * t)})`;
+}
+// water colour for a submerged band: deeper (lower k) = darker blue,
+// shallower (higher k, near the waterline) = lighter teal
+function waterColor(k){
+  const top = Math.max(1, Math.floor(water * B)); // highest submerged band (the waterline)
+  const t = k / top;
+  return `rgb(${Math.round(10 + 55 * t)},${Math.round(30 + 115 * t)},${Math.round(55 + 110 * t)})`;
 }
 
 // ---------- render ----------
@@ -189,9 +201,11 @@ function render(){
   const jMin = Math.max(0, Math.floor((a0 - b1) / 2) - 1);
   const jMax = Math.min(N, Math.ceil((a1 - b0) / 2) + 1);
 
-  const bands = [];
-  for (let k = 0; k < B; k++) bands.push(new Path2D());
-  const boundary = new Path2D();
+  const bandsLand = [];
+  const bandsWater = [];
+  for (let k = 0; k < B; k++){ bandsLand.push(new Path2D()); bandsWater.push(new Path2D()); }
+  const boundaryLand = new Path2D();
+  const boundaryWater = new Path2D();
 
   const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
   const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
@@ -199,9 +213,15 @@ function render(){
   const addEdge = (i0, j0, h0, i1, j1, h1, isBoundary) => {
     const x0 = sx(i0, j0, h0), y0 = sy(i0, j0, h0);
     const x1 = sx(i1, j1, h1), y1 = sy(i1, j1, h1);
-    if (isBoundary){ boundary.moveTo(x0, y0); boundary.lineTo(x1, y1); return; }
-    const b = Math.min(B - 1, Math.floor(((h0 + h1) / 2) * B));
-    const p = bands[b];
+    const avg = (h0 + h1) / 2;
+    const wet = avg < water;
+    if (isBoundary){
+      (wet ? boundaryWater : boundaryLand).moveTo(x0, y0);
+      (wet ? boundaryWater : boundaryLand).lineTo(x1, y1);
+      return;
+    }
+    const b = Math.min(B - 1, Math.floor(avg * B));
+    const p = wet ? bandsWater[b] : bandsLand[b];
     p.moveTo(x0, y0); p.lineTo(x1, y1);
   };
 
@@ -222,11 +242,19 @@ function render(){
   for (let k = 0; k < B; k++){
     ctx.strokeStyle = bandColor(k);
     ctx.lineWidth = 1;
-    ctx.stroke(bands[k]);
+    ctx.stroke(bandsLand[k]);
+  }
+  for (let k = 0; k < B; k++){
+    ctx.strokeStyle = waterColor(k);
+    ctx.lineWidth = 1;
+    ctx.stroke(bandsWater[k]);
   }
   ctx.strokeStyle = 'rgba(242,230,166,0.85)';
   ctx.lineWidth = 2;
-  ctx.stroke(boundary);
+  ctx.stroke(boundaryLand);
+  ctx.strokeStyle = 'rgba(65,145,165,0.85)';
+  ctx.lineWidth = 2;
+  ctx.stroke(boundaryWater);
 
   drawLasso();
   drawObjects();
@@ -537,6 +565,7 @@ document.getElementById('heightSlider').addEventListener('input', e => setHeight
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('undoBtn').addEventListener('click', undo);
 document.getElementById('amountSlider').addEventListener('input', e => setAmount(+e.target.value));
+document.getElementById('waterSlider').addEventListener('input', e => setWater(+e.target.value));
 document.getElementById('sizeSlider').addEventListener('input', e => setObjSize(+e.target.value));
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -888,6 +917,12 @@ function setAmount(a){
   document.getElementById('amountVal').textContent = amount.toFixed(2);
 }
 
+function setWater(w){
+  water = clamp(w, 0, 1);
+  document.getElementById('waterVal').textContent = water.toFixed(2);
+  dirty = true; // water level changes the render (land/water split)
+}
+
 function setObjSize(s){
   objSize = clamp(s, 1, 8);
   document.getElementById('sizeVal').textContent = objSize;
@@ -923,6 +958,7 @@ window.__terrain = {
   gridPos,
   flattenRect,
   setAmount,
+  setWater,
   pointInPolygon,
   lassoVertices,
   applyLasso,
@@ -931,9 +967,10 @@ window.__terrain = {
   undo,
   objects: () => objects.slice(),
   get amount(){ return amount; },
+  get water(){ return water; },
   get lassoPath(){ return lassoPath; },
   get objSize(){ return objSize; },
-  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize }; },
+  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water }; },
 };
 
 // ---------- init ----------
