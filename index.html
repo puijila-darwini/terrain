@@ -75,7 +75,7 @@
     padding:4px 14px;border-radius:999px;pointer-events:none;white-space:nowrap;
   }
 
-  #legend{position:fixed;bottom:14px;right:14px;z-index:10;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
+  #legend{position:fixed;top:14px;right:14px;z-index:10;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
   #legend .bar{width:10px;height:110px;border:1px solid var(--phthalo-border);background:linear-gradient(to top, rgb(53,99,76), rgb(231,221,160))}
 
   #dropzone{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(7,19,16,0.72);cursor:pointer}
@@ -103,6 +103,11 @@
   #tileDialog .row{margin-top:8px}
   #objectDialog #objMove{width:100%;margin-top:12px;margin-bottom:8px}
   #objectDialog #objErase{width:100%;margin-top:8px}
+  #timeDialog{right:14px;left:auto}
+  #timeDialog .row{margin-top:8px}
+  #timeDialog .btnrow{display:flex;gap:6px;margin-top:10px}
+  #timeDialog .btnrow button{flex:1}
+  #timeBtn{margin-top:12px;width:100%}
   #objectDialog .walker-ctl{margin-top:10px}
   #objectDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #objectDialog .target-inputs{display:flex;gap:10px;margin-top:4px}
@@ -158,6 +163,7 @@
     </div>
   </div>
   <button id="resetBtn" type="button">reset view</button>
+  <button id="timeBtn" type="button">time</button>
   <div id="status"></div>
 </div>
 
@@ -210,6 +216,23 @@
   <div class="row"><label>water <span class="val" id="tileWaterVal"></span></label></div>
   <div class="row"><label>objects <span class="val" id="tileObjectsVal"></span></label></div>
   <div class="row"><label>incoming <span class="val" id="tileIncomingVal"></span></label></div>
+</div>
+
+<div id="timeDialog" class="objdialog" style="display:block">
+  <div class="cardhead">
+    <h3>time</h3>
+    <button id="timeClose" type="button" title="close">×</button>
+  </div>
+  <div class="row"><label>clock <span class="val" id="timeClockVal"></span></label></div>
+  <div class="row"><label>steps <span class="val" id="timeStepsVal"></span></label></div>
+  <div class="row">
+    <label>speed <span class="val" id="timeSpeedVal">1.00×</span></label>
+    <input type="range" id="timeSpeed" min="0.25" max="4" step="0.25" value="1" title="global time speed — every walker">
+  </div>
+  <div class="btnrow">
+    <button id="timePlayBtn" type="button">pause</button>
+    <button id="timeStepBtn" type="button">step</button>
+  </div>
 </div>
 
 <div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
@@ -690,6 +713,16 @@ document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('tileClose').addEventListener('click', deselect);
+document.getElementById('timeClose').addEventListener('click', () => {
+  document.getElementById('timeDialog').style.display = 'none';
+});
+document.getElementById('timeBtn').addEventListener('click', () => {
+  const d = document.getElementById('timeDialog');
+  d.style.display = d.style.display === 'block' ? 'none' : 'block';
+});
+document.getElementById('timePlayBtn').addEventListener('click', toggleTimePlaying);
+document.getElementById('timeStepBtn').addEventListener('click', stepOnce);
+document.getElementById('timeSpeed').addEventListener('input', e => setTimeSpeed(+e.target.value));
 document.getElementById('objErase').addEventListener('click', () => {
   if (selectedObject){
     if (moveObject === selectedObject) cancelMove();
@@ -802,7 +835,7 @@ function loadObjects(){
     for (const o of objects)
       if (o.type === 'walker'){
         ensureWalkerDefaults(o);
-        o.next = performance.now() + baseStepInterval(o);
+        o.next = simTime + baseStepInterval(o);
       }
   } catch (e) { objects = []; }
 }
@@ -834,7 +867,7 @@ function placeObject(i, j, type, size){
       // a freshly placed (or re-typed) walker gets its own wander clock
       const w = k >= 0 ? objects[k] : objects[objects.length - 1];
       ensureWalkerDefaults(w); // re-typed objects may lack them
-      w.next = performance.now() + baseStepInterval(w);
+      w.next = simTime + baseStepInterval(w);
     }
   }
   // if the selected object was erased, drop the selection
@@ -868,7 +901,7 @@ function dropMoveObject(){
   const o = moveObject;
   moveObject = null;
   canvas.classList.remove('moving');
-  if (o.type === 'walker') o.next = performance.now() + baseStepInterval(o);
+  if (o.type === 'walker') o.next = simTime + baseStepInterval(o);
   saveObjects();
   dirty = true;
   updateStatus();
@@ -1012,6 +1045,54 @@ function setVal(id, text){
   if (el && el.textContent !== text) el.textContent = text;
 }
 
+// ---------- time control: the simulation clock driving the walkers' steps ----------
+// simTime advances only while timePlaying, at timeSpeed × real time. Every
+// walker clock (o.next) lives on simTime, so pause freezes the walkers in
+// place (no catch-up on resume) and the global speed scales the whole
+// simulation — independent of each walker's own speed.
+let simTime = 0;              // simulation time in ms
+let lastRealTime = performance.now();
+let timePlaying = true;       // whether simTime advances
+let timeSpeed = 1;            // global speed multiplier (1 = real time)
+let totalSteps = 0;           // total tile moves made by all walkers
+const STEP_TICK = 600;        // one manual step advances the sim by this many ms
+
+function toggleTimePlaying(){
+  timePlaying = !timePlaying;
+  updateTimeDialog();
+}
+
+function setTimeSpeed(s){
+  timeSpeed = clamp(s, 0.25, 4);
+  updateTimeDialog();
+}
+
+// advance the simulation by one tick, letting due walkers step
+function stepOnce(){
+  simTime += STEP_TICK;
+  stepWalkers(simTime);
+  updateTimeDialog();
+}
+
+// format simTime as mm:ss.cc
+function formatSimTime(ms){
+  const s = ms / 1000;
+  const m = Math.floor(s / 60);
+  const sec = s - m * 60;
+  return `${String(m).padStart(2, '0')}:${sec.toFixed(2).padStart(5, '0')}`;
+}
+
+// refresh the time dialog's readouts (no-op while hidden)
+function updateTimeDialog(){
+  const dialog = document.getElementById('timeDialog');
+  if (!dialog || dialog.style.display === 'none') return;
+  setVal('timeClockVal', formatSimTime(simTime));
+  setVal('timeStepsVal', String(totalSteps));
+  setVal('timeSpeedVal', timeSpeed.toFixed(2) + '×');
+  const playBtn = document.getElementById('timePlayBtn');
+  if (playBtn) playBtn.textContent = timePlaying ? 'pause' : 'play';
+}
+
 // walkers: each steps on its own clock. Locomotion state machine:
 //   'stationary' — never moves
 //   'random'     — steps to a random in-bounds, habitat-legal neighbour tile
@@ -1053,6 +1134,7 @@ function stepWalkers(now){
       const [ni, nj] = options[(Math.random() * options.length) | 0];
       o.i = ni; o.j = nj;
       moved = true;
+      totalSteps++;
     }
     o.next = now + baseStepInterval(o); // step interval scaled by speed
   }
@@ -1518,6 +1600,14 @@ window.__terrain = {
   walkers: () => objects.filter(o => o.type === 'walker').slice(),
   selectedObject: () => selectedObject,
   selectedTile: () => selectedTile,
+  get simTime(){ return simTime; },
+  get timePlaying(){ return timePlaying; },
+  get timeSpeed(){ return timeSpeed; },
+  get totalSteps(){ return totalSteps; },
+  toggleTimePlaying,
+  setTimeSpeed,
+  stepOnce,
+  formatSimTime,
   get amount(){ return amount; },
   get water(){ return water; },
   get lassoPath(){ return lassoPath; },
@@ -1534,7 +1624,11 @@ setTool('tree');
 requestAnimationFrame(frame);
 
 function frame(){
-  stepWalkers(performance.now());
+  const now = performance.now();
+  if (timePlaying) simTime += (now - lastRealTime) * timeSpeed;
+  lastRealTime = now;
+  stepWalkers(simTime);
+  updateTimeDialog();
   if (dirty){ render(); dirty = false; }
   requestAnimationFrame(frame);
 }

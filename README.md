@@ -107,6 +107,10 @@ ignored — a walker is always size 1). Each walker carries its own step clock
 - **toward** — steps one tile per clock tick towards the target tile `(X, Y)`
   (typed in the dialog), holding its position once it arrives.
 
+The step clocks all live on the global simulation clock (see **Time**): pause
+freezes every walker in place and the global speed scales the whole world at
+once.
+
 The **habitat** restricts which tiles the walker may enter, judged against the
 current water datum: **terrestrial** only dry tiles, **aquatic** only wet
 tiles, **amphibian** both. A blocked step simply waits for the next clock tick
@@ -118,6 +122,25 @@ its position, locomotion, habitat, speed and target, and resumes with a fresh
 step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
 from the static green cube; a walker in **toward** locomotion is drawn in a
 brighter purple (`#A67BDC`) with a small straw cross marking its target tile.
+
+## Time
+
+The **time** dialog (toggled by the *time* button in the control card) controls
+and measures the passage of time — the global simulation clock the walkers step
+on. `simTime` (ms) advances at `timeSpeed` × real time while playing, and every
+walker's step clock (`o.next`) lives on `simTime`:
+
+- **pause / play** — freezes the simulation clock; walkers stop in place with no
+  catch-up on resume;
+- **speed** — a global multiplier (0.25–4, the same range as the per-walker
+  speed slider) scaling how fast the simulation runs;
+- **step** — advances the clock by one deterministic tick (600 ms, the minimum
+  walker step interval) and steps every walker whose clock is due;
+- **clock** — the elapsed simulation time as `mm:ss.cc` (e.g. `00:03.84`);
+- **steps** — the total number of tile moves made by all walkers.
+
+Walkers placed, moved or reloaded get their first step scheduled on `simTime`,
+so pause/resume and speed affect the whole world at once.
 
 ## Selection & properties dialog
 
@@ -229,6 +252,7 @@ node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 21/21 assertions; exit 0 on pass
+node time-e2e.js        # 25/25 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -296,6 +320,17 @@ objects while it hasn't arrived); that selecting an object hides the tile
 dialog (mutual exclusion); and that Escape and the close button both hide it. It
 also confirms the diamond draws with zero objects.
 
+`time-e2e.js` verifies the time dialog: that it is visible by default with the
+clock playing at 1× and zero steps; that the sim clock advances at ≈real time
+at 1×; that pause freezes the clock exactly (no catch-up on resume) and resume
+continues from the paused instant; that the speed slider writes back and the
+clock runs twice as fast at 2× (and resets to 1×); that step advances the clock
+by one 600 ms tick (exactly while paused); that the clock and steps readouts
+match `simTime` and `totalSteps`; that a walker's move increments the step
+count by 1; that `formatSimTime` formats 0, 6500 ms, 65000 ms and 3661500 ms
+as `00:00.00`, `00:06.50`, `01:05.00` and `61:01.50`; and that the × and the
+control-card time button toggle the dialog's visibility.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -307,6 +342,8 @@ also confirms the diamond draws with zero objects.
 `findObjectAt`, `selectObject`, `selectTile`, `deselect`,
 `objects`, `walkers`, `selectedObject`, `selectedTile`,
 `updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
+`simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
+`toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
 `amount`, `water`, `lassoPath`,
 `objSize`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
