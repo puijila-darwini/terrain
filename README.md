@@ -23,7 +23,8 @@ Image pipeline:
 |---|---|
 | click | place the selected object on the tile under the cursor — or, if the tile already has an object, select it (the erase tool still erases on click) |
 | right-click | erase the object on that tile |
-| Escape | close the object properties dialog (deselect) |
+| Escape | close the object properties dialog (deselect); while in move mode, cancel the move (restore the object to its pre-pick position) |
+| move (from the object dialog) | enter move mode: the object follows the cursor; click to drop it, Esc to cancel |
 | drag | pan (grab semantics — terrain follows the cursor); with a terrain tool active, drag draws the lasso outline instead |
 | wheel | zoom, anchored on the cursor |
 | two-finger pinch | zoom |
@@ -127,6 +128,18 @@ head), position `(i, j)`, size (`n×n`), and the terrain height under its
 footprint (average of the footprint's corner vertices). The **erase** button
 removes the object; **×** or **Escape** closes the dialog.
 
+The **move** button starts move mode for the selected object: the canvas takes
+on a grab-hand cursor, the object follows the cursor as it moves (the cursor
+itself is the handle — the mouse button need not be held down), and the
+position is committed live so the object rides the terrain and the dialog
+shows the new coordinates. The footprint stays centred on the cursor and is
+clamped to the map edge, exactly as on placement. **Click** (press and
+release) drops the object at the cursor; **Escape** or **pointercancel**
+cancels the move and restores the pre-pick position. While a walker is being
+carried its step clock is suspended, and on drop it resets to a fresh
+600–1500 ms interval. Move mode never starts a lasso or pan, and right-click
+does not erase while an object is being moved.
+
 The selection is drawn on the canvas as a straw diamond around the object's
 footprint at its average height, so it follows walkers as they move. The
 selection is tracked as an object reference (not an index), so it survives
@@ -187,6 +200,7 @@ node water-e2e.js       # 12/12 assertions; exit 0 on pass
 node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
+node move-e2e.js        # 22/22 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -223,6 +237,24 @@ clock (a 4× walker skips a step at +100 ms but steps at +400 ms), and that
 the dialog shows the properties for walkers only with values reflecting the
 object, the target row visible only in toward mode, and inputs writing back
 clamped to the map bounds.
+
+`move-e2e.js` verifies move mode and dialog erase: it places a size-1 cube,
+selects it, and confirms the dialog shows the move button; it starts move mode
+(the canvas takes the `moving` class and the status line shows the
+"move: click to drop · Esc to cancel" hint), confirms the object follows the
+cursor with the button released, drops it on release (position held, move mode
+ends, persisted to localStorage, and the cube is actually drawn at the new tile
+by colour pixel count). It then cancels a move with Escape and confirms the
+pre-pick position is restored. A size-3 cube is placed and moved to two visible
+corner-adjacent tiles, asserting the anchor clamps to the map edge (footprint
+stays in bounds) and the size is kept on drop. A walker is carried for well
+over its step interval (it does not step while held) and its step clock is
+reset on drop (it steps again afterwards). Finally the dialog erase button
+removes the selected object, and a press-drag-release in move mode drops the
+object instead of starting a lasso. Note the corner-adjacent tiles it uses
+(`(1,80)`, `(60,1)`) are chosen to avoid the control card, which overlays the
+far-left/top of the diamond; a tile hidden under the toolbar receives no
+pointer events.
 
 ## Test hooks
 

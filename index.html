@@ -24,6 +24,7 @@
   }
   #terrain{position:fixed;inset:0;display:block;cursor:grab}
   #terrain.dragging{cursor:grabbing}
+  #terrain.moving{cursor:grabbing}
 
   /* --- control card (house style: Nilotic Greenhouse, copied from police/dashboard) --- */
   #controls{
@@ -99,7 +100,8 @@
   #objectDialog .cardhead button{padding:1px 9px;font-size:12px;background:transparent;border:1px solid var(--royal-soft);border-bottom:1px solid var(--royal-soft);color:var(--straw-soft)}
   #objectDialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
   #objectDialog .row{margin-top:8px}
-  #objectDialog #objErase{width:100%;margin-top:12px}
+  #objectDialog #objMove{width:100%;margin-top:12px;margin-bottom:8px}
+  #objectDialog #objErase{width:100%;margin-top:8px}
   #objectDialog .walker-ctl{margin-top:10px}
   #objectDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #objectDialog .target-inputs{display:flex;gap:10px;margin-top:4px}
@@ -192,6 +194,7 @@
       <input type="range" id="objSpeed" min="0.25" max="4" step="0.25" value="1">
     </div>
   </div>
+  <button id="objMove" type="button">move</button>
   <button id="objErase" type="button">erase</button>
 </div>
 
@@ -453,7 +456,7 @@ function updateStatus(){
   const o = objects.length ? ` · ${objects.length} object${objects.length > 1 ? 's' : ''}` : '';
   document.getElementById('objVal').textContent = objects.length;
   document.getElementById('status').textContent =
-    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}`;
+    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}${moveObject ? ' · move: click to drop · Esc to cancel' : ''}`;
 }
 
 function resetView(){
@@ -479,6 +482,9 @@ const pointers = new Map();
 let pointerDown = false, lastX = 0, lastY = 0;
 let pinch = null;
 let downX = 0, downY = 0;
+// move mode: the object currently being carried (or null), and its position
+// before the pick-up (for cancel)
+let moveObject = null, moveFrom = null;
 
 canvas.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -487,7 +493,7 @@ canvas.addEventListener('pointerdown', e => {
     lastX = e.clientX; lastY = e.clientY;
     pinch = null;
     downX = e.clientX; downY = e.clientY;
-    if (isTerrainTool(tool) && e.button === 0){
+    if (isTerrainTool(tool) && e.button === 0 && !moveObject){
       const pos = gridPos(e.clientX, e.clientY);
       flattenTarget = heightAtF(pos.i, pos.j);
       lassoPath = [pos];
@@ -501,6 +507,12 @@ canvas.addEventListener('pointerdown', e => {
 
 canvas.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId);
+  if (moveObject && pointers.size <= 1){
+    // move mode: the object follows the cursor (no pan, no lasso). Works
+    // with the button released too — the cursor itself is the handle.
+    moveObjectToCursor(e.clientX, e.clientY);
+    return;
+  }
   if (!p) return;
   p.x = e.clientX; p.y = e.clientY;
   if (pointers.size >= 2){
@@ -570,6 +582,10 @@ canvas.addEventListener('pointerup', e => {
   const lasso = lassoPath;
   lassoPath = null;
   endPointer(e);
+  if (moveObject){
+    dropMoveObject(); // move mode: any release drops the object
+    return;
+  }
   // commit the lasso: apply the active terrain tool over the enclosed region
   if (isTerrainTool(tool) && e.button === 0 && lasso && lasso.length >= 3){
     const verts = lassoVertices(lasso);
@@ -595,9 +611,11 @@ canvas.addEventListener('pointerup', e => {
 canvas.addEventListener('pointercancel', e => {
   lassoPath = null; // abandon an in-progress lasso
   endPointer(e);
+  if (moveObject) cancelMove();
 });
 canvas.addEventListener('contextmenu', e => {
   e.preventDefault();
+  if (moveObject) return; // don't erase while an object is being moved
   const t = pickTile(e.clientX, e.clientY);
   if (t) placeObject(t.i, t.j, 'erase');
 });
@@ -629,7 +647,10 @@ window.addEventListener('keydown', e => {
   }
   if (e.key === 'r' || e.key === 'R') resetView();
   if (e.key === ' ') resetView();
-  if (e.key === 'Escape') deselect();
+  if (e.key === 'Escape'){
+    if (moveObject) cancelMove();
+    else deselect();
+  }
 });
 
 // ---------- wiring ----------
@@ -649,7 +670,18 @@ document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('objErase').addEventListener('click', () => {
-  if (selectedObject) removeObject(selectedObject.i, selectedObject.j);
+  if (selectedObject){
+    if (moveObject === selectedObject) cancelMove();
+    removeObject(selectedObject.i, selectedObject.j);
+  }
+});
+document.getElementById('objMove').addEventListener('click', () => {
+  const o = selectedObject;
+  if (!o || moveObject) return;
+  moveObject = o;
+  moveFrom = { i: o.i, j: o.j };
+  canvas.classList.add('moving');
+  updateStatus();
 });
 document.getElementById('objLoco').addEventListener('change', () => {
   const o = selectedObject;
@@ -792,6 +824,47 @@ function placeObject(i, j, type, size){
 
 function removeObject(i, j){ placeObject(i, j, 'erase'); }
 
+// move mode: the object follows the cursor until it is dropped (release) or
+// cancelled (Esc / pointercancel). The position is committed live so the
+// object rides the terrain; the pre-pick position is kept for cancel.
+function moveObjectToCursor(x, y){
+  const t = pickTile(x, y);
+  if (!t) return;
+  const o = moveObject;
+  // same centreing as placeObject: the footprint stays centred on the cursor
+  const i0 = clamp(t.i - Math.floor((o.size - 1) / 2), 0, N - o.size);
+  const j0 = clamp(t.j - Math.floor((o.size - 1) / 2), 0, N - o.size);
+  if (i0 !== o.i || j0 !== o.j){
+    o.i = i0; o.j = j0;
+    dirty = true;
+    if (selectedObject === o) updateDialog();
+  }
+}
+
+function dropMoveObject(){
+  const o = moveObject;
+  moveObject = null;
+  canvas.classList.remove('moving');
+  if (o.type === 'walker') o.next = performance.now() + baseStepInterval(o);
+  saveObjects();
+  dirty = true;
+  updateStatus();
+  if (selectedObject === o) updateDialog();
+}
+
+function cancelMove(){
+  const o = moveObject;
+  moveObject = null;
+  canvas.classList.remove('moving');
+  if (o && moveFrom){
+    o.i = moveFrom.i; o.j = moveFrom.j;
+    dirty = true;
+  }
+  saveObjects();
+  updateStatus();
+  if (selectedObject === o) updateDialog();
+}
+
 function clearObjects(){
   objects = [];
   if (selectedObject) deselect();
@@ -865,6 +938,7 @@ function stepWalkers(now){
   let moved = false;
   for (const o of objects){
     if (o.type !== 'walker') continue;
+    if (o === moveObject) continue; // a walker in move mode is being carried
     if (typeof o.next !== 'number') o.next = now + baseStepInterval(o);
     if (now < o.next) continue;
     let dirs;
