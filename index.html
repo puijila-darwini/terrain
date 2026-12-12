@@ -107,6 +107,14 @@
   #timeDialog .row{margin-top:8px}
   #timeDialog .btnrow{display:flex;gap:6px;margin-top:10px}
   #timeDialog .btnrow button{flex:1}
+  #lightDialog{top:160px;right:14px;left:auto;bottom:auto}
+  #lightDialog .row{margin-top:8px}
+  #lightDialog .btnrow{display:flex;gap:6px;margin-top:10px}
+  #lightDialog .btnrow button{flex:1}
+  #lightDialog .light-sources{display:flex;gap:6px}
+  #lightDialog select{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #lightDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
+  #lightDialog input[type=range]:disabled{opacity:0.4;cursor:default}
   #timeBtn{margin-top:12px;width:100%}
   #objectDialog .walker-ctl{margin-top:10px}
   #objectDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
@@ -164,6 +172,7 @@
   </div>
   <button id="resetBtn" type="button">reset view</button>
   <button id="timeBtn" type="button">time</button>
+  <button id="lightBtn" type="button">light</button>
   <div id="status"></div>
 </div>
 
@@ -235,6 +244,53 @@
   </div>
 </div>
 
+<div id="lightDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>light</h3>
+    <button id="lightClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>source</label>
+    <div class="light-sources">
+      <select id="lightSelect"></select>
+      <button id="lightAddBtn" type="button" title="add a light (superposition)">+</button>
+      <button id="lightRemoveBtn" type="button" title="remove the selected light">−</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>altitude <span class="val" id="lightAltVal">45°</span></label>
+    <input type="range" id="lightAlt" min="-90" max="90" step="1" value="45" title="elevation above the horizon (below = night)">
+  </div>
+  <div class="row">
+    <label>azimuth <span class="val" id="lightAzVal">45°</span></label>
+    <input type="range" id="lightAz" min="0" max="360" step="1" value="45" title="compass bearing the light comes from (0 = north)">
+  </div>
+  <div class="row">
+    <label>colour</label>
+    <input type="color" id="lightColor" value="#fff1d6">
+  </div>
+  <div class="row">
+    <label>luminosity <span class="val" id="lightIntensityVal">1.00</span></label>
+    <input type="range" id="lightIntensity" min="0" max="2" step="0.05" value="1">
+  </div>
+  <div class="row">
+    <label>ambient <span class="val" id="ambientVal">0.15</span></label>
+    <input type="range" id="ambientLevel" min="0" max="1" step="0.01" value="0.15" title="fill level so night is not pitch black">
+  </div>
+  <div class="row">
+    <label>ambient colour</label>
+    <input type="color" id="ambientColor" value="#7a82b8">
+  </div>
+  <div class="row">
+    <label>day cycle <span class="val" id="dayCycleVal">off</span></label>
+    <button id="dayCycleBtn" type="button">start</button>
+  </div>
+  <div class="row">
+    <label>season <span class="val" id="seasonVal">mid</span></label>
+    <input type="range" id="seasonSlider" min="0" max="1" step="0.01" value="0.5" title="winter → summer; sets the sun's peak altitude">
+  </div>
+</div>
+
 <div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
 
 <div id="legend">
@@ -269,6 +325,19 @@ let selectedTile = null;    // the selected tile {i, j} for the tile info dialog
 let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
+// ---------- lighting ----------
+// Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
+// A scene is lit by the superposition of the global ambient plus every light:
+//   colour = base * (ambient.level*ambient.color + Σ intensity*max(0, n·L)*color)
+let lights = [
+  { azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 }, // the sun (warm)
+];
+let ambient = { level: 0.15, color: [0.478, 0.51, 0.722] }; // dim blue fill for night
+let dayCycle = false;   // when true, the sun (lights[0]) follows simTime + season
+let season = 0.5;       // 0 = winter, 1 = summer (sets the sun's peak altitude)
+const SIM_DAY_MS = 600000;       // one full day in sim-time (ms)
+const SEASON_WINTER_MAXALT = 21.5; // deg — sun's peak altitude in winter
+const SEASON_SUMMER_MAXALT = 68.5; // deg — sun's peak altitude in summer
 let objSize = 1;        // object footprint size in tiles (square; 1 = single tile)
 let flattenTarget = 0;  // target height for the active lasso (flatten)
 let lassoPath = null;   // array of {i, j} grid points while a lasso is being drawn
@@ -281,16 +350,58 @@ const ctx = canvas.getContext('2d');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ---------- colour ----------
-function bandColor(k){
+function bandColorNum(k){
   const t = (k + 0.5) / B;
-  return `rgb(${Math.round(40 + 202 * t)},${Math.round(90 + 140 * t)},${Math.round(70 + 96 * t)})`;
+  return [(40 + 202 * t) / 255, (90 + 140 * t) / 255, (70 + 96 * t) / 255];
+}
+function bandColor(k){
+  const c = bandColorNum(k);
+  return `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
 }
 // water colour for a submerged band: deeper (lower k) = darker blue,
 // shallower (higher k, near the waterline) = lighter teal
-function waterColor(k){
+function waterColorNum(k){
   const top = Math.max(1, Math.floor(water * B)); // highest submerged band (the waterline)
   const t = k / top;
-  return `rgb(${Math.round(10 + 55 * t)},${Math.round(30 + 115 * t)},${Math.round(55 + 110 * t)})`;
+  return [(10 + 55 * t) / 255, (30 + 115 * t) / 255, (55 + 110 * t) / 255];
+}
+function waterColor(k){
+  const c = waterColorNum(k);
+  return `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
+}
+
+// ---------- lighting ----------
+// Unit vector from the surface toward a light at (azimuth, altitude), in
+// world space (x = i, y = j, z = up). Azimuth is a compass bearing in
+// degrees (0 = north, away from the viewer; 90 = east; 180 = south; 270 =
+// west); altitude is elevation above the horizon (negative = below it, i.e.
+// night). For an up-facing normal the dot product with a sub-horizon light
+// is always ≤ 0, so the sun below the horizon lights nothing.
+function lightDir(azimuth, altitude){
+  const a = altitude * Math.PI / 180;
+  const th = azimuth * Math.PI / 180;
+  const h = Math.cos(a);
+  return [h * Math.sin(th), -h * Math.cos(th), Math.sin(a)];
+}
+// Shade a base colour (channels 0..1) for a unit face normal (nx, ny, nz).
+// `lightDirs` is precomputed once per frame: one flat
+// [lx, ly, lz, intensity, r, g, b] entry per light. The result is the
+// superposition of the ambient plus every light, returned as [r, g, b] 0..255.
+function shade(base, nx, ny, nz, lightDirs){
+  let r = base[0] * ambient.level * ambient.color[0];
+  let g = base[1] * ambient.level * ambient.color[1];
+  let b = base[2] * ambient.level * ambient.color[2];
+  for (let li = 0; li < lightDirs.length; li++){
+    const L = lightDirs[li];
+    const illum = nx * L[0] + ny * L[1] + nz * L[2];
+    if (illum > 0){
+      const w = L[3] * illum;
+      r += base[0] * w * L[4];
+      g += base[1] * w * L[5];
+      b += base[2] * w * L[6];
+    }
+  }
+  return [clamp(r, 0, 1) * 255, clamp(g, 0, 1) * 255, clamp(b, 0, 1) * 255];
 }
 
 // ---------- render ----------
@@ -334,13 +445,53 @@ function render(){
     p.moveTo(x0, y0); p.lineTo(x1, y1);
   };
 
+  // Precompute the light directions once per frame (one flat entry per
+  // light; the superposition happens inside shade())
+  const lightDirs = lights.map(L => {
+    const d = lightDir(L.azimuth, L.altitude);
+    return [d[0], d[1], d[2], L.intensity, L.color[0], L.color[1], L.color[2]];
+  });
+
   const Wd = N + 1;
-  for (let j = jMin; j < jMax; j++){
-    for (let i = iMin; i < iMax; i++){
+  // Walk the quads in far-to-near order (by i+j): a larger i+j is closer to
+  // the viewer in this projection, so drawing them last keeps taller nearer
+  // quads over drawing the quads they occlude.
+  const sMin = iMin + jMin, sMax = iMax + jMax;
+  for (let s = sMin; s <= sMax; s++){
+    // quad (i, j) with j = s − i is valid for i ∈ [iMin, iMax) and
+    // j ∈ [jMin, jMax): i ≥ s − (jMax − 1) and i ≤ s − jMin
+    const iLo = Math.max(iMin, s - jMax + 1);
+    const iHi = Math.min(iMax, s - jMin + 1);
+    for (let i = iLo; i < iHi; i++){
+      const j = s - i;
       const h00 = H[j * Wd + i];
       const h10 = H[j * Wd + i + 1];
       const h11 = H[(j + 1) * Wd + i + 1];
       const h01 = H[(j + 1) * Wd + i];
+
+      // Fill the quad with its base band colour modulated by the lighting
+      const x00 = sx(i, j, h00), y00 = sy(i, j, h00);
+      const x10 = sx(i + 1, j, h10), y10 = sy(i + 1, j, h10);
+      const x11 = sx(i + 1, j + 1, h11), y11 = sy(i + 1, j + 1, h11);
+      const x01 = sx(i, j + 1, h01), y01 = sy(i, j + 1, h01);
+      const avg = (h00 + h10 + h11 + h01) / 4;
+      const wet = avg < water;
+      const b = Math.min(B - 1, Math.floor(avg * B));
+      const base = wet ? waterColorNum(b) : bandColorNum(b);
+      // Up-facing face normal from the height gradients (z component is 1)
+      const dhI = h00 - h10, dhJ = h00 - h01;
+      const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
+      const c = shade(base, dhI * inv, dhJ * inv, inv, lightDirs);
+      ctx.fillStyle = `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
+      ctx.beginPath();
+      ctx.moveTo(x00, y00);
+      ctx.lineTo(x10, y10);
+      ctx.lineTo(x11, y11);
+      ctx.lineTo(x01, y01);
+      ctx.closePath();
+      ctx.fill();
+
+      // Wireframe edges (accumulated for the stroke pass)
       addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
       addEdge(i, j, h00, i, j + 1, h01, false);                 // j-direction edge
       if (j === N - 1) addEdge(i, N, h01, i + 1, N, h11, true); // boundary (bottom)
@@ -723,6 +874,54 @@ document.getElementById('timeBtn').addEventListener('click', () => {
 document.getElementById('timePlayBtn').addEventListener('click', toggleTimePlaying);
 document.getElementById('timeStepBtn').addEventListener('click', stepOnce);
 document.getElementById('timeSpeed').addEventListener('input', e => setTimeSpeed(+e.target.value));
+document.getElementById('lightBtn').addEventListener('click', () => {
+  const d = document.getElementById('lightDialog');
+  d.style.display = d.style.display === 'block' ? 'none' : 'block';
+  updateLightDialog();
+});
+document.getElementById('lightClose').addEventListener('click', () => {
+  document.getElementById('lightDialog').style.display = 'none';
+});
+function hexToRgb(hex){
+  return [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ];
+}
+function updateLightSelect(){
+  const sel = document.getElementById('lightSelect');
+  sel.innerHTML = '';
+  lights.forEach((L, i) => {
+    const o = document.createElement('option');
+    o.value = i;
+    o.textContent = (i === 0 ? 'sun' : 'light ' + (i + 1)) + ` — ${L.azimuth}° / ${L.altitude}°`;
+    sel.appendChild(o);
+  });
+}
+document.getElementById('lightSelect').addEventListener('change', () => updateLightDialog());
+document.getElementById('lightAddBtn').addEventListener('click', () => {
+  addLight();
+  updateLightSelect();
+  updateLightDialog();
+});
+document.getElementById('lightRemoveBtn').addEventListener('click', () => {
+  const i = +document.getElementById('lightSelect').value;
+  removeLight(i);
+  updateLightSelect();
+  updateLightDialog();
+});
+document.getElementById('lightAlt').addEventListener('input', e => setLight(+document.getElementById('lightSelect').value, { altitude: +e.target.value }));
+document.getElementById('lightAz').addEventListener('input', e => setLight(+document.getElementById('lightSelect').value, { azimuth: +e.target.value }));
+document.getElementById('lightColor').addEventListener('input', e => setLight(+document.getElementById('lightSelect').value, { color: hexToRgb(e.target.value) }));
+document.getElementById('lightIntensity').addEventListener('input', e => setLight(+document.getElementById('lightSelect').value, { intensity: +e.target.value }));
+document.getElementById('ambientLevel').addEventListener('input', e => setAmbient(+e.target.value));
+document.getElementById('ambientColor').addEventListener('input', e => setAmbient(ambient.level, hexToRgb(e.target.value)));
+document.getElementById('dayCycleBtn').addEventListener('click', () => {
+  toggleDayCycle();
+  updateLightDialog();
+});
+document.getElementById('seasonSlider').addEventListener('input', e => setSeason(+e.target.value));
 document.getElementById('objErase').addEventListener('click', () => {
   if (selectedObject){
     if (moveObject === selectedObject) cancelMove();
@@ -1071,6 +1270,7 @@ function setTimeSpeed(s){
 function stepOnce(){
   simTime += STEP_TICK;
   stepWalkers(simTime);
+  if (dayCycle) dirty = true; // the sun follows simTime, so a manual step moves it
   updateTimeDialog();
 }
 
@@ -1547,6 +1747,96 @@ function setObjSize(s){
   document.getElementById('sizeVal').textContent = objSize;
 }
 
+// ---------- lighting control ----------
+function setLight(i, props){
+  if (i < 0 || i >= lights.length) return;
+  const L = lights[i];
+  if (typeof props.azimuth === 'number') L.azimuth = clamp(props.azimuth, 0, 360);
+  if (typeof props.altitude === 'number') L.altitude = clamp(props.altitude, -90, 90);
+  if (props.color) L.color = [props.color[0], props.color[1], props.color[2]];
+  if (typeof props.intensity === 'number') L.intensity = clamp(props.intensity, 0, 2);
+  dirty = true;
+  updateLightDialog();
+}
+function addLight(){
+  // A cool second source (e.g. moonlight) — superposition is handled in shade()
+  lights.push({ azimuth: 315, altitude: 30, color: [0.6, 0.7, 1], intensity: 0.5 });
+  dirty = true;
+}
+function removeLight(i){
+  if (i < 0 || i >= lights.length) return;
+  lights.splice(i, 1);
+  if (!lights.length) lights.push({ azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 });
+  dirty = true;
+}
+function setAmbient(level, color){
+  ambient.level = clamp(level, 0, 1);
+  if (color) ambient.color = [color[0], color[1], color[2]];
+  dirty = true;
+  updateLightDialog();
+}
+function setSeason(s){
+  season = clamp(s, 0, 1);
+  if (dayCycle) dirty = true;
+  updateLightDialog();
+}
+// The sun's position: when the day cycle is on it follows simTime and the
+// season (peak altitude), otherwise it is the manually set position on
+// lights[0].
+function sunPosition(){
+  if (dayCycle){
+    const timeOfDay = (((simTime / SIM_DAY_MS) * 24) % 24 + 24) % 24;
+    const maxAlt = SEASON_WINTER_MAXALT + (SEASON_SUMMER_MAXALT - SEASON_WINTER_MAXALT) * season;
+    return {
+      altitude: maxAlt * Math.cos(Math.PI * (timeOfDay - 12) / 12),
+      azimuth: (15 * timeOfDay) % 360,
+    };
+  }
+  return { altitude: lights[0].altitude, azimuth: lights[0].azimuth };
+}
+function toggleDayCycle(){
+  if (dayCycle){
+    // leaving the cycle: capture the current sun position so manual mode
+    // continues where the cycle left off
+    const pos = sunPosition();
+    lights[0].azimuth = pos.azimuth;
+    lights[0].altitude = pos.altitude;
+    dayCycle = false;
+  } else {
+    dayCycle = true;
+  }
+  dirty = true;
+}
+function seasonPeakAlt(){
+  return SEASON_WINTER_MAXALT + (SEASON_SUMMER_MAXALT - SEASON_WINTER_MAXALT) * season;
+}
+function updateLightDialog(){
+  const dialog = document.getElementById('lightDialog');
+  if (!dialog || dialog.style.display === 'none') return;
+  const i = Math.min(lights.length - 1, Math.max(0, +document.getElementById('lightSelect').value));
+  const L = lights[i];
+  // the day cycle drives the sun (lights[0]) — its position sliders go read-only
+  const manual = !(dayCycle && i === 0);
+  const pos = manual ? { altitude: L.altitude, azimuth: L.azimuth } : sunPosition();
+  document.getElementById('lightAlt').value = Math.round(pos.altitude);
+  document.getElementById('lightAltVal').textContent = Math.round(pos.altitude) + '°';
+  document.getElementById('lightAz').value = Math.round(pos.azimuth);
+  document.getElementById('lightAzVal').textContent = Math.round(pos.azimuth) + '°';
+  document.getElementById('lightAlt').disabled = !manual;
+  document.getElementById('lightAz').disabled = !manual;
+  const toHex = c => '#' + c.map(v => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+  document.getElementById('lightColor').value = toHex(L.color);
+  document.getElementById('lightIntensity').value = L.intensity;
+  document.getElementById('lightIntensityVal').textContent = L.intensity.toFixed(2);
+  document.getElementById('ambientLevel').value = ambient.level;
+  document.getElementById('ambientVal').textContent = ambient.level.toFixed(2);
+  document.getElementById('ambientColor').value = toHex(ambient.color);
+  document.getElementById('seasonSlider').value = season;
+  document.getElementById('seasonVal').textContent = seasonPeakAlt().toFixed(1) + '°';
+  document.getElementById('dayCycleBtn').textContent = dayCycle ? 'stop' : 'start';
+  document.getElementById('dayCycleVal').textContent = dayCycle ? 'on' : 'off';
+}
+
 // ---------- test hooks (used by tmp/terrain-test harness) ----------
 function countPixels(){
   const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -1612,6 +1902,19 @@ window.__terrain = {
   get water(){ return water; },
   get lassoPath(){ return lassoPath; },
   get objSize(){ return objSize; },
+  get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
+  get ambient(){ return { level: ambient.level, color: ambient.color.slice() }; },
+  get dayCycle(){ return dayCycle; },
+  get season(){ return season; },
+  setLight,
+  addLight,
+  removeLight,
+  setAmbient,
+  setSeason,
+  toggleDayCycle,
+  sunPosition,
+  lightDir,
+  shade,
   get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water }; },
 };
 
@@ -1621,6 +1924,7 @@ makeDemo();
 resetView();
 loadObjects();
 setTool('tree');
+updateLightSelect();
 requestAnimationFrame(frame);
 
 function frame(){
@@ -1629,7 +1933,9 @@ function frame(){
   lastRealTime = now;
   stepWalkers(simTime);
   updateTimeDialog();
+  if (dayCycle && timePlaying) dirty = true; // the sun follows simTime → re-shade every frame
   if (dirty){ render(); dirty = false; }
+  if (dayCycle) updateLightDialog(); // keep the sun readout live while the cycle runs
   requestAnimationFrame(frame);
 }
 </script>

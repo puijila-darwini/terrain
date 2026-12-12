@@ -1,8 +1,9 @@
 # Terrain
 
 Any image becomes a landscape. Drop an image in, each pixel's luminance
-becomes a tile height, rendered as a scrollable isometric wireframe —
-no fills, no shading.
+becomes a tile height, rendered as a scrollable isometric terrain — quads
+filled with height-banded colour and shaded by a set of lights (plus an
+ambient fill), with a sun you can drive manually or by the day cycle.
 
 ## What it is
 
@@ -15,7 +16,10 @@ Image pipeline:
 - Image drawn into an (N+1)×(N+1) grid, normalised to [min, max] → [0, 1]
 - 2:1 isometric projection, camera centred on the terrain, per-frame
   viewport culling in grid space
-- 8 height colour bands (dark teal → straw); boundary stroked straw
+- 8 height colour bands (dark teal → straw); quads filled in the band colour
+  (submerged bands take a depth-graded blue), boundary stroked straw
+- lighting: per-quad normals × a superposition of the ambient and every light
+  (see **Lighting**)
 
 ## Interaction
 
@@ -87,13 +91,13 @@ levels its `n`×`n` footprint to the cursor height (see Objects).
 ## Water
 
 A single datum level (the **water** slider, 0–1, step 0.01, default 0.5)
-splits the heightmap into land and wet: every wireframe edge whose endpoint
-average height is below the datum is drawn as water, everything at or above
-it is land. Land keeps the existing height-banded colour (dark green → straw);
-submerged edges get a depth-graded blue (deeper bands darker navy, bands near
-the waterline lighter teal). The outer boundary is split the same way — straw
-where it's land, teal where it's submerged. Moving the slider only re-renders:
-it changes no heights and pushes no undo entry.
+splits the heightmap into land and wet: every tile quad whose average height is
+below the datum is filled as water, everything at or above it is land. Land
+keeps the existing height-banded colour (dark green → straw); submerged quads
+get a depth-graded blue (deeper bands darker navy, bands near the waterline
+lighter teal). The outer boundary is stroked the same way — straw where it's
+land, teal where it's submerged. Moving the slider only re-renders: it changes
+no heights and pushes no undo entry.
 
 ## Walkers
 
@@ -141,6 +145,54 @@ walker's step clock (`o.next`) lives on `simTime`:
 
 Walkers placed, moved or reloaded get their first step scheduled on `simTime`,
 so pause/resume and speed affect the whole world at once.
+
+## Lighting
+
+The terrain is filled and lit, not just wired. Every tile quad is shaded with
+a flat per-quad normal and the lights' contributions summed (superposition):
+
+```
+colour = base × ( ambient.level × ambient.color + Σ intensity × max(0, n·L) × color )
+```
+
+where `base` is the quad's height-banded land or water colour (the same
+palette the wireframe uses), `n` is the quad's unit normal from the height
+gradients, and the sum is over every light. Each light is at infinity and is
+described by:
+
+- **azimuth** — a compass bearing in degrees (0 = north, away from the viewer;
+  90 = east; 180 = south; 270 = west);
+- **altitude** — elevation above the horizon, −90 to 90° (negative = below it,
+  i.e. night);
+- **colour** — the light's colour (0–1 per channel);
+- **intensity** — 0–2.
+
+A light contributes `intensity × max(0, n·L) × colour`, where `L` is the unit
+direction toward the light (`lightDir`). For an up-facing normal the dot
+product with a sub-horizon light is always ≤ 0, so the sun below the horizon
+lights nothing (night is held by the ambient fill). The default light is the
+sun: azimuth 45, altitude 45, warm colour `#fff1d6`, intensity 1. The ambient
+defaults to level 0.15 with a dim blue colour `#7a82b8`, so shadows are never
+pure black.
+
+The **light** dialog (toggled by the *light* button in the control card) edits
+the active light (altitude/azimuth sliders, colour picker, luminosity 0–2) and
+the ambient level and colour. **Add** pushes a second cool light (azimuth 315,
+altitude 30, colour (0.6, 0.7, 1), intensity 0.5); **remove** drops the
+selected one, and removing the last light restores the default sun — the list
+never goes empty. The source select switches between the lights.
+
+**Day cycle**: when on, the sun is derived from the simulation clock and the
+**season** slider instead of the manual sliders (which are disabled). The time
+of day is `simTime / 600 s` days converted to hours (one full day is 600 s of
+sim-time, i.e. ten real minutes at 1× speed), the sun's altitude is
+`maxAlt × cos(π × (t − 12) / 12)` with `maxAlt` lerped from 21.5° (winter) to
+68.5° (summer) by season, and the azimuth sweeps `15° × t` — so the sun rises
+in the east, crosses the south at noon, and sets in the west. The season
+readout shows the derived peak altitude (e.g. `45.0°` at mid-season). Turning
+the day cycle off captures the current sun position into the manual light, so
+there is no jump. While the day cycle is on and playing, the sun follows
+`simTime` and the scene re-renders every frame; a manual step moves the sun too.
 
 ## Selection & properties dialog
 
@@ -253,6 +305,7 @@ node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 21/21 assertions; exit 0 on pass
 node time-e2e.js        # 25/25 assertions; exit 0 on pass
+node light-e2e.js       # 45/45 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -331,6 +384,24 @@ count by 1; that `formatSimTime` formats 0, 6500 ms, 65000 ms and 3661500 ms
 as `00:00.00`, `00:06.50`, `01:05.00` and `61:01.50`; and that the × and the
 control-card time button toggle the dialog's visibility.
 
+`light-e2e.js` verifies the lighting system: that the defaults are one warm
+sun (azimuth 45 / altitude 45, colour (1, 0.945, 0.839), intensity 1) with a
+dim blue ambient (level 0.15), that `setLight` clamps altitude to [−90, 90],
+intensity to [0, 2] and azimuth to [0, 360], that `addLight` pushes a distinct
+cool second source and `removeLight` drops it while removing the last light
+restores the sun (never zero lights), that `setAmbient`/`setSeason` write
+back and clamp, that `lightDir` returns unit vectors for the cardinal
+directions, that `shade` gives ambient + one light for an up-facing face, that
+two lights superpose (brighter than one), and that a sub-horizon light
+contributes nothing; that the day cycle derives the sun from `simTime` and
+season (noon at its peak altitude, midnight sub-horizon, winter noon lower
+than summer noon) and that turning it off captures the sun into the manual
+light; that the day cycle forces a re-render every frame while playing; and
+that the light dialog opens/closes, its sliders and colour write back, and the
+sun sliders are disabled while the day cycle is on. It also checks the filled
+terrain by pixel: that the sunlit face is brighter than the ambient-only face
+and that the night (sub-horizon) scene is darker.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -345,6 +416,11 @@ control-card time button toggle the dialog's visibility.
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
 `amount`, `water`, `lassoPath`,
-`objSize`, `state` for
+`objSize`, `lights`, `ambient`, `dayCycle`, `season`, `setLight`,
+`addLight`, `removeLight`, `setAmbient`, `setSeason`, `toggleDayCycle`,
+`sunPosition`, `lightDir`, `shade`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
+`lightDir(azimuth, altitude)` returns the unit direction toward a light;
+`shade(base, nx, ny, nz, lightDirs)` returns the superposed colour for a face
+(normal `n`, base colour `base`) as [r, g, b] 0..255.
