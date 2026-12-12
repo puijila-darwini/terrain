@@ -81,8 +81,8 @@
   #dropzone{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(7,19,16,0.72);cursor:pointer}
   #dropzone .box{border:2px dashed var(--straw-gold);padding:30px 50px;font-size:15px;color:var(--straw);text-align:center;border-radius:4px;letter-spacing:0.5px}
 
-  /* --- object properties dialog (same house style as the control card) --- */
-  #objectDialog{
+  /* --- object / tile dialogs (same house style as the control card) --- */
+  .objdialog{
     position:fixed;bottom:14px;left:14px;z-index:11;width:252px;
     background:var(--phthalo-card);
     border:1px solid var(--phthalo-border);
@@ -95,11 +95,12 @@
     box-shadow:0 6px 18px rgba(0,0,0,0.35), inset 0 4px 0 var(--straw);
     clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
   }
-  #objectDialog .cardhead{margin-bottom:4px}
-  #objectDialog .cardhead::after{display:none}
-  #objectDialog .cardhead button{padding:1px 9px;font-size:12px;background:transparent;border:1px solid var(--royal-soft);border-bottom:1px solid var(--royal-soft);color:var(--straw-soft)}
-  #objectDialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
+  .objdialog .cardhead{margin-bottom:4px}
+  .objdialog .cardhead::after{display:none}
+  .objdialog .cardhead button{padding:1px 9px;font-size:12px;background:transparent;border:1px solid var(--royal-soft);border-bottom:1px solid var(--royal-soft);color:var(--straw-soft)}
+  .objdialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
   #objectDialog .row{margin-top:8px}
+  #tileDialog .row{margin-top:8px}
   #objectDialog #objMove{width:100%;margin-top:12px;margin-bottom:8px}
   #objectDialog #objErase{width:100%;margin-top:8px}
   #objectDialog .walker-ctl{margin-top:10px}
@@ -137,6 +138,7 @@
       <button type="button" data-tool="cube">cube</button>
       <button type="button" data-tool="marker">marker</button>
       <button type="button" data-tool="walker">walker</button>
+      <button type="button" data-tool="inspect">inspect</button>
       <button type="button" data-tool="erase">erase</button>
     </div>
     <label>size <span class="val" id="sizeVal">1</span></label>
@@ -198,6 +200,18 @@
   <button id="objErase" type="button">erase</button>
 </div>
 
+<div id="tileDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>tile</h3>
+    <button id="tileClose" type="button" title="close">×</button>
+  </div>
+  <div class="row"><label>position <span class="val" id="tilePosVal"></span></label></div>
+  <div class="row"><label>height <span class="val" id="tileHeightVal"></span></label></div>
+  <div class="row"><label>water <span class="val" id="tileWaterVal"></span></label></div>
+  <div class="row"><label>objects <span class="val" id="tileObjectsVal"></span></label></div>
+  <div class="row"><label>incoming <span class="val" id="tileIncomingVal"></span></label></div>
+</div>
+
 <div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
 
 <div id="legend">
@@ -228,7 +242,8 @@ let label = 'demo terrain';
 let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
-let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
+let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
+let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
 let objSize = 1;        // object footprint size in tiles (square; 1 = single tile)
@@ -329,6 +344,7 @@ function render(){
 
   drawLasso();
   drawObjects();
+  drawSelectedTile();
 }
 
 // draw the in-progress lasso: closed outline projected over the terrain
@@ -594,9 +610,13 @@ canvas.addEventListener('pointerup', e => {
   // a click (no drag) places an object with the active tool
   if (wasSingle && pinch === null && e.button === 0 &&
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
-    if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
     const t = pickTile(e.clientX, e.clientY);
     if (!t) return;
+    if (tool === 'inspect'){
+      selectTile(t.i, t.j); // inspect tool: select the tile, show the tile dialog
+      return;
+    }
+    if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
     const k = findObjectAt(t.i, t.j);
     if (k >= 0){
       // clicking an existing object selects it (or erases it with the erase tool)
@@ -604,7 +624,7 @@ canvas.addEventListener('pointerup', e => {
       else selectObject(objects[k]);
     } else {
       placeObject(t.i, t.j, tool, objSize);
-      deselect(); // a click off an object clears the selection
+      if (selectedObject) deselect(); // a click off an object clears the object selection (a selected tile is left alone so its dialog can show the new object)
     }
   }
 });
@@ -669,6 +689,7 @@ document.getElementById('sizeSlider').addEventListener('input', e => setObjSize(
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('objClose').addEventListener('click', deselect);
+document.getElementById('tileClose').addEventListener('click', deselect);
 document.getElementById('objErase').addEventListener('click', () => {
   if (selectedObject){
     if (moveObject === selectedObject) cancelMove();
@@ -731,6 +752,7 @@ function setResolution(n){
   document.getElementById('resVal').textContent = N;
   if (imageSrc) resample(); else makeDemo();
   resetView();
+  updateTileDialog();
 }
 
 function setHeight(h){
@@ -820,6 +842,7 @@ function placeObject(i, j, type, size){
   saveObjects();
   dirty = true;
   updateStatus();
+  updateTileDialog();
 }
 
 function removeObject(i, j){ placeObject(i, j, 'erase'); }
@@ -915,13 +938,78 @@ function updateDialog(){
 
 function selectObject(o){
   selectedObject = o;
+  selectedTile = null;
+  document.getElementById('tileDialog').style.display = 'none';
   updateDialog();
+  dirty = true;
+}
+
+function selectTile(i, j){
+  selectedObject = null;
+  selectedTile = { i, j };
+  document.getElementById('objectDialog').style.display = 'none';
+  updateTileDialog();
   dirty = true;
 }
 
 function deselect(){
   selectedObject = null;
+  selectedTile = null;
   document.getElementById('objectDialog').style.display = 'none';
+  document.getElementById('tileDialog').style.display = 'none';
+}
+
+// objects whose footprint contains tile (i, j)
+function objectsOnTile(i, j){
+  return objects.filter(o => i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
+}
+
+// walkers whose target is (i, j) but who are not yet standing on it — an
+// arrived walker is listed under "objects" instead
+function walkersTowardTile(i, j){
+  return objects.filter(o => o.type === 'walker' && o.locomotion === 'toward' &&
+    o.targetI === i && o.targetJ === j && (o.i !== i || o.j !== j));
+}
+
+// tile info dialog: position, height, water status, objects on the tile, and
+// walkers heading toward it. Only writes a field when its value changes, and
+// is called from the mutation points so it stays in sync without re-running
+// every frame (it does run every frame while a tile is selected, via stepWalkers,
+// but the write guard keeps that cheap).
+function updateTileDialog(){
+  const t = selectedTile;
+  const dialog = document.getElementById('tileDialog');
+  if (!t){
+    dialog.style.display = 'none';
+    return;
+  }
+  if (t.i < 0 || t.i >= N || t.j < 0 || t.j >= N){
+    deselect(); // resolution changed out from under the selection
+    return;
+  }
+  dialog.style.display = 'block';
+  const Wd = N + 1;
+  const { i, j } = t;
+  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+  const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+  const havg = (h00 + h10 + h11 + h01) / 4;
+  setVal('tilePosVal', `(${i}, ${j})`);
+  setVal('tileHeightVal', havg.toFixed(2));
+  setVal('tileWaterVal', isWaterTile(i, j) ? 'wet' : 'land');
+  const on = objectsOnTile(i, j);
+  setVal('tileObjectsVal', on.length
+    ? on.map(o => o.type + (o.size > 1 ? ` (${o.size}×${o.size})` : '')).join(', ')
+    : 'none');
+  const inc = walkersTowardTile(i, j);
+  setVal('tileIncomingVal', inc.length
+    ? inc.map(o => `walker at (${o.i}, ${o.j})`).join(', ')
+    : 'none');
+}
+
+// write a field's textContent only if it changed (avoids needless DOM writes)
+function setVal(id, text){
+  const el = document.getElementById(id);
+  if (el && el.textContent !== text) el.textContent = text;
 }
 
 // walkers: each steps on its own clock. Locomotion state machine:
@@ -973,6 +1061,8 @@ function stepWalkers(now){
     saveObjects();
     // keep the dialog in sync if the selected object is a moving walker
     if (selectedObject && selectedObject.type === 'walker') updateDialog();
+    // keep the tile dialog in sync if a tile is selected (incoming positions change)
+    if (selectedTile) updateTileDialog();
   }
 }
 
@@ -1015,9 +1105,13 @@ function setTool(type){
     b.classList.toggle('active', b.dataset.tool === type));
   const hints = document.getElementById('hints');
   const lassoHint = { flatten: 'lasso to flatten', raise: 'lasso to raise', lower: 'lasso to lower', smooth: 'lasso to smooth' }[type];
-  hints.textContent = lassoHint
-    ? lassoHint + ' · right-click to erase · scroll to zoom · drop an image anywhere'
-    : 'click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
+  if (lassoHint){
+    hints.textContent = lassoHint + ' · right-click to erase · scroll to zoom · drop an image anywhere';
+  } else if (type === 'inspect'){
+    hints.textContent = 'click a tile to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
+  } else {
+    hints.textContent = 'click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
+  }
 }
 
 // nearest tile whose top-face centre is under the cursor (screen px)
@@ -1131,6 +1225,36 @@ function drawObjects(){
     ctx.lineWidth = 2;
     ctx.stroke();
   }
+}
+
+// draw the selected tile as a straw diamond — done in render() rather than
+// drawObjects() so it shows even when the map has no objects
+function drawSelectedTile(){
+  if (!selectedTile) return;
+  const { i, j } = selectedTile;
+  if (i < 0 || i >= N || j < 0 || j >= N) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const Wd = N + 1;
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+  const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+  const havg = (h00 + h10 + h11 + h01) / 4;
+  const cx = sx(i + 0.5, j + 0.5, havg);
+  const cy = sy(i + 0.5, j + 0.5, havg);
+  const hw = C * scale;      // half the horizontal diagonal
+  const hh = C * scale / 2;  // half the vertical diagonal
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - hh);
+  ctx.lineTo(cx + hw, cy);
+  ctx.lineTo(cx, cy + hh);
+  ctx.lineTo(cx - hw, cy);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(242,230,166,0.07)';
+  ctx.fill();
+  ctx.strokeStyle = '#F2E6A6';
+  ctx.lineWidth = 2;
+  ctx.stroke();
 }
 
 function drawObjectShape(type, cx, cy, s, color){
@@ -1297,6 +1421,7 @@ function applyLasso(verts, target){
     for (const { i, j } of verts) H[j * Wd + i] = target;
   }
   dirty = true;
+  updateTileDialog();
 }
 
 // set every vertex in the axis-aligned block (i0..i0+w)×(j0..j0+h) to `target` —
@@ -1320,6 +1445,7 @@ function undo(){
   H = undoStack.pop();
   dirty = true;
   updateStatus();
+  updateTileDialog();
 }
 
 function setAmount(a){
@@ -1331,6 +1457,7 @@ function setWater(w){
   water = clamp(w, 0, 1);
   document.getElementById('waterVal').textContent = water.toFixed(2);
   dirty = true; // water level changes the render (land/water split)
+  updateTileDialog(); // keep the selected tile's water status fresh
 }
 
 function setObjSize(s){
@@ -1382,10 +1509,15 @@ window.__terrain = {
   render,
   findObjectAt,
   selectObject,
+  selectTile,
   deselect,
+  updateTileDialog,
+  objectsOnTile,
+  walkersTowardTile,
   objects: () => objects.slice(),
   walkers: () => objects.filter(o => o.type === 'walker').slice(),
   selectedObject: () => selectedObject,
+  selectedTile: () => selectedTile,
   get amount(){ return amount; },
   get water(){ return water; },
   get lassoPath(){ return lassoPath; },

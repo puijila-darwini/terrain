@@ -22,6 +22,7 @@ Image pipeline:
 | Input | Action |
 |---|---|
 | click | place the selected object on the tile under the cursor — or, if the tile already has an object, select it (the erase tool still erases on click) |
+| click (inspect tool) | select the tile under the cursor and open the tile dialog (position, height, water, objects on the tile, incoming walkers) — read-only, never places or erases |
 | right-click | erase the object on that tile |
 | Escape | close the object properties dialog (deselect); while in move mode, cancel the move (restore the object to its pre-pick position) |
 | move (from the object dialog) | enter move mode: the object follows the cursor; click to drop it, Esc to cancel |
@@ -156,6 +157,32 @@ a **habitat** select (terrestrial / aquatic / amphibian), and a **speed** slider
 only while locomotion is toward, and write back clamped to the map bounds
 (0…127).
 
+## Tile selection & tile dialog
+
+The **inspect** tool (in the object-tools row) makes tiles selectable. Clicking
+a tile with the inspect tool selects it and opens a fixed tile dialog card
+bottom-left (house style) showing the tile's:
+
+- **position** `(i, j)`;
+- **height** — the average of the tile's four corner vertices;
+- **water** — `wet` or `land`, judged against the current water datum;
+- **objects** — every object whose footprint contains the tile (`type`, with
+  `n×n` for size > 1);
+- **incoming** — every **toward**-walker whose target is this tile (a walker
+  already sitting on the tile is listed under objects instead).
+
+The selection is drawn as a straw diamond on the tile (the same geometry as the
+object selection indicator). Tile and object selection are mutually exclusive —
+selecting a tile clears the object selection and vice versa; **Escape** or the
+dialog's **×** closes it. The tile dialog is read-only: it never places or
+erases.
+
+The tile dialog is refreshed whenever the data it shows can change: placing or
+erasing an object, moving the water slider, a committed lasso, an undo, a
+resolution change, and (for a selected tile) each walker step — so "incoming"
+stays live as a walker approaches. Placing an object on a selected tile keeps
+the tile selected, so the dialog immediately shows the new object.
+
 ## Box integration
 
 Served by boxweb's `handler` tier (the bytes live in this tree, no extra
@@ -201,6 +228,7 @@ node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 node move-e2e.js        # 22/22 assertions; exit 0 on pass
+node tile-e2e.js        # 21/21 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -256,6 +284,18 @@ object instead of starting a lasso. Note the corner-adjacent tiles it uses
 far-left/top of the diamond; a tile hidden under the toolbar receives no
 pointer events.
 
+`tile-e2e.js` verifies tile selection: it places a cube at the centre, uses the
+inspect tool to select the cube's tile, and asserts the dialog shows the correct
+position/height/water, lists the cube, and shows no incoming walkers; that the
+straw selection diamond is drawn (canvas pixel diff); that the water status
+flips with the water slider (0 → land, 1 → wet matching the tile's height); that
+an empty tile shows no objects; that placing a cube on the selected tile updates
+the dialog to list it and keeps the tile selected; that a toward-walker (frozen
+before it can arrive) appears in "incoming" on its target tile (and not under
+objects while it hasn't arrived); that selecting an object hides the tile
+dialog (mutual exclusion); and that Escape and the close button both hide it. It
+also confirms the diamond draws with zero objects.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -264,8 +304,10 @@ pointer events.
 `gridPos`, `tileScreenPos`, `flattenRect`, `setAmount`, `setWater`,
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
 `undo`, `stepWalkers`, `isWaterTile`, `canEnter`, `render`,
-`findObjectAt`, `selectObject`, `deselect`,
-`objects`, `walkers`, `selectedObject`, `amount`, `water`, `lassoPath`,
+`findObjectAt`, `selectObject`, `selectTile`, `deselect`,
+`objects`, `walkers`, `selectedObject`, `selectedTile`,
+`updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
+`amount`, `water`, `lassoPath`,
 `objSize`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
