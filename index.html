@@ -100,8 +100,12 @@
   #objectDialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
   #objectDialog .row{margin-top:8px}
   #objectDialog #objErase{width:100%;margin-top:12px}
-  #objectDialog #objRoute{width:100%;margin-top:12px}
-  #objectDialog #objClearRoute{width:100%;margin-top:6px}
+  #objectDialog .walker-ctl{margin-top:10px}
+  #objectDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #objectDialog .target-inputs{display:flex;gap:10px;margin-top:4px}
+  #objectDialog .target-inputs span{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px}
+  #objectDialog .target-inputs input{width:60px;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #objectDialog input[type=range]{width:100%;margin-top:4px;accent-color:var(--straw)}
   #objectDialog button:disabled{opacity:0.5;cursor:default}
 </style>
 </head>
@@ -161,8 +165,33 @@
   <div class="row"><label>position <span class="val" id="objPosVal"></span></label></div>
   <div class="row"><label>size <span class="val" id="objSizeVal"></span></label></div>
   <div class="row"><label>height <span class="val" id="objHeightVal"></span></label></div>
-  <button id="objRoute" type="button" style="display:none">route to…</button>
-  <button id="objClearRoute" type="button" style="display:none">clear route</button>
+  <div id="walkerProps" style="display:none">
+    <div class="row walker-ctl">
+      <label>locomotion <select id="objLoco">
+        <option value="random">random</option>
+        <option value="stationary">stationary</option>
+        <option value="toward">toward</option>
+      </select></label>
+    </div>
+    <div class="row walker-ctl" id="objTargetRow" style="display:none">
+      <label>target</label>
+      <div class="target-inputs">
+        <span>X <input type="number" id="objTargetI" min="0" step="1"></span>
+        <span>Y <input type="number" id="objTargetJ" min="0" step="1"></span>
+      </div>
+    </div>
+    <div class="row walker-ctl">
+      <label>habitat <select id="objHabitat">
+        <option value="terrestrial">terrestrial</option>
+        <option value="aquatic">aquatic</option>
+        <option value="amphibian">amphibian</option>
+      </select></label>
+    </div>
+    <div class="row walker-ctl">
+      <label>speed <span class="val" id="objSpeedVal">1.00×</span></label>
+      <input type="range" id="objSpeed" min="0.25" max="4" step="0.25" value="1">
+    </div>
+  </div>
   <button id="objErase" type="button">erase</button>
 </div>
 
@@ -196,7 +225,6 @@ let label = 'demo terrain';
 let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
-let routePickMode = false;  // true while picking a route target for the selected walker
 let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
@@ -424,10 +452,8 @@ function updateStatus(){
   const d = dims ? `${dims[0]}×${dims[1]} → ` : '';
   const o = objects.length ? ` · ${objects.length} object${objects.length > 1 ? 's' : ''}` : '';
   document.getElementById('objVal').textContent = objects.length;
-  const pick = routePickMode
-    ? ' · route to: click another object (empty tile to cancel)' : '';
   document.getElementById('status').textContent =
-    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}${pick}`;
+    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}`;
 }
 
 function resetView(){
@@ -555,24 +581,6 @@ canvas.addEventListener('pointerup', e => {
     if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
     const t = pickTile(e.clientX, e.clientY);
     if (!t) return;
-    // picking a route target for the selected walker (entered via the dialog's
-    // "route to…" button): clicking another object sets the target, clicking
-    // an empty tile cancels the pick (the walker stays selected)
-    if (routePickMode && selectedObject && selectedObject.type === 'walker'){
-      const k = findObjectAt(t.i, t.j);
-      if (k >= 0 && objects[k] !== selectedObject){
-        selectedObject.target = objects[k];
-        routePickMode = false;
-        dirty = true;
-        updateDialog();
-        updateStatus();
-      } else if (k < 0){
-        routePickMode = false; // empty tile: cancel the pick
-        updateDialog();
-        updateStatus();
-      }
-      return;
-    }
     const k = findObjectAt(t.i, t.j);
     if (k >= 0){
       // clicking an existing object selects it (or erases it with the erase tool)
@@ -643,22 +651,46 @@ document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('objErase').addEventListener('click', () => {
   if (selectedObject) removeObject(selectedObject.i, selectedObject.j);
 });
-document.getElementById('objRoute').addEventListener('click', () => {
+document.getElementById('objLoco').addEventListener('change', () => {
   const o = selectedObject;
-  if (o && o.type === 'walker' && !routePickMode){
-    routePickMode = true; // pick a target on the map
-    updateDialog();
-    updateStatus();
+  if (o && o.type === 'walker'){
+    o.locomotion = document.getElementById('objLoco').value;
+    dirty = true;
+    updateDialog(); // show/hide the target row
   }
 });
-document.getElementById('objClearRoute').addEventListener('click', () => {
+document.getElementById('objHabitat').addEventListener('change', () => {
   const o = selectedObject;
-  if (o && o.type === 'walker' && o.target){
-    o.target = null;
-    routePickMode = false;
+  if (o && o.type === 'walker'){
+    o.habitat = document.getElementById('objHabitat').value;
     dirty = true;
-    updateDialog();
-    updateStatus();
+  }
+});
+document.getElementById('objTargetI').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker'){
+    const el = document.getElementById('objTargetI');
+    const v = el.value === '' ? o.targetI : Math.floor(+el.value);
+    o.targetI = clamp(v, 0, N - 1);
+    el.value = o.targetI;
+    dirty = true;
+  }
+});
+document.getElementById('objTargetJ').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker'){
+    const el = document.getElementById('objTargetJ');
+    const v = el.value === '' ? o.targetJ : Math.floor(+el.value);
+    o.targetJ = clamp(v, 0, N - 1);
+    el.value = o.targetJ;
+    dirty = true;
+  }
+});
+document.getElementById('objSpeed').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker'){
+    o.speed = +document.getElementById('objSpeed').value;
+    document.getElementById('objSpeedVal').textContent = o.speed.toFixed(2) + '×';
   }
 });
 
@@ -711,9 +743,13 @@ function loadObjects(){
       // v1 entries have no size; default to 1 so old objects load unchanged
       .map(o => ({ i: o.i, j: o.j, type: o.type, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
       : [];
-    // walkers are live: give each a first step time on load
+    // walkers are live: give each a first step time on load and default
+    // locomotion properties (older saves may predate them)
     for (const o of objects)
-      if (o.type === 'walker') o.next = performance.now() + (600 + Math.random() * 900);
+      if (o.type === 'walker'){
+        ensureWalkerDefaults(o);
+        o.next = performance.now() + baseStepInterval(o);
+      }
   } catch (e) { objects = []; }
 }
 
@@ -729,12 +765,7 @@ function placeObject(i, j, type, size){
   // an object whose footprint contains the clicked tile (size 1 = exact match)
   const k = objects.findIndex(o => i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
   if (type === 'erase'){
-    if (k >= 0){
-      const removed = objects[k];
-      objects.splice(k, 1);
-      // walkers that were routing to the removed object resume wandering
-      for (const w of objects) if (w.target === removed) w.target = null;
-    }
+    if (k >= 0) objects.splice(k, 1);
   } else {
     if (size > 1){
       // flatten the footprint to the height under the cursor so the object
@@ -748,7 +779,8 @@ function placeObject(i, j, type, size){
     if (type === 'walker'){
       // a freshly placed (or re-typed) walker gets its own wander clock
       const w = k >= 0 ? objects[k] : objects[objects.length - 1];
-      w.next = performance.now() + (600 + Math.random() * 900);
+      ensureWalkerDefaults(w); // re-typed objects may lack them
+      w.next = performance.now() + baseStepInterval(w);
     }
   }
   // if the selected object was erased, drop the selection
@@ -789,26 +821,22 @@ function updateDialog(){
   document.getElementById('objPosVal').textContent = `(${i}, ${j})`;
   document.getElementById('objSizeVal').textContent = size + '×' + size;
   document.getElementById('objHeightVal').textContent = havg.toFixed(2);
-  // walker-only route controls
-  const routeBtn = document.getElementById('objRoute');
-  const clearBtn = document.getElementById('objClearRoute');
+  // walker-only locomotion controls
+  const walkerProps = document.getElementById('walkerProps');
   if (o.type === 'walker'){
-    const hasTarget = o.target && objects.includes(o.target);
-    routeBtn.style.display = 'block';
-    clearBtn.style.display = hasTarget ? 'block' : 'none';
-    if (routePickMode){
-      routeBtn.textContent = 'picking… (click another object)';
-      routeBtn.disabled = true;
-    } else if (hasTarget){
-      routeBtn.textContent = 'route to: ' + o.target.type;
-      routeBtn.disabled = false;
-    } else {
-      routeBtn.textContent = 'route to…';
-      routeBtn.disabled = false;
-    }
+    walkerProps.style.display = 'block';
+    document.getElementById('objLoco').value = o.locomotion;
+    document.getElementById('objHabitat').value = o.habitat;
+    document.getElementById('objTargetRow').style.display =
+      o.locomotion === 'toward' ? 'block' : 'none';
+    document.getElementById('objTargetI').value = o.targetI;
+    document.getElementById('objTargetJ').value = o.targetJ;
+    document.getElementById('objTargetI').max = N - 1;
+    document.getElementById('objTargetJ').max = N - 1;
+    document.getElementById('objSpeed').value = o.speed;
+    document.getElementById('objSpeedVal').textContent = o.speed.toFixed(2) + '×';
   } else {
-    routeBtn.style.display = 'none';
-    clearBtn.style.display = 'none';
+    walkerProps.style.display = 'none';
   }
 }
 
@@ -820,48 +848,51 @@ function selectObject(o){
 
 function deselect(){
   selectedObject = null;
-  routePickMode = false;
   document.getElementById('objectDialog').style.display = 'none';
 }
 
-// walkers: each steps on its own clock. With an active route (o.target,
-// another object) it steps towards the target's centre tile and holds its
-// position once it arrives (a moving target is chased, a missing target
-// falls back to wandering); otherwise it wanders to a random in-bounds
-// neighbour tile. `o.next` is the timestamp (performance.now(), ms) of the
-// next step.
+// walkers: each steps on its own clock. Locomotion state machine:
+//   'stationary' — never moves
+//   'random'     — steps to a random in-bounds, habitat-legal neighbour tile
+//   'toward'     — steps towards (targetI, targetJ); holds position once it
+//                  reaches the target (a habitat-blocked path is never
+//                  crossed, so it waits where it stands)
+// Habitat ('terrestrial' | 'aquatic' | 'amphibian') restricts which tiles
+// the walker may enter, per the current water datum. `speed` multiplies the
+// step interval (1 = baseline 600–1500 ms). `o.next` is the timestamp
+// (performance.now(), ms) of the next step.
 function stepWalkers(now){
   let moved = false;
   for (const o of objects){
     if (o.type !== 'walker') continue;
-    if (typeof o.next !== 'number') o.next = now + (600 + Math.random() * 900);
+    if (typeof o.next !== 'number') o.next = now + baseStepInterval(o);
     if (now < o.next) continue;
     let dirs;
-    if (o.target && objects.includes(o.target) && o.target !== o){
-      // route towards the target's centre tile
-      const t = o.target;
-      const ti = t.i + Math.floor(t.size / 2);
-      const tj = t.j + Math.floor(t.size / 2);
-      const di = ti - o.i, dj = tj - o.j;
+    if (o.locomotion === 'stationary'){
+      o.next = now + baseStepInterval(o);
+      continue; // stationary: never moves
+    }
+    if (o.locomotion === 'toward'){
+      const di = o.targetI - o.i, dj = o.targetJ - o.j;
       if (di === 0 && dj === 0){
-        o.next = now + (600 + Math.random() * 900); // arrived: hold position
+        o.next = now + baseStepInterval(o); // arrived: hold position
         continue;
       }
       dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([ddi, ddj]) =>
         (ddi > 0 && di > 0) || (ddi < 0 && di < 0) ||
         (ddj > 0 && dj > 0) || (ddj < 0 && dj < 0));
-    } else {
-      // no active route: wander
+    } else { // 'random'
       dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     }
+    // only in-bounds neighbours the habitat allows
     const options = dirs.map(([di, dj]) => [o.i + di, o.j + dj])
-      .filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N);
+      .filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N && canEnter(o, i, j));
     if (options.length){
       const [ni, nj] = options[(Math.random() * options.length) | 0];
       o.i = ni; o.j = nj;
       moved = true;
     }
-    o.next = now + (600 + Math.random() * 900); // 600–1500 ms per step
+    o.next = now + baseStepInterval(o); // step interval scaled by speed
   }
   if (moved){
     dirty = true;
@@ -869,6 +900,39 @@ function stepWalkers(now){
     // keep the dialog in sync if the selected object is a moving walker
     if (selectedObject && selectedObject.type === 'walker') updateDialog();
   }
+}
+
+// base step interval (ms) for a walker, scaled by its speed multiplier.
+function baseStepInterval(o){
+  const s = (typeof o.speed === 'number' && o.speed > 0) ? o.speed : 1;
+  return (600 + Math.random() * 900) / s;
+}
+
+// fill in walker locomotion properties an object may be missing (older saves)
+function ensureWalkerDefaults(o){
+  if (typeof o.locomotion !== 'string') o.locomotion = 'random';
+  if (typeof o.habitat !== 'string') o.habitat = 'terrestrial';
+  if (typeof o.speed !== 'number') o.speed = 1;
+  if (typeof o.targetI !== 'number') o.targetI = 0;
+  if (typeof o.targetJ !== 'number') o.targetJ = 0;
+}
+
+// is tile (i, j) submerged at the current water datum? (average of the four
+// corner vertices below the datum — the same "height under the tile" idea as
+// the dialog's height readout)
+function isWaterTile(i, j){
+  const Wd = N + 1;
+  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+  const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+  return (h00 + h10 + h11 + h01) / 4 < water;
+}
+
+// can the walker enter tile (i, j) given its habitat?
+function canEnter(o, i, j){
+  const wet = isWaterTile(i, j);
+  if (o.habitat === 'terrestrial') return !wet;
+  if (o.habitat === 'aquatic') return wet;
+  return true; // amphibian
 }
 
 function setTool(type){
@@ -945,10 +1009,30 @@ function drawObjects(){
     const havg = (h00 + h10 + h11 + h01) / 4;
     const cx = sx(i + size / 2, j + size / 2, havg);
     const cy = sy(i + size / 2, j + size / 2, havg);
-    // a walker with an active route is drawn in a brighter purple
-    const color = (type === 'walker' && o.target && objects.includes(o.target))
+    // a walker heading towards a target is drawn in a brighter purple
+    const color = (type === 'walker' && o.locomotion === 'toward')
       ? '#A67BDC' : undefined;
     drawObjectShape(type, cx, cy, scale * size, color);
+  }
+  // target markers: walkers in 'toward' locomotion get a small straw cross
+  // at their destination tile
+  for (const o of objects){
+    if (o.type !== 'walker' || o.locomotion !== 'toward') continue;
+    const ti = o.targetI, tj = o.targetJ;
+    if (ti < 0 || ti >= N || tj < 0 || tj >= N) continue;
+    const h00 = H[tj * Wd + ti], h10 = H[tj * Wd + ti + 1];
+    const h11 = H[(tj + 1) * Wd + ti + 1], h01 = H[(tj + 1) * Wd + ti];
+    const havg = (h00 + h10 + h11 + h01) / 4;
+    const cx = sx(ti + 0.5, tj + 0.5, havg);
+    const cy = sy(ti + 0.5, tj + 0.5, havg);
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy);
+    ctx.lineTo(cx + 6, cy);
+    ctx.moveTo(cx, cy - 6);
+    ctx.lineTo(cx, cy + 6);
+    ctx.strokeStyle = '#F2E6A6';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
   }
   // selection indicator: a straw diamond around the selected object's footprint
   if (selectedObject && objects.includes(selectedObject)){
@@ -975,8 +1059,8 @@ function drawObjects(){
   }
 }
 
-function drawObjectShape(type, cx, cy, s){
-  ctx.strokeStyle = OBJ_COLORS[type];
+function drawObjectShape(type, cx, cy, s, color){
+  ctx.strokeStyle = color || OBJ_COLORS[type];
   if (type === 'marker'){
     // stem + small diamond
     ctx.beginPath();
@@ -1219,6 +1303,9 @@ window.__terrain = {
   pushUndo,
   undo,
   stepWalkers,
+  isWaterTile,
+  canEnter,
+  render,
   findObjectAt,
   selectObject,
   deselect,

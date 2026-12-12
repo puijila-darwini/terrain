@@ -96,24 +96,26 @@ it changes no heights and pushes no undo entry.
 ## Walkers
 
 The **walker** is a fourth object type (after tree/cube/marker): a single-tile
-wireframe cube that wanders the map on its own. Click to place one (the size
-slider is ignored — a walker is always size 1); it then steps to a random
-in-bounds neighbour tile every 600–1500 ms, always sitting on the current
-height of the tile it occupies. Walkers persist in localStorage like the other
-objects — on reload each keeps its position and resumes wandering with a fresh
-step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
-from the static green cube.
+wireframe cube that moves on its own. Click to place one (the size slider is
+ignored — a walker is always size 1). Each walker carries its own step clock
+(600–1500 ms interval) and a locomotion state machine:
 
-A selected walker can be sent **route to** another object: the dialog's
-"route to…" button (visible only for walkers) enters a pick mode where clicking
-another object sets it as the target — the walker then steps one tile per
-clock tick towards the target's centre tile (the centre tile for multi-tile
-objects), holding its position once it arrives. A moving target is chased, and
-a missing target (erased) or an empty click (cancel) falls the walker back to
-wandering. The "clear route" button resets the target explicitly. A walker on
-an active route is drawn in a brighter purple (`#A67BDC`) so it is recognisable
-at a glance. The route is a session-only reference: it is not persisted to
-localStorage, so a reloaded walker resumes wandering.
+- **stationary** — never moves;
+- **random** — steps to a random in-bounds neighbour tile;
+- **toward** — steps one tile per clock tick towards the target tile `(X, Y)`
+  (typed in the dialog), holding its position once it arrives.
+
+The **habitat** restricts which tiles the walker may enter, judged against the
+current water datum: **terrestrial** only dry tiles, **aquatic** only wet
+tiles, **amphibian** both. A blocked step simply waits for the next clock tick
+(no pathfinding). **Speed** is a multiplier on the step interval (1 = baseline
+600–1500 ms; slider 0.25–4, step 0.25).
+
+Walkers persist in localStorage like the other objects — on reload each keeps
+its position, locomotion, habitat, speed and target, and resumes with a fresh
+step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
+from the static green cube; a walker in **toward** locomotion is drawn in a
+brighter purple (`#A67BDC`) with a small straw cross marking its target tile.
 
 ## Selection & properties dialog
 
@@ -134,13 +136,12 @@ with the active tool); clicking another object switches the selection to it.
 A selected walker's position is refreshed live in the dialog as it steps
 (`updateDialog` runs whenever a selected walker moves).
 
-For walkers the dialog carries two extra buttons (see the Walkers section for
-routing behaviour): **route to…** (enters pick mode; while picking the button
-is disabled and reads "picking… (click another object)", and the status line
-shows the cancel hint) and **clear route** (visible only while a target is set,
-clears the target). In pick mode, clicking another object sets the target and
-the walker stays selected; clicking an empty tile cancels the pick without
-placing anything; clicking the selected walker itself is a no-op.
+For walkers the dialog carries a properties block (see the Walkers section for
+the full semantics): a **locomotion** select (stationary / random / toward),
+a **habitat** select (terrestrial / aquatic / amphibian), and a **speed** slider
+(0.25–4× with a readout). The **target X / target Y** numeric inputs are visible
+only while locomotion is toward, and write back clamped to the map bounds
+(0…127).
 
 ## Box integration
 
@@ -181,11 +182,11 @@ region is modified while the camera does not pan. That invocation works here
 cd ~/ai/tmp/terrain-test
 cp ../../small/terrain/index.html terrain-live.html
 python3 -m http.server 8098 --bind 127.0.0.1 &
-node lasso-e2e.js   # 7/7 assertions; exit 0 on pass
-node water-e2e.js   # 12/12 assertions; exit 0 on pass
-node walker-e2e.js  # 9/9 assertions; exit 0 on pass
-node select-e2e.js  # 16/16 assertions; exit 0 on pass
-node route-e2e.js   # 26/26 assertions; exit 0 on pass
+node lasso-e2e.js       # 7/7 assertions; exit 0 on pass
+node water-e2e.js       # 12/12 assertions; exit 0 on pass
+node walker-e2e.js      # 9/9 assertions; exit 0 on pass
+node select-e2e.js      # 16/16 assertions; exit 0 on pass
+node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -210,17 +211,18 @@ deselects and places a new object, that the dialog's erase button removes the
 selected object, and that a selected walker's position updates live in the
 dialog over a ~3.2 s sampling window.
 
-`route-e2e.js` verifies the walker route feature: it asserts the route button
-is visible for walkers and hidden for other types, that clicking it enters
-pick mode (disabled button + hint label + status-line hint), that clicking
-another object sets it as the target (dialog shows the target type, clear
-button appears, the walker stays selected), that the walker then steps
-deterministically towards the target's centre tile (forced steps via
-`stepWalkers`) and holds position on arrival (dialog position updates live),
-that clear route resets the button and the walker resumes wandering, that an
-empty click in pick mode cancels without placing an object, that clicking the
-selected walker itself keeps pick mode, and that erasing the target object
-clears the route.
+`walker-props-e2e.js` verifies the walker properties: placement defaults
+(locomotion random, habitat terrestrial, speed 1, target (0, 0)), that a
+stationary walker never moves, that a random walker steps to a neighbour on a
+forced `stepWalkers`, that a toward walker steps one tile per forced step
+towards (X, Y), holds position on arrival, and gets a straw cross drawn at
+the target tile (pixel count after an explicit `render()`), that habitat
+gates movement against the water datum (aquatic walks on water, terrestrial
+is blocked by water, amphibian walks on both), that speed scales the step
+clock (a 4× walker skips a step at +100 ms but steps at +400 ms), and that
+the dialog shows the properties for walkers only with values reflecting the
+object, the target row visible only in toward mode, and inputs writing back
+clamped to the map bounds.
 
 ## Test hooks
 
@@ -229,7 +231,8 @@ clears the route.
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
 `gridPos`, `tileScreenPos`, `flattenRect`, `setAmount`, `setWater`,
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
-`undo`, `stepWalkers`, `findObjectAt`, `selectObject`, `deselect`,
+`undo`, `stepWalkers`, `isWaterTile`, `canEnter`, `render`,
+`findObjectAt`, `selectObject`, `deselect`,
 `objects`, `walkers`, `selectedObject`, `amount`, `water`, `lassoPath`,
 `objSize`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
