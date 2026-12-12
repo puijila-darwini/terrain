@@ -100,6 +100,9 @@
   #objectDialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
   #objectDialog .row{margin-top:8px}
   #objectDialog #objErase{width:100%;margin-top:12px}
+  #objectDialog #objRoute{width:100%;margin-top:12px}
+  #objectDialog #objClearRoute{width:100%;margin-top:6px}
+  #objectDialog button:disabled{opacity:0.5;cursor:default}
 </style>
 </head>
 <body>
@@ -158,6 +161,8 @@
   <div class="row"><label>position <span class="val" id="objPosVal"></span></label></div>
   <div class="row"><label>size <span class="val" id="objSizeVal"></span></label></div>
   <div class="row"><label>height <span class="val" id="objHeightVal"></span></label></div>
+  <button id="objRoute" type="button" style="display:none">route to…</button>
+  <button id="objClearRoute" type="button" style="display:none">clear route</button>
   <button id="objErase" type="button">erase</button>
 </div>
 
@@ -191,6 +196,7 @@ let label = 'demo terrain';
 let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
+let routePickMode = false;  // true while picking a route target for the selected walker
 let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
@@ -418,8 +424,10 @@ function updateStatus(){
   const d = dims ? `${dims[0]}×${dims[1]} → ` : '';
   const o = objects.length ? ` · ${objects.length} object${objects.length > 1 ? 's' : ''}` : '';
   document.getElementById('objVal').textContent = objects.length;
+  const pick = routePickMode
+    ? ' · route to: click another object (empty tile to cancel)' : '';
   document.getElementById('status').textContent =
-    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}`;
+    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}${pick}`;
 }
 
 function resetView(){
@@ -547,6 +555,24 @@ canvas.addEventListener('pointerup', e => {
     if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
     const t = pickTile(e.clientX, e.clientY);
     if (!t) return;
+    // picking a route target for the selected walker (entered via the dialog's
+    // "route to…" button): clicking another object sets the target, clicking
+    // an empty tile cancels the pick (the walker stays selected)
+    if (routePickMode && selectedObject && selectedObject.type === 'walker'){
+      const k = findObjectAt(t.i, t.j);
+      if (k >= 0 && objects[k] !== selectedObject){
+        selectedObject.target = objects[k];
+        routePickMode = false;
+        dirty = true;
+        updateDialog();
+        updateStatus();
+      } else if (k < 0){
+        routePickMode = false; // empty tile: cancel the pick
+        updateDialog();
+        updateStatus();
+      }
+      return;
+    }
     const k = findObjectAt(t.i, t.j);
     if (k >= 0){
       // clicking an existing object selects it (or erases it with the erase tool)
@@ -617,6 +643,24 @@ document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('objErase').addEventListener('click', () => {
   if (selectedObject) removeObject(selectedObject.i, selectedObject.j);
 });
+document.getElementById('objRoute').addEventListener('click', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker' && !routePickMode){
+    routePickMode = true; // pick a target on the map
+    updateDialog();
+    updateStatus();
+  }
+});
+document.getElementById('objClearRoute').addEventListener('click', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker' && o.target){
+    o.target = null;
+    routePickMode = false;
+    dirty = true;
+    updateDialog();
+    updateStatus();
+  }
+});
 
 function setResolution(n){
   N = clamp(n, 32, 256);
@@ -685,7 +729,12 @@ function placeObject(i, j, type, size){
   // an object whose footprint contains the clicked tile (size 1 = exact match)
   const k = objects.findIndex(o => i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
   if (type === 'erase'){
-    if (k >= 0) objects.splice(k, 1);
+    if (k >= 0){
+      const removed = objects[k];
+      objects.splice(k, 1);
+      // walkers that were routing to the removed object resume wandering
+      for (const w of objects) if (w.target === removed) w.target = null;
+    }
   } else {
     if (size > 1){
       // flatten the footprint to the height under the cursor so the object
@@ -740,6 +789,27 @@ function updateDialog(){
   document.getElementById('objPosVal').textContent = `(${i}, ${j})`;
   document.getElementById('objSizeVal').textContent = size + '×' + size;
   document.getElementById('objHeightVal').textContent = havg.toFixed(2);
+  // walker-only route controls
+  const routeBtn = document.getElementById('objRoute');
+  const clearBtn = document.getElementById('objClearRoute');
+  if (o.type === 'walker'){
+    const hasTarget = o.target && objects.includes(o.target);
+    routeBtn.style.display = 'block';
+    clearBtn.style.display = hasTarget ? 'block' : 'none';
+    if (routePickMode){
+      routeBtn.textContent = 'picking… (click another object)';
+      routeBtn.disabled = true;
+    } else if (hasTarget){
+      routeBtn.textContent = 'route to: ' + o.target.type;
+      routeBtn.disabled = false;
+    } else {
+      routeBtn.textContent = 'route to…';
+      routeBtn.disabled = false;
+    }
+  } else {
+    routeBtn.style.display = 'none';
+    clearBtn.style.display = 'none';
+  }
 }
 
 function selectObject(o){
@@ -750,18 +820,40 @@ function selectObject(o){
 
 function deselect(){
   selectedObject = null;
+  routePickMode = false;
   document.getElementById('objectDialog').style.display = 'none';
 }
 
-// walkers: each steps to a random in-bounds neighbour tile on its own clock.
-// `o.next` is the timestamp (performance.now(), ms) of the next step.
+// walkers: each steps on its own clock. With an active route (o.target,
+// another object) it steps towards the target's centre tile and holds its
+// position once it arrives (a moving target is chased, a missing target
+// falls back to wandering); otherwise it wanders to a random in-bounds
+// neighbour tile. `o.next` is the timestamp (performance.now(), ms) of the
+// next step.
 function stepWalkers(now){
   let moved = false;
   for (const o of objects){
     if (o.type !== 'walker') continue;
     if (typeof o.next !== 'number') o.next = now + (600 + Math.random() * 900);
     if (now < o.next) continue;
-    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let dirs;
+    if (o.target && objects.includes(o.target) && o.target !== o){
+      // route towards the target's centre tile
+      const t = o.target;
+      const ti = t.i + Math.floor(t.size / 2);
+      const tj = t.j + Math.floor(t.size / 2);
+      const di = ti - o.i, dj = tj - o.j;
+      if (di === 0 && dj === 0){
+        o.next = now + (600 + Math.random() * 900); // arrived: hold position
+        continue;
+      }
+      dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([ddi, ddj]) =>
+        (ddi > 0 && di > 0) || (ddi < 0 && di < 0) ||
+        (ddj > 0 && dj > 0) || (ddj < 0 && dj < 0));
+    } else {
+      // no active route: wander
+      dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    }
     const options = dirs.map(([di, dj]) => [o.i + di, o.j + dj])
       .filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N);
     if (options.length){
@@ -853,7 +945,10 @@ function drawObjects(){
     const havg = (h00 + h10 + h11 + h01) / 4;
     const cx = sx(i + size / 2, j + size / 2, havg);
     const cy = sy(i + size / 2, j + size / 2, havg);
-    drawObjectShape(type, cx, cy, scale * size);
+    // a walker with an active route is drawn in a brighter purple
+    const color = (type === 'walker' && o.target && objects.includes(o.target))
+      ? '#A67BDC' : undefined;
+    drawObjectShape(type, cx, cy, scale * size, color);
   }
   // selection indicator: a straw diamond around the selected object's footprint
   if (selectedObject && objects.includes(selectedObject)){

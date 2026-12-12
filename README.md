@@ -104,6 +104,17 @@ objects — on reload each keeps its position and resumes wandering with a fresh
 step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
 from the static green cube.
 
+A selected walker can be sent **route to** another object: the dialog's
+"route to…" button (visible only for walkers) enters a pick mode where clicking
+another object sets it as the target — the walker then steps one tile per
+clock tick towards the target's centre tile (the centre tile for multi-tile
+objects), holding its position once it arrives. A moving target is chased, and
+a missing target (erased) or an empty click (cancel) falls the walker back to
+wandering. The "clear route" button resets the target explicitly. A walker on
+an active route is drawn in a brighter purple (`#A67BDC`) so it is recognisable
+at a glance. The route is a session-only reference: it is not persisted to
+localStorage, so a reloaded walker resumes wandering.
+
 ## Selection & properties dialog
 
 Every placed object can be selected: **left-clicking a tile that holds an
@@ -122,6 +133,14 @@ objects are cleared. Clicking an empty tile deselects (and places a new object
 with the active tool); clicking another object switches the selection to it.
 A selected walker's position is refreshed live in the dialog as it steps
 (`updateDialog` runs whenever a selected walker moves).
+
+For walkers the dialog carries two extra buttons (see the Walkers section for
+routing behaviour): **route to…** (enters pick mode; while picking the button
+is disabled and reads "picking… (click another object)", and the status line
+shows the cancel hint) and **clear route** (visible only while a target is set,
+clears the target). In pick mode, clicking another object sets the target and
+the walker stays selected; clicking an empty tile cancels the pick without
+placing anything; clicking the selected walker itself is a no-op.
 
 ## Box integration
 
@@ -166,6 +185,7 @@ node lasso-e2e.js   # 7/7 assertions; exit 0 on pass
 node water-e2e.js   # 12/12 assertions; exit 0 on pass
 node walker-e2e.js  # 9/9 assertions; exit 0 on pass
 node select-e2e.js  # 16/16 assertions; exit 0 on pass
+node route-e2e.js   # 26/26 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -189,6 +209,18 @@ clicking the marker switches the selection, that clicking an empty tile
 deselects and places a new object, that the dialog's erase button removes the
 selected object, and that a selected walker's position updates live in the
 dialog over a ~3.2 s sampling window.
+
+`route-e2e.js` verifies the walker route feature: it asserts the route button
+is visible for walkers and hidden for other types, that clicking it enters
+pick mode (disabled button + hint label + status-line hint), that clicking
+another object sets it as the target (dialog shows the target type, clear
+button appears, the walker stays selected), that the walker then steps
+deterministically towards the target's centre tile (forced steps via
+`stepWalkers`) and holds position on arrival (dialog position updates live),
+that clear route resets the button and the walker resumes wandering, that an
+empty click in pick mode cancels without placing an object, that clicking the
+selected walker itself keeps pick mode, and that erasing the target object
+clears the route.
 
 ## Test hooks
 
