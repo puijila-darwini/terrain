@@ -79,6 +79,27 @@
 
   #dropzone{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(7,19,16,0.72);cursor:pointer}
   #dropzone .box{border:2px dashed var(--straw-gold);padding:30px 50px;font-size:15px;color:var(--straw);text-align:center;border-radius:4px;letter-spacing:0.5px}
+
+  /* --- object properties dialog (same house style as the control card) --- */
+  #objectDialog{
+    position:fixed;bottom:14px;left:14px;z-index:11;width:252px;
+    background:var(--phthalo-card);
+    border:1px solid var(--phthalo-border);
+    border-top:4px solid var(--royal);
+    border-left:4px solid var(--royal);
+    border-bottom:2px solid var(--straw-gold);
+    border-radius:2px;
+    padding:12px 14px 14px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+    box-shadow:0 6px 18px rgba(0,0,0,0.35), inset 0 4px 0 var(--straw);
+    clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
+  }
+  #objectDialog .cardhead{margin-bottom:4px}
+  #objectDialog .cardhead::after{display:none}
+  #objectDialog .cardhead button{padding:1px 9px;font-size:12px;background:transparent;border:1px solid var(--royal-soft);border-bottom:1px solid var(--royal-soft);color:var(--straw-soft)}
+  #objectDialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
+  #objectDialog .row{margin-top:8px}
+  #objectDialog #objErase{width:100%;margin-top:12px}
 </style>
 </head>
 <body>
@@ -129,7 +150,18 @@
   <div id="status"></div>
 </div>
 
-<div id="hints">click to place · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
+<div id="objectDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3 id="objTypeLabel">object</h3>
+    <button id="objClose" type="button" title="close">×</button>
+  </div>
+  <div class="row"><label>position <span class="val" id="objPosVal"></span></label></div>
+  <div class="row"><label>size <span class="val" id="objSizeVal"></span></label></div>
+  <div class="row"><label>height <span class="val" id="objHeightVal"></span></label></div>
+  <button id="objErase" type="button">erase</button>
+</div>
+
+<div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
 
 <div id="legend">
   <span>high</span>
@@ -158,6 +190,7 @@ let dims = null;        // source image dims [w, h]
 let label = 'demo terrain';
 let dirty = true;
 let objects = [];       // {i, j, type}
+let selectedObject = null;  // the selected object (reference) for the properties dialog
 let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
@@ -513,7 +546,16 @@ canvas.addEventListener('pointerup', e => {
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
     if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
     const t = pickTile(e.clientX, e.clientY);
-    if (t) placeObject(t.i, t.j, tool, objSize);
+    if (!t) return;
+    const k = findObjectAt(t.i, t.j);
+    if (k >= 0){
+      // clicking an existing object selects it (or erases it with the erase tool)
+      if (tool === 'erase') removeObject(t.i, t.j);
+      else selectObject(objects[k]);
+    } else {
+      placeObject(t.i, t.j, tool, objSize);
+      deselect(); // a click off an object clears the selection
+    }
   }
 });
 canvas.addEventListener('pointercancel', e => {
@@ -553,6 +595,7 @@ window.addEventListener('keydown', e => {
   }
   if (e.key === 'r' || e.key === 'R') resetView();
   if (e.key === ' ') resetView();
+  if (e.key === 'Escape') deselect();
 });
 
 // ---------- wiring ----------
@@ -570,6 +613,10 @@ document.getElementById('waterSlider').addEventListener('input', e => setWater(+
 document.getElementById('sizeSlider').addEventListener('input', e => setObjSize(+e.target.value));
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
+document.getElementById('objClose').addEventListener('click', deselect);
+document.getElementById('objErase').addEventListener('click', () => {
+  if (selectedObject) removeObject(selectedObject.i, selectedObject.j);
+});
 
 function setResolution(n){
   N = clamp(n, 32, 256);
@@ -655,6 +702,8 @@ function placeObject(i, j, type, size){
       w.next = performance.now() + (600 + Math.random() * 900);
     }
   }
+  // if the selected object was erased, drop the selection
+  if (selectedObject && !objects.includes(selectedObject)) deselect();
   saveObjects();
   dirty = true;
   updateStatus();
@@ -664,9 +713,44 @@ function removeObject(i, j){ placeObject(i, j, 'erase'); }
 
 function clearObjects(){
   objects = [];
+  if (selectedObject) deselect();
   saveObjects();
   dirty = true;
   updateStatus();
+}
+
+// find the index of the object whose footprint contains tile (i, j), or -1
+function findObjectAt(i, j){
+  return objects.findIndex(o => i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
+}
+
+// properties dialog: fill it from the selected object (or hide it if the
+// selection is stale)
+function updateDialog(){
+  const o = selectedObject;
+  const dialog = document.getElementById('objectDialog');
+  if (!o || !objects.includes(o)){ deselect(); return; }
+  dialog.style.display = 'block';
+  const Wd = N + 1;
+  const i = o.i, j = o.j, size = o.size;
+  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + size];
+  const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
+  const havg = (h00 + h10 + h11 + h01) / 4;
+  document.getElementById('objTypeLabel').textContent = o.type;
+  document.getElementById('objPosVal').textContent = `(${i}, ${j})`;
+  document.getElementById('objSizeVal').textContent = size + '×' + size;
+  document.getElementById('objHeightVal').textContent = havg.toFixed(2);
+}
+
+function selectObject(o){
+  selectedObject = o;
+  updateDialog();
+  dirty = true;
+}
+
+function deselect(){
+  selectedObject = null;
+  document.getElementById('objectDialog').style.display = 'none';
 }
 
 // walkers: each steps to a random in-bounds neighbour tile on its own clock.
@@ -690,6 +774,8 @@ function stepWalkers(now){
   if (moved){
     dirty = true;
     saveObjects();
+    // keep the dialog in sync if the selected object is a moving walker
+    if (selectedObject && selectedObject.type === 'walker') updateDialog();
   }
 }
 
@@ -701,7 +787,7 @@ function setTool(type){
   const lassoHint = { flatten: 'lasso to flatten', raise: 'lasso to raise', lower: 'lasso to lower', smooth: 'lasso to smooth' }[type];
   hints.textContent = lassoHint
     ? lassoHint + ' · right-click to erase · scroll to zoom · drop an image anywhere'
-    : 'click to place · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
+    : 'click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
 }
 
 // nearest tile whose top-face centre is under the cursor (screen px)
@@ -735,6 +821,20 @@ function pickTile(mx, my){
   return best;
 }
 
+// screen (client) coords of the top-face centre of tile (i, j) — the inverse
+// of pickTile, useful for placing/selecting objects at known tiles
+function tileScreenPos(i, j){
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const Wd = N + 1;
+  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+  const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+  const havg = (h00 + h10 + h11 + h01) / 4;
+  return {
+    x: ((i - j) * C - camX) * scale + W / 2,
+    y: ((i + j + 1) * C / 2 - havg * hs - camY) * scale + Hh / 2,
+  };
+}
+
 function drawObjects(){
   if (!objects.length) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
@@ -754,6 +854,29 @@ function drawObjects(){
     const cx = sx(i + size / 2, j + size / 2, havg);
     const cy = sy(i + size / 2, j + size / 2, havg);
     drawObjectShape(type, cx, cy, scale * size);
+  }
+  // selection indicator: a straw diamond around the selected object's footprint
+  if (selectedObject && objects.includes(selectedObject)){
+    const o = selectedObject;
+    const { i, j, size } = o;
+    const h00 = H[j * Wd + i], h10 = H[j * Wd + i + size];
+    const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
+    const havg = (h00 + h10 + h11 + h01) / 4;
+    const cx = sx(i + size / 2, j + size / 2, havg);
+    const cy = sy(i + size / 2, j + size / 2, havg);
+    const hw = size * C * scale;      // half the horizontal diagonal
+    const hh = size * C * scale / 2;  // half the vertical diagonal
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - hh);
+    ctx.lineTo(cx + hw, cy);
+    ctx.lineTo(cx, cy + hh);
+    ctx.lineTo(cx - hw, cy);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(242,230,166,0.07)';
+    ctx.fill();
+    ctx.strokeStyle = '#F2E6A6';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   }
 }
 
@@ -990,6 +1113,7 @@ window.__terrain = {
   setTool,
   pickTile,
   gridPos,
+  tileScreenPos,
   flattenRect,
   setAmount,
   setWater,
@@ -1000,8 +1124,12 @@ window.__terrain = {
   pushUndo,
   undo,
   stepWalkers,
+  findObjectAt,
+  selectObject,
+  deselect,
   objects: () => objects.slice(),
   walkers: () => objects.filter(o => o.type === 'walker').slice(),
+  selectedObject: () => selectedObject,
   get amount(){ return amount; },
   get water(){ return water; },
   get lassoPath(){ return lassoPath; },

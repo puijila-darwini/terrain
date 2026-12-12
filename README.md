@@ -21,8 +21,9 @@ Image pipeline:
 
 | Input | Action |
 |---|---|
-| click | place the selected object on the tile under the cursor |
+| click | place the selected object on the tile under the cursor — or, if the tile already has an object, select it (the erase tool still erases on click) |
 | right-click | erase the object on that tile |
+| Escape | close the object properties dialog (deselect) |
 | drag | pan (grab semantics — terrain follows the cursor); with a terrain tool active, drag draws the lasso outline instead |
 | wheel | zoom, anchored on the cursor |
 | two-finger pinch | zoom |
@@ -103,6 +104,25 @@ objects — on reload each keeps its position and resumes wandering with a fresh
 step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
 from the static green cube.
 
+## Selection & properties dialog
+
+Every placed object can be selected: **left-clicking a tile that holds an
+object selects it** (with the erase tool active, that same click erases the
+object — the erase tool keeps its destructive behaviour). A fixed dialog card
+appears bottom-right (house style) showing the object's type (as the card
+head), position `(i, j)`, size (`n×n`), and the terrain height under its
+footprint (average of the footprint's corner vertices). The **erase** button
+removes the object; **×** or **Escape** closes the dialog.
+
+The selection is drawn on the canvas as a straw diamond around the object's
+footprint at its average height, so it follows walkers as they move. The
+selection is tracked as an object reference (not an index), so it survives
+splice reordering; it is cleared when the selected object is erased or when all
+objects are cleared. Clicking an empty tile deselects (and places a new object
+with the active tool); clicking another object switches the selection to it.
+A selected walker's position is refreshed live in the dialog as it steps
+(`updateDialog` runs whenever a selected walker moves).
+
 ## Box integration
 
 Served by boxweb's `handler` tier (the bytes live in this tree, no extra
@@ -145,6 +165,7 @@ python3 -m http.server 8098 --bind 127.0.0.1 &
 node lasso-e2e.js   # 7/7 assertions; exit 0 on pass
 node water-e2e.js   # 12/12 assertions; exit 0 on pass
 node walker-e2e.js  # 9/9 assertions; exit 0 on pass
+node select-e2e.js  # 16/16 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -159,13 +180,25 @@ canvas to place one (asserting type/size/bounds), checks the cube is drawn
 changes, stays in bounds), and samples the position over ~2.5 s to confirm the
 walker moves on its own and stays in bounds.
 
+`select-e2e.js` verifies selection: it places a cube at the centre and a
+marker 5 tiles right (via `tileScreenPos`, also exercising the tile→screen
+→`pickTile` round-trip), then clicks the cube and asserts the dialog is
+visible with the correct type/position/size/height, that the canvas pixels
+change (the straw selection diamond is drawn), that Escape deselects, that
+clicking the marker switches the selection, that clicking an empty tile
+deselects and places a new object, that the dialog's erase button removes the
+selected object, and that a selected walker's position updates live in the
+dialog over a ~3.2 s sampling window.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
-`gridPos`, `flattenRect`, `setAmount`, `setWater`, `pointInPolygon`,
-`lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`, `undo`,
-`stepWalkers`, `objects`, `walkers`, `amount`, `water`, `lassoPath`,
+`gridPos`, `tileScreenPos`, `flattenRect`, `setAmount`, `setWater`,
+`pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
+`undo`, `stepWalkers`, `findObjectAt`, `selectObject`, `deselect`,
+`objects`, `walkers`, `selectedObject`, `amount`, `water`, `lassoPath`,
 `objSize`, `state` for
-programmatic driving (used by the harness).
+programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
+screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
