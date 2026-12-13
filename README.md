@@ -28,8 +28,9 @@ Image pipeline:
 | click | place the selected object on the tile under the cursor — or, if the tile already has an object, select it (the erase tool still erases on click) |
 | click (inspect tool) | two-stage: on a tile holding an object the first click selects the object, the second click steps down to the tile (an empty tile selects directly); opens the tile dialog (position, height, water, objects on the tile, incoming walkers) — read-only, never places or erases |
 | right-click | erase the object on that tile |
-| Escape | close the object properties dialog (deselect); while in move mode, cancel the move (restore the object to its pre-pick position) |
+| Escape | close the object properties dialog (deselect); while in move mode, cancel the move (restore the object to its pre-pick position); while in tile-select mode ("move to..."), cancel the selection |
 | move (from the object dialog) | enter move mode: the object follows the cursor; click to drop it, Esc to cancel |
+| move to... (from the object dialog, walkers only) | enter tile-select mode: the next canvas click sets the walker to **toward** locomotion with the clicked tile as target; click again or Esc cancels |
 | drag | pan (grab semantics — terrain follows the cursor); with a terrain tool active, drag draws the lasso outline instead |
 | wheel | zoom, anchored on the cursor |
 | two-finger pinch | zoom |
@@ -144,8 +145,20 @@ once.
 The **habitat** restricts which tiles the walker may enter, judged against the
 current water datum: **terrestrial** only dry tiles, **aquatic** only wet
 tiles, **amphibian** both. A blocked step simply waits for the next clock tick
-(no pathfinding). **Speed** is a multiplier on the step interval (1 = baseline
-600–1500 ms; slider 0.25–4, step 0.25).
+(no pathfinding).
+
+**Out of element** is a derived state, not a stored one: a terrestrial walker
+on a wet tile, or an aquatic walker on a dry tile (amphibians never), is "out
+of element" — it holds position like a stationary walker, but its stored
+locomotion (random or toward) is kept, so the moment the condition clears —
+the water datum moves, or it is moved to a legal tile — it resumes. The dialog
+shows the effective state ("out of element"), and choosing it from the
+locomotion select stores **stationary** (the derived state cannot be stored).
+Out-of-element walkers are drawn in muted grey (`#7E8888`), which takes
+priority over the toward purple.
+
+**Speed** is a multiplier on the step interval (1 = baseline 600–1500 ms;
+slider 0.25–4, step 0.25).
 
 Walkers persist in localStorage like the other objects — on reload each keeps
 its position, locomotion, habitat, speed and target, and resumes with a fresh
@@ -251,6 +264,14 @@ carried its step clock is suspended, and on drop it resets to a fresh
 600–1500 ms interval. Move mode never starts a lasso or pan, and right-click
 does not erase while an object is being moved.
 
+The **move to...** button (next to *move*, in the same row) is only offered
+for walkers: it enters a tile-select mode (crosshair cursor, status hint
+"move to: click a tile · Esc to cancel"). The next canvas click on a tile
+sets the walker's locomotion to **toward** with the clicked tile as target;
+clicking the button again, or pressing **Escape**, cancels the selection. While
+in tile-select mode a drag does not start a lasso, so the mode stays on until
+cancelled.
+
 The selection is drawn on the canvas as a straw diamond around the object's
 footprint at its average height, so it follows walkers as they move. The
 selection is tracked as an object reference (not an index), so it survives
@@ -261,11 +282,12 @@ A selected walker's position is refreshed live in the dialog as it steps
 (`updateDialog` runs whenever a selected walker moves).
 
 For walkers the dialog carries a properties block (see the Walkers section for
-the full semantics): a **locomotion** select (stationary / random / toward),
-a **habitat** select (terrestrial / aquatic / amphibian), and a **speed** slider
-(0.25–4× with a readout). The **target X / target Y** numeric inputs are visible
-only while locomotion is toward, and write back clamped to the map bounds
-(0…127).
+the full semantics): a **locomotion** select (stationary / random / toward,
+plus *out of element* — shown when the walker is out of its habitat, and
+choosing it stores stationary), a **habitat** select (terrestrial / aquatic /
+amphibian), and a **speed** slider (0.25–4× with a readout). The **target X /
+target Y** numeric inputs are visible only while locomotion is toward, and
+write back clamped to the map bounds (0…127).
 
 ## Tile selection & tile dialog
 
@@ -398,8 +420,8 @@ node lasso-e2e.js       # 7/7 assertions; exit 0 on pass
 node water-e2e.js       # 12/12 assertions; exit 0 on pass
 node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
-node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
-node move-e2e.js        # 22/22 assertions; exit 0 on pass
+node walker-props-e2e.js  # 39/39 assertions; exit 0 on pass
+node move-e2e.js        # 30/30 assertions; exit 0 on pass
 node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
@@ -439,11 +461,19 @@ forced `stepWalkers`, that a toward walker steps one tile per forced step
 towards (X, Y), holds position on arrival, and gets a straw cross drawn at
 the target tile (pixel count after an explicit `render()`), that habitat
 gates movement against the water datum (aquatic walks on water, terrestrial
-is blocked by water, amphibian walks on both), that speed scales the step
-clock (a 4× walker skips a step at +100 ms but steps at +400 ms), and that
-the dialog shows the properties for walkers only with values reflecting the
+is blocked by water, amphibian walks on both), that a terrestrial walker on
+a wet tile and an aquatic walker on a dry tile are **out of element** (the
+derived `isOutOfElement` state holds them in place like stationary while
+keeping their stored locomotion, resumes when the water datum changes, and
+amphibians are never out of element), that the dialog shows the effective
+locomotion ("out of element") and that choosing it stores stationary, that
+"move to..." is disabled for non-walkers, that speed scales the step clock
+(a 4× walker skips a step at +100 ms but steps at +400 ms), and that the
+dialog shows the properties for walkers only with values reflecting the
 object, the target row visible only in toward mode, and inputs writing back
-clamped to the map bounds.
+clamped to the map bounds. It also checks the render colours by pixel count:
+a toward walker in bright purple (#A67BDC), a random walker in base purple
+(#6B3FA0), and an out-of-element walker in muted grey (#7E8888).
 
 `move-e2e.js` verifies move mode and dialog erase: it places a size-1 cube,
 selects it, and confirms the dialog shows the move button; it starts move mode
@@ -458,10 +488,17 @@ stays in bounds) and the size is kept on drop. A walker is carried for well
 over its step interval (it does not step while held) and its step clock is
 reset on drop (it steps again afterwards). Finally the dialog erase button
 removes the selected object, and a press-drag-release in move mode drops the
-object instead of starting a lasso. Note the corner-adjacent tiles it uses
-(`(1,80)`, `(60,1)`) are chosen to avoid the control card and the open plop
-dialog, which overlay the far-left/top of the diamond; a tile hidden under a
-toolbar receives no pointer events.
+object instead of starting a lasso. Finally it verifies "move to...": the
+button is disabled for a cube and enabled for a walker; clicking it enters
+tile-select mode (the canvas gets the `move-to-select` class and the status
+hint "move to: click a tile · Esc to cancel"); a click on a tile sets the
+walker to **toward** locomotion with that tile as target (mode exits, target
+stored), and the walker steps one tile closer on the next forced
+`stepWalkers`; clicking the button again re-enters the mode, Escape cancels
+it, and a drag in the mode does not start a lasso (the mode stays on). Note
+the corner-adjacent tiles it uses (`(1,80)`, `(60,1)`) are chosen to avoid the
+control card and the open plop dialog, which overlay the far-left/top of the
+diamond; a tile hidden under a toolbar receives no pointer events.
 
 `tile-e2e.js` verifies tile selection: it places a cube at the centre, uses the
 inspect tool in two stages (first click selects the cube, second click steps

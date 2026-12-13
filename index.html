@@ -25,6 +25,7 @@
   #terrain{position:fixed;inset:0;display:block;cursor:grab}
   #terrain.dragging{cursor:grabbing}
   #terrain.moving{cursor:grabbing}
+  #terrain.move-to-select{cursor:crosshair}
 
   /* --- control card (house style: Nilotic Greenhouse, copied from police/dashboard) --- */
   #controls{
@@ -106,7 +107,8 @@
   .objdialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
   #objectDialog .row{margin-top:8px}
   #tileDialog .row{margin-top:8px}
-  #objectDialog #objMove{width:100%;margin-top:12px;margin-bottom:8px}
+  #objectDialog .btnrow{display:flex;gap:8px;margin-top:12px;margin-bottom:8px}
+  #objectDialog .btnrow button{flex:1;width:auto}
   #objectDialog #objErase{width:100%;margin-top:8px}
   #timeDialog{right:14px;left:auto}
   #timeDialog .row{margin-top:8px}
@@ -175,6 +177,7 @@
         <option value="random">random</option>
         <option value="stationary">stationary</option>
         <option value="toward">toward</option>
+        <option value="outOfElement">out of element</option>
       </select></label>
     </div>
     <div class="row walker-ctl" id="objTargetRow" style="display:none">
@@ -196,7 +199,10 @@
       <input type="range" id="objSpeed" min="0.25" max="4" step="0.25" value="1">
     </div>
   </div>
-  <button id="objMove" type="button">move</button>
+  <div class="btnrow">
+    <button id="objMove" type="button">move</button>
+    <button id="objMoveTo" type="button">move to...</button>
+  </div>
   <button id="objErase" type="button">erase</button>
 </div>
 
@@ -819,7 +825,7 @@ function updateStatus(){
   const o = objects.length ? ` · ${objects.length} object${objects.length > 1 ? 's' : ''}` : '';
   document.getElementById('objVal').textContent = objects.length;
   document.getElementById('status').textContent =
-    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}${moveObject ? ' · move: click to drop · Esc to cancel' : ''}`;
+    `${label} · ${d}${N}×${N} · zoom ${scale.toFixed(1)}×${o}${moveObject ? ' · move: click to drop · Esc to cancel' : ''}${moveToSelect ? ' · move to: click a tile · Esc to cancel' : ''}`;
 }
 
 function resetView(){
@@ -848,6 +854,8 @@ let downX = 0, downY = 0;
 // move mode: the object currently being carried (or null), and its position
 // before the pick-up (for cancel)
 let moveObject = null, moveFrom = null;
+// move-to-select mode: the next canvas click picks the walker's target tile
+let moveToSelect = false;
 
 canvas.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -856,7 +864,7 @@ canvas.addEventListener('pointerdown', e => {
     lastX = e.clientX; lastY = e.clientY;
     pinch = null;
     downX = e.clientX; downY = e.clientY;
-    if (isTerrainTool(tool) && e.button === 0 && !moveObject){
+    if (isTerrainTool(tool) && e.button === 0 && !moveObject && !moveToSelect){
       const pos = gridPos(e.clientX, e.clientY);
       flattenTarget = heightAtF(pos.i, pos.j);
       lassoPath = [pos];
@@ -959,6 +967,20 @@ canvas.addEventListener('pointerup', e => {
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
     const t = pickTile(e.clientX, e.clientY);
     if (!t) return;
+    if (moveToSelect){
+      // "move to..." mode: the clicked tile becomes the walker's target
+      const o = selectedObject;
+      if (o && o.type === 'walker'){
+        o.locomotion = 'toward';
+        o.targetI = t.i;
+        o.targetJ = t.j;
+        dirty = true;
+        saveObjects();
+        updateDialog(); // show the target row, sync the locomotion value
+      }
+      exitMoveToSelect();
+      return;
+    }
     if (tool === 'inspect'){
       const k = findObjectAt(t.i, t.j);
       if (k >= 0){
@@ -1024,7 +1046,8 @@ window.addEventListener('keydown', e => {
   if (e.key === 'r' || e.key === 'R') resetView();
   if (e.key === ' ') resetView();
   if (e.key === 'Escape'){
-    if (moveObject) cancelMove();
+    if (moveToSelect) exitMoveToSelect();
+    else if (moveObject) cancelMove();
     else deselect();
   }
 });
@@ -1138,15 +1161,38 @@ document.getElementById('objErase').addEventListener('click', () => {
 document.getElementById('objMove').addEventListener('click', () => {
   const o = selectedObject;
   if (!o || moveObject) return;
+  exitMoveToSelect(); // entering move mode cancels a pending tile pick
   moveObject = o;
   moveFrom = { i: o.i, j: o.j };
   canvas.classList.add('moving');
   updateStatus();
 });
+// "move to...": enter tile-selection mode; the next canvas click sets the
+// walker's locomotion to 'toward' with the clicked tile as target. Esc (or a
+// second click) cancels. Only offered for walkers.
+document.getElementById('objMoveTo').addEventListener('click', () => {
+  const o = selectedObject;
+  if (!o || o.type !== 'walker' || moveObject) return;
+  if (moveToSelect) exitMoveToSelect(); // click again to cancel
+  else {
+    moveToSelect = true;
+    canvas.classList.add('move-to-select');
+    updateStatus();
+  }
+});
+function exitMoveToSelect(){
+  moveToSelect = false;
+  canvas.classList.remove('move-to-select');
+  updateStatus();
+}
 document.getElementById('objLoco').addEventListener('change', () => {
   const o = selectedObject;
   if (o && o.type === 'walker'){
-    o.locomotion = document.getElementById('objLoco').value;
+    const v = document.getElementById('objLoco').value;
+    // "out of element" is derived from habitat vs water — picking it means
+    // "stop the walker" (stationary intent), since the derived state cannot
+    // be stored
+    o.locomotion = v === 'outOfElement' ? 'stationary' : v;
     dirty = true;
     updateDialog(); // show/hide the target row
   }
@@ -1361,7 +1407,10 @@ function updateDialog(){
   const walkerProps = document.getElementById('walkerProps');
   if (o.type === 'walker'){
     walkerProps.style.display = 'block';
-    document.getElementById('objLoco').value = o.locomotion;
+    // show the effective locomotion: a walker out of its element displays
+    // "out of element" even though its stored intent (o.locomotion) is kept
+    document.getElementById('objLoco').value =
+      isOutOfElement(o) ? 'outOfElement' : o.locomotion;
     document.getElementById('objHabitat').value = o.habitat;
     document.getElementById('objTargetRow').style.display =
       o.locomotion === 'toward' ? 'block' : 'none';
@@ -1374,6 +1423,7 @@ function updateDialog(){
   } else {
     walkerProps.style.display = 'none';
   }
+  document.getElementById('objMoveTo').disabled = o.type !== 'walker';
 }
 
 function selectObject(o){
@@ -1399,6 +1449,7 @@ function deselect(){
   selectedTile = null;
   document.getElementById('objectDialog').style.display = 'none';
   document.getElementById('tileDialog').style.display = 'none';
+  exitMoveToSelect(); // no object to move-to anymore
   updateDialogBar();
 }
 
@@ -1612,6 +1663,11 @@ function updateTimeDialog(){
 //   'toward'     — steps towards (targetI, targetJ); holds position once it
 //                  reaches the target (a habitat-blocked path is never
 //                  crossed, so it waits where it stands)
+// A walker whose habitat conflicts with its current tile (terrestrial on a
+// wet tile, aquatic on a dry tile) is "out of element": it holds position
+// like stationary, regardless of locomotion, until the condition clears
+// (derived from habitat + water datum, not stored — so it resumes its
+// locomotion the moment the water level or habitat changes).
 // Habitat ('terrestrial' | 'aquatic' | 'amphibian') restricts which tiles
 // the walker may enter, per the current water datum. `speed` multiplies the
 // step interval (1 = baseline 600–1500 ms). `o.next` is the timestamp
@@ -1623,6 +1679,10 @@ function stepWalkers(now){
     if (o === moveObject) continue; // a walker in move mode is being carried
     if (typeof o.next !== 'number') o.next = now + baseStepInterval(o);
     if (now < o.next) continue;
+    if (isOutOfElement(o)){
+      o.next = now + baseStepInterval(o); // out of element: holds position
+      continue;
+    }
     let dirs;
     if (o.locomotion === 'stationary'){
       o.next = now + baseStepInterval(o);
@@ -1692,6 +1752,15 @@ function canEnter(o, i, j){
   if (o.habitat === 'terrestrial') return !wet;
   if (o.habitat === 'aquatic') return wet;
   return true; // amphibian
+}
+
+// is the walker in a tile that conflicts with its habitat (terrestrial on
+// wet, aquatic on dry)? Derived, not stored: the stored locomotion is the
+// walker's intent and it resumes as soon as the condition clears.
+function isOutOfElement(o){
+  if (o.type !== 'walker' || o.habitat === 'amphibian') return false;
+  const wet = isWaterTile(o.i, o.j);
+  return o.habitat === 'terrestrial' ? wet : !wet;
 }
 
 function setTool(type){
@@ -1772,9 +1841,11 @@ function drawObjects(){
     const havg = (h00 + h10 + h11 + h01) / 4;
     const cx = sx(i + size / 2, j + size / 2, havg);
     const cy = sy(i + size / 2, j + size / 2, havg);
-    // a walker heading towards a target is drawn in a brighter purple
-    const color = (type === 'walker' && o.locomotion === 'toward')
-      ? '#A67BDC' : undefined;
+    // a walker heading towards a target is drawn in a brighter purple; a
+    // walker out of its element is drawn in muted grey
+    const color = (type === 'walker' && isOutOfElement(o))
+      ? '#7E8888' : (type === 'walker' && o.locomotion === 'toward')
+        ? '#A67BDC' : undefined;
     drawObjectShape(type, cx, cy, scale * size, color);
   }
   // target markers: walkers in 'toward' locomotion get a small straw cross
@@ -2232,6 +2303,7 @@ window.__terrain = {
   stepWalkers,
   isWaterTile,
   canEnter,
+  isOutOfElement,
   render,
   findObjectAt,
   selectObject,
@@ -2257,6 +2329,7 @@ window.__terrain = {
   get gridTransparency(){ return gridTransparency; },
   get waterOpacity(){ return waterOpacity; },
   get lassoPath(){ return lassoPath; },
+  get moveToSelect(){ return moveToSelect; },
   get objSize(){ return objSize; },
   get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
   get ambient(){ return { level: ambient.level, color: ambient.color.slice() }; },
