@@ -63,6 +63,9 @@
 
   #status{font-family:ui-monospace,monospace;font-size:11px;color:var(--muted);margin-top:12px;min-height:15px;line-height:1.4}
   #resetBtn{margin-top:12px;width:100%}
+  #inspectBtn{margin-top:6px;width:100%}
+  #inspectBtn.active{border-color:var(--straw);background:rgba(242,230,166,0.18)}
+  #plopDialog #clearAllBtn{width:100%;margin-top:12px}
 
   .tools{display:flex;gap:4px;margin-top:4px}
   .tools button{flex:1;padding:4px 4px;font-size:11px}
@@ -152,6 +155,7 @@
 <div id="controls">
   <div class="cardhead"><h3>heightmap terrain</h3><span class="pill">wireframe</span></div>
   <button id="resetBtn" type="button">reset view</button>
+  <button id="inspectBtn" type="button" data-tool="inspect">inspect</button>
   <div id="status"></div>
 </div>
 
@@ -319,16 +323,15 @@
   <div class="row">
     <label>objects <span class="val" id="objVal">0</span></label>
     <div class="tools">
-      <button type="button" data-tool="tree">tree</button>
       <button type="button" data-tool="cube">cube</button>
       <button type="button" data-tool="marker">marker</button>
       <button type="button" data-tool="walker">walker</button>
-      <button type="button" data-tool="inspect">inspect</button>
       <button type="button" data-tool="erase">erase</button>
     </div>
     <label>size <span class="val" id="sizeVal">1</span></label>
     <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square)">
   </div>
+  <button id="clearAllBtn" type="button">clear all</button>
 </div>
 
 <div id="renderDialog" class="objdialog" style="display:none">
@@ -385,7 +388,7 @@ let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
 let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
-let tool = 'tree';      // 'tree' | 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth'
+let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
@@ -854,7 +857,16 @@ canvas.addEventListener('pointerup', e => {
     const t = pickTile(e.clientX, e.clientY);
     if (!t) return;
     if (tool === 'inspect'){
-      selectTile(t.i, t.j); // inspect tool: select the tile, show the tile dialog
+      const k = findObjectAt(t.i, t.j);
+      if (k >= 0){
+        // two-stage inspect: the first click selects the ploppable on the
+        // tile; a second click on the same tile (object already selected)
+        // steps down to the tile itself
+        if (selectedObject === objects[k]) selectTile(t.i, t.j);
+        else selectObject(objects[k]);
+      } else {
+        selectTile(t.i, t.j); // no ploppable on the tile: select the tile
+      }
       return;
     }
     if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
@@ -944,6 +956,7 @@ document.getElementById('lightClose').addEventListener('click', () => showDialog
 document.getElementById('generateClose').addEventListener('click', () => showDialog('generateDialog', false));
 document.getElementById('editClose').addEventListener('click', () => showDialog('editDialog', false));
 document.getElementById('plopClose').addEventListener('click', () => showDialog('plopDialog', false));
+document.getElementById('clearAllBtn').addEventListener('click', () => clearObjects());
 document.getElementById('renderClose').addEventListener('click', () => showDialog('renderDialog', false));
 // bottom menu bar: one button per dialog, opening and closing them. The
 // object and tile dialogs only exist while their selection is live, so their
@@ -1203,6 +1216,7 @@ function clearObjects(){
   objects = [];
   if (selectedObject) deselect();
   saveObjects();
+  updateTileDialog(); // keep a live tile dialog honest after the wipe
   dirty = true;
   updateStatus();
 }
@@ -1560,7 +1574,7 @@ function setTool(type){
   if (lassoHint){
     hints.textContent = lassoHint + ' · right-click to erase · scroll to zoom · drop an image anywhere';
   } else if (type === 'inspect'){
-    hints.textContent = 'click a tile to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
+    hints.textContent = 'inspect: click a tile to select its object, or the tile itself (click again) · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
   } else {
     hints.textContent = 'click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
   }
@@ -2094,7 +2108,7 @@ resize();
 makeDemo();
 resetView();
 loadObjects();
-setTool('tree');
+setTool('cube');
 updateLightSelect();
 requestAnimationFrame(frame);
 

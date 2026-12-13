@@ -26,7 +26,7 @@ Image pipeline:
 | Input | Action |
 |---|---|
 | click | place the selected object on the tile under the cursor — or, if the tile already has an object, select it (the erase tool still erases on click) |
-| click (inspect tool) | select the tile under the cursor and open the tile dialog (position, height, water, objects on the tile, incoming walkers) — read-only, never places or erases |
+| click (inspect tool) | two-stage: on a tile holding an object the first click selects the object, the second click steps down to the tile (an empty tile selects directly); opens the tile dialog (position, height, water, objects on the tile, incoming walkers) — read-only, never places or erases |
 | right-click | erase the object on that tile |
 | Escape | close the object properties dialog (deselect); while in move mode, cancel the move (restore the object to its pre-pick position) |
 | move (from the object dialog) | enter move mode: the object follows the cursor; click to drop it, Esc to cancel |
@@ -41,10 +41,11 @@ so the page is never empty.
 
 ## Objects
 
-Three wireframe object types — tree, cube, marker — placed on tiles via the
+Three wireframe object types — cube, marker, walker — placed on tiles via the
 tool buttons in the **plop** dialog (click to place, right-click or the erase
-tool to remove). An object sits on the tile's actual top face (average of the
-four corner heights), so it follows the terrain. Picking uses the nearest
+tool to remove). *Tree* is no longer placeable but old saves containing trees
+still load and render. An object sits on the tile's actual top face (average of
+the four corner heights), so it follows the terrain. Picking uses the nearest
 top-face centre within an acceptance radius, so it stays accurate on sloped
 ground.
 
@@ -57,8 +58,8 @@ object is a single tile and is not flattened (unchanged from before). The
 object is drawn at the footprint's centre, scaled by the footprint size.
 Erasing (right-click or the erase tool) removes the whole object whose
 footprint contains the clicked tile. Objects persist in `localStorage`
-(`terrain-objects-v1`); the clear button (or `clearObjects()`) removes them
-all. Old saved objects (no size) load as size 1.
+(`terrain-objects-v1`); the plop dialog's **clear all** button (or
+`clearObjects()`) removes them all. Old saved objects (no size) load as size 1.
 
 ## Terrain manipulation
 
@@ -237,8 +238,10 @@ only while locomotion is toward, and write back clamped to the map bounds
 
 ## Tile selection & tile dialog
 
-The **inspect** tool (in the object-tools row) makes tiles selectable. Clicking
-a tile with the inspect tool selects it and opens a tile dialog card
+The **inspect** tool (in the top-left control card) makes tiles selectable.
+It works in two stages: on a tile holding an object the first click selects
+the object and the second click steps down to the tile itself; on an empty
+tile the click selects the tile directly. The tile dialog card opens
 bottom-left (house style) showing the tile's:
 
 - **position** `(i, j)`;
@@ -264,8 +267,9 @@ the tile selected, so the dialog immediately shows the new object.
 ## Dialog panels
 
 The controls are split into dialogs rather than one big card. The control
-card in the top-left corner is slimmed to the title, the *reset view* button
-and the status line; everything else lives in a dialog:
+card in the top-left corner is slimmed to the title, the *reset view* button,
+the *inspect* tool button and the status line; everything else lives in a
+dialog:
 
 - **generate** (bottom-left) — the setup panel: *load image…* (heightmap
   import), **map size** (grid resolution), **height** (terrain scale) and
@@ -274,8 +278,9 @@ and the status line; everything else lives in a dialog:
   (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
   **undo**.
 - **plop** (top-left, under the card) — the object panel: the object tools
-  (*tree*, *cube*, *marker*, *walker*, *inspect*, *erase*), the object count
-  and the **size** slider (footprint in tiles).
+  (*cube*, *marker*, *walker*, *erase*), the object count and the **size**
+  slider (footprint in tiles), plus a **clear all** button that wipes every
+  object from the board.
 - **time** (bottom-right) and **light** (top-right) — the simulation clock and
   the lighting.
 - **render** (top-right, above the light dialog) — the render-look panel: the
@@ -360,12 +365,12 @@ node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 node move-e2e.js        # 22/22 assertions; exit 0 on pass
-node tile-e2e.js        # 21/21 assertions; exit 0 on pass
+node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 25/25 assertions; exit 0 on pass
 node light-e2e.js       # 45/45 assertions; exit 0 on pass
-node dialog-e2e.js      # 25/25 assertions; exit 0 on pass
+node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 14/14 assertions; exit 0 on pass
-node smoke-refactor.js  # 14/14 assertions; exit 0 on pass
+node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -422,8 +427,9 @@ dialog, which overlay the far-left/top of the diamond; a tile hidden under a
 toolbar receives no pointer events.
 
 `tile-e2e.js` verifies tile selection: it places a cube at the centre, uses the
-inspect tool to select the cube's tile, and asserts the dialog shows the correct
-position/height/water, lists the cube, and shows no incoming walkers; that the
+inspect tool in two stages (first click selects the cube, second click steps
+down to the tile) and asserts the dialog shows the correct position/height/water,
+lists the cube, and shows no incoming walkers; that the
 straw selection diamond is drawn (canvas pixel diff); that the water status
 flips with the water slider (0 → land, 1 → wet matching the tile's height); that
 an empty tile shows no objects; that placing a cube on the selected tile updates
@@ -441,7 +447,8 @@ with no selection, that the bar toggles the time, light, generate, edit and
 plop dialogs open/closed, that × closes the light/generate/edit dialogs and the
 bar clears their open mark, that selecting an object opens its dialog (bar
 button enabled + open) and that the bar closes it (deselects), the same for
-inspecting a tile, that dragging a dialog's card head moves it exactly by the
+inspecting a tile (first click selects the object on it, second click selects
+the tile), that dragging a dialog's card head moves it exactly by the
 pointer delta (and persists the position to `localStorage`), that dragging
 clamps to the viewport edge, that the position survives a reload, and that
 dragging does not place objects or start a lasso.
