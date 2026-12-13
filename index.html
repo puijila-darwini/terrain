@@ -69,7 +69,7 @@
   .tools button.active{border-color:var(--straw);background:rgba(242,230,166,0.18)}
 
   #hints{
-    position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:10;
+    position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10;
     font-size:11px;color:var(--muted);letter-spacing:0.5px;
     background:rgba(8,17,14,0.7);border:1px solid var(--phthalo-border);
     padding:4px 14px;border-radius:999px;pointer-events:none;white-space:nowrap;
@@ -83,7 +83,7 @@
 
   /* --- object / tile dialogs (same house style as the control card) --- */
   .objdialog{
-    position:fixed;bottom:14px;left:14px;z-index:11;width:252px;
+    position:fixed;bottom:50px;left:14px;z-index:11;width:252px;
     background:var(--phthalo-card);
     border:1px solid var(--phthalo-border);
     border-top:4px solid var(--royal);
@@ -95,7 +95,9 @@
     box-shadow:0 6px 18px rgba(0,0,0,0.35), inset 0 4px 0 var(--straw);
     clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
   }
-  .objdialog .cardhead{margin-bottom:4px}
+  .objdialog .cardhead{margin-bottom:4px;cursor:grab;user-select:none;-webkit-user-select:none}
+  .objdialog .cardhead:active,.objdialog.dragging .cardhead{cursor:grabbing}
+  .objdialog.dragging{z-index:12}
   .objdialog .cardhead::after{display:none}
   .objdialog .cardhead button{padding:1px 9px;font-size:12px;background:transparent;border:1px solid var(--royal-soft);border-bottom:1px solid var(--royal-soft);color:var(--straw-soft)}
   .objdialog .cardhead button:hover{border-color:var(--straw);color:var(--straw)}
@@ -115,6 +117,22 @@
   #lightDialog select{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #lightDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
   #lightDialog input[type=range]:disabled{opacity:0.4;cursor:default}
+  #dialogBar{
+    position:fixed;left:0;right:0;bottom:0;z-index:10;
+    display:flex;align-items:center;gap:8px;padding:8px 14px;
+    background:var(--phthalo-card);
+    border-top:1px solid var(--phthalo-border);
+    font-size:11px;letter-spacing:0.5px;
+  }
+  #dialogBar .bar-label{color:var(--muted);font-size:10px;letter-spacing:1px;text-transform:uppercase}
+  #dialogBar button{
+    padding:4px 12px;font-size:11px;background:transparent;
+    border:1px solid var(--royal-soft);border-bottom:1px solid var(--royal-soft);
+    color:var(--straw-soft);cursor:pointer;
+  }
+  #dialogBar button:hover{border-color:var(--straw);color:var(--straw)}
+  #dialogBar button.open{border-color:var(--straw);background:rgba(242,230,166,0.18);color:var(--straw)}
+  #dialogBar button:disabled{opacity:0.4;cursor:default}
   #timeBtn{margin-top:12px;width:100%}
   #objectDialog .walker-ctl{margin-top:10px}
   #objectDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
@@ -289,6 +307,14 @@
     <label>season <span class="val" id="seasonVal">mid</span></label>
     <input type="range" id="seasonSlider" min="0" max="1" step="0.01" value="0.5" title="winter → summer; sets the sun's peak altitude">
   </div>
+</div>
+
+<div id="dialogBar">
+  <span class="bar-label">panels</span>
+  <button id="barObj" type="button" title="show / hide the object dialog">object</button>
+  <button id="barTile" type="button" title="show / hide the tile dialog">tile</button>
+  <button id="barTime" type="button" title="show / hide the time dialog">time</button>
+  <button id="barLight" type="button" title="show / hide the light dialog">light</button>
 </div>
 
 <div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
@@ -864,24 +890,28 @@ document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('tileClose').addEventListener('click', deselect);
-document.getElementById('timeClose').addEventListener('click', () => {
-  document.getElementById('timeDialog').style.display = 'none';
-});
-document.getElementById('timeBtn').addEventListener('click', () => {
-  const d = document.getElementById('timeDialog');
-  d.style.display = d.style.display === 'block' ? 'none' : 'block';
-});
+document.getElementById('timeClose').addEventListener('click', () => showDialog('timeDialog', false));
+document.getElementById('timeBtn').addEventListener('click', () => showDialog('timeDialog', !dialogVisible('timeDialog')));
 document.getElementById('timePlayBtn').addEventListener('click', toggleTimePlaying);
 document.getElementById('timeStepBtn').addEventListener('click', stepOnce);
 document.getElementById('timeSpeed').addEventListener('input', e => setTimeSpeed(+e.target.value));
 document.getElementById('lightBtn').addEventListener('click', () => {
-  const d = document.getElementById('lightDialog');
-  d.style.display = d.style.display === 'block' ? 'none' : 'block';
+  showDialog('lightDialog', !dialogVisible('lightDialog'));
   updateLightDialog();
 });
-document.getElementById('lightClose').addEventListener('click', () => {
-  document.getElementById('lightDialog').style.display = 'none';
+document.getElementById('lightClose').addEventListener('click', () => showDialog('lightDialog', false));
+// bottom menu bar: one button per dialog, opening and closing them. The
+// object and tile dialogs only exist while their selection is live, so their
+// buttons close by deselecting and are disabled when nothing is selected.
+document.getElementById('barObj').addEventListener('click', () => {
+  if (selectedObject) deselect();
 });
+document.getElementById('barTile').addEventListener('click', () => {
+  if (selectedTile) deselect();
+});
+document.getElementById('barTime').addEventListener('click', () => showDialog('timeDialog', !dialogVisible('timeDialog')));
+document.getElementById('barLight').addEventListener('click', () => showDialog('lightDialog', !dialogVisible('lightDialog')));
+updateDialogBar();
 function hexToRgb(hex){
   return [
     parseInt(hex.slice(1, 3), 16) / 255,
@@ -1174,6 +1204,7 @@ function selectObject(o){
   document.getElementById('tileDialog').style.display = 'none';
   updateDialog();
   dirty = true;
+  updateDialogBar();
 }
 
 function selectTile(i, j){
@@ -1182,6 +1213,7 @@ function selectTile(i, j){
   document.getElementById('objectDialog').style.display = 'none';
   updateTileDialog();
   dirty = true;
+  updateDialogBar();
 }
 
 function deselect(){
@@ -1189,7 +1221,92 @@ function deselect(){
   selectedTile = null;
   document.getElementById('objectDialog').style.display = 'none';
   document.getElementById('tileDialog').style.display = 'none';
+  updateDialogBar();
 }
+
+// ---------- dialog visibility: open/close the four dialogs from one place ----------
+function showDialog(id, visible){
+  document.getElementById(id).style.display = visible ? 'block' : 'none';
+  updateDialogBar();
+}
+function dialogVisible(id){
+  return document.getElementById(id).style.display !== 'none';
+}
+// sync the bottom menu bar: which dialogs are open, and which buttons are
+// actionable (object / tile only while their selection is live)
+function updateDialogBar(){
+  const obj = document.getElementById('objectDialog');
+  const tile = document.getElementById('tileDialog');
+  const barObj = document.getElementById('barObj');
+  const barTile = document.getElementById('barTile');
+  barObj.disabled = !selectedObject;
+  barTile.disabled = !selectedTile;
+  barObj.classList.toggle('open', obj.style.display === 'block');
+  barTile.classList.toggle('open', tile.style.display === 'block');
+  document.getElementById('barTime').classList.toggle('open', document.getElementById('timeDialog').style.display === 'block');
+  document.getElementById('barLight').classList.toggle('open', document.getElementById('lightDialog').style.display === 'block');
+}
+
+// ---------- movable dialogs: drag by the card head ----------
+// The card head of each dialog is the drag handle. Positions are remembered
+// in localStorage ('terrain.dialogs') so they survive a reload.
+const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog'];
+let dialogPos = {};
+try {
+  const saved = JSON.parse(localStorage.getItem('terrain.dialogs'));
+  if (saved && typeof saved === 'object') dialogPos = saved;
+} catch (e) { /* unavailable or corrupted storage: start fresh */ }
+function applyDialogPos(id){
+  const d = document.getElementById(id);
+  const p = dialogPos[id];
+  if (p && typeof p.x === 'number' && typeof p.y === 'number'){
+    d.style.left = p.x + 'px';
+    d.style.top = p.y + 'px';
+    d.style.right = 'auto';
+    d.style.bottom = 'auto';
+  }
+}
+function saveDialogPos(id){
+  const d = document.getElementById(id);
+  if (d.style.left && d.style.top){
+    dialogPos[id] = { x: parseFloat(d.style.left), y: parseFloat(d.style.top) };
+    try { localStorage.setItem('terrain.dialogs', JSON.stringify(dialogPos)); } catch (e) { /* storage unavailable */ }
+  }
+}
+function makeDraggable(id){
+  const dialog = document.getElementById(id);
+  const head = dialog.querySelector('.cardhead');
+  let drag = null;
+  head.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('button')) return; // the close button keeps its click
+    const rect = dialog.getBoundingClientRect();
+    drag = {
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+    dialog.classList.add('dragging');
+    e.preventDefault();
+  });
+  window.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const w = dialog.offsetWidth, h = dialog.offsetHeight;
+    const x = clamp(e.clientX - drag.offsetX, 4, window.innerWidth - w - 4);
+    const y = clamp(e.clientY - drag.offsetY, 4, window.innerHeight - h - 4);
+    dialog.style.left = x + 'px';
+    dialog.style.top = y + 'px';
+    dialog.style.right = 'auto';
+    dialog.style.bottom = 'auto';
+  });
+  const endDrag = e => {
+    if (drag && e.pointerId === drag.pointerId) drag = null;
+    dialog.classList.remove('dragging');
+    saveDialogPos(id);
+  };
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+}
+DIALOG_IDS.forEach(id => { applyDialogPos(id); makeDraggable(id); });
 
 // objects whose footprint contains tile (i, j)
 function objectsOnTile(i, j){

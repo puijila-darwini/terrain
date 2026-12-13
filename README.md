@@ -198,11 +198,12 @@ there is no jump. While the day cycle is on and playing, the sun follows
 
 Every placed object can be selected: **left-clicking a tile that holds an
 object selects it** (with the erase tool active, that same click erases the
-object — the erase tool keeps its destructive behaviour). A fixed dialog card
-appears bottom-right (house style) showing the object's type (as the card
+object — the erase tool keeps its destructive behaviour). A dialog card
+appears bottom-left (house style) showing the object's type (as the card
 head), position `(i, j)`, size (`n×n`), and the terrain height under its
 footprint (average of the footprint's corner vertices). The **erase** button
-removes the object; **×** or **Escape** closes the dialog.
+removes the object; **×** or **Escape** closes the dialog (which deselects).
+All dialogs are movable (see the bottom menu bar section).
 
 The **move** button starts move mode for the selected object: the canvas takes
 on a grab-hand cursor, the object follows the cursor as it moves (the cursor
@@ -235,7 +236,7 @@ only while locomotion is toward, and write back clamped to the map bounds
 ## Tile selection & tile dialog
 
 The **inspect** tool (in the object-tools row) makes tiles selectable. Clicking
-a tile with the inspect tool selects it and opens a fixed tile dialog card
+a tile with the inspect tool selects it and opens a tile dialog card
 bottom-left (house style) showing the tile's:
 
 - **position** `(i, j)`;
@@ -257,6 +258,33 @@ erasing an object, moving the water slider, a committed lasso, an undo, a
 resolution change, and (for a selected tile) each walker step — so "incoming"
 stays live as a walker approaches. Placing an object on a selected tile keeps
 the tile selected, so the dialog immediately shows the new object.
+
+## Movable dialogs & the bottom menu bar
+
+All four dialogs (object, tile, time, light) are **movable**: their card head
+(the title + × button) is the drag handle — press and drag with the left
+button and the dialog follows the pointer, clamped to the viewport (a 4 px
+margin). A grabbed head shows a grab cursor; the × button itself never starts
+a drag. The position is saved to `localStorage` under the `terrain.dialogs`
+key and restored on load, so a dragged dialog stays where you left it across
+a reload.
+
+All four are **closable** with their × button (and Escape for the object/tile
+dialogs), and a **bottom menu bar** (`#dialogBar`) carries one button per
+dialog to open and close them:
+
+- **object** / **tile** — these dialogs only exist while their selection is
+  live, so the buttons close the dialog by deselecting and are disabled (dimmed)
+  when nothing is selected. Selecting an object or a tile opens its dialog
+  again.
+- **time** / **light** — plain visibility toggles (the time dialog is open by
+  default, the light dialog closed). The control-card buttons behave the same
+  way.
+
+The bar mirrors the open/close state with a straw highlight on the open
+buttons, and keeps itself in sync on every selection change. The dialog cards
+sit above the bar by default (`bottom: 50px`) so they never cover it; a dialog
+dragged down over the bar renders above it.
 
 ## Box integration
 
@@ -306,6 +334,7 @@ node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 21/21 assertions; exit 0 on pass
 node time-e2e.js        # 25/25 assertions; exit 0 on pass
 node light-e2e.js       # 45/45 assertions; exit 0 on pass
+node dialog-e2e.js      # 17/17 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -372,6 +401,17 @@ before it can arrive) appears in "incoming" on its target tile (and not under
 objects while it hasn't arrived); that selecting an object hides the tile
 dialog (mutual exclusion); and that Escape and the close button both hide it. It
 also confirms the diamond draws with zero objects.
+
+`dialog-e2e.js` verifies the dialog system: that the bottom menu bar exists
+with its four buttons, that the time dialog is open and the light dialog
+closed by default (the bar reflects both), that the bar toggles the time and
+light dialogs open/closed, that × closes the light dialog and the bar clears its
+open mark, that selecting an object opens its dialog (bar button enabled +
+open) and that the bar closes it (deselects), the same for inspecting a tile,
+that dragging a dialog's card head moves it exactly by the pointer delta (and
+persists the position to `localStorage`), that dragging clamps to the viewport
+edge, that the position survives a reload, and that dragging does not place
+objects or start a lasso.
 
 `time-e2e.js` verifies the time dialog: that it is visible by default with the
 clock playing at 1× and zero steps; that the sim clock advances at ≈real time
