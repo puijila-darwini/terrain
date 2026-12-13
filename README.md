@@ -92,14 +92,18 @@ levels its `n`×`n` footprint to the cursor height (see Objects).
 
 ## Water
 
-A single datum level (the **water** slider, 0–1, step 0.01, default 0.5)
-splits the heightmap into land and wet: every tile quad whose average height is
-below the datum is filled as water, everything at or above it is land. Land
-keeps the existing height-banded colour (dark green → straw); submerged quads
-get a depth-graded blue (deeper bands darker navy, bands near the waterline
-lighter teal). The outer boundary is stroked the same way — straw where it's
-land, teal where it's submerged. Moving the slider only re-renders: it changes
-no heights and pushes no undo entry.
+A single datum level (the **water** slider, 0–1, step 0.01, default 0.5) is a
+flat horizontal plane over the whole surface: each quad is clipped against it,
+so whatever part of the terrain sits below the plane renders as water and
+whatever part sits above renders as land. That is what makes the waterline cut
+straight across coastal quads partway up (Transport Tycoon style) instead of
+colouring whole quads by their average height. Land keeps the existing
+height-banded colour (dark green → straw); the submerged part gets a
+depth-graded blue (deeper bands darker navy, bands near the waterline lighter
+teal), blended toward a single flat surface colour by the water opacity
+slider (1 = flat, the default). The outer boundary is stroked the same way —
+straw where it's land, teal where it's submerged. Moving the slider only
+re-renders: it changes no heights and pushes no undo entry.
 
 ## Walkers
 
@@ -295,7 +299,7 @@ dialog:
   **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
   (invisible), and the **water opacity** slider, 0 (bathymetry visible:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
-  surface over all water).
+  surface over all water; the default).
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -379,15 +383,17 @@ node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
-node render-e2e.js      # 19/19 assertions; exit 0 on pass
+node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
-`water-e2e.js` verifies the water datum by pixel count: with the water level
-at 0 the canvas has zero water-ish pixels (all land), at 1 zero land-ish
-pixels (all wet), at 0.5 both are present, and the water-pixel count is
-monotonic in the level. It also drives the slider's `input` event to check
-the user path updates `state.water` and the label.
+`water-e2e.js` verifies the water datum by pixel count (land is green-dominant
+`g > b + 10`, water is blue-dominant `b > g + 5` — the flat water surface
+(51,108,116) has b−g = 8): with the water level at 0 the canvas has zero
+water-ish pixels (all land), at 1 zero land-ish pixels (all wet), at 0.5 both
+are present, and the water-pixel count is monotonic in the level. It also
+drives the slider's `input` event to check the user path updates `state.water`
+and the label.
 
 `walker-e2e.js` verifies the walker: it selects the walker tool, clicks the
 canvas to place one (asserting type/size/bounds), checks the cube is drawn
@@ -506,24 +512,29 @@ sunlit face is brighter than the ambient-only face and that the night
 (sub-horizon) scene is darker.
 
 `render-e2e.js` verifies the render dialog: that it is closed by default (bar
-button not open, `gridTransparency` 0, label "0.00"), that the bar's render
-button opens it and the × button closes it (with the bar's open mark following),
-that dragging the gridlines slider to 1 sets `gridTransparency` to 1 and the
-label to "1.00", and that the canvas actually changes when the transparency
-changes (a pixel diff between the transparency-0 and transparency-1 renders,
-and again between 0 and 0.5). It also verifies the water opacity slider:
-that it writes back to `waterOpacity` and the label, and by pixel — with the
-whole map set to water — that at opacity 0 two tiles at very different depths
-render different colours (bathymetry), at opacity 1 they are identical (flat
-single-colour surface), and at 0.5 the difference is intermediate. It also
-asserts no unexpected page/console errors.
+button not open, `gridTransparency` 0, label "0.00", `waterOpacity` 1, label
+"1.00"), that the bar's render button opens it and the × button closes it
+(with the bar's open mark following), that dragging the gridlines slider to 1
+sets `gridTransparency` to 1 and the label to "1.00", and that the canvas
+actually changes when the transparency changes (a pixel diff between the
+transparency-0 and transparency-1 renders, and again between 0 and 0.5). It
+also verifies the water opacity slider: that it writes back to `waterOpacity`
+and the label, and by pixel — with the whole map set to water — that at
+opacity 0 two tiles at very different depths render different colours
+(bathymetry), at opacity 1 they are identical (flat single-colour surface),
+and at 0.5 the difference is intermediate. It then verifies the flat water
+plane itself: it finds a coastal quad whose corners lie on both sides of the
+water level (the crossing well inside the quad) and asserts the quad renders
+both land and water pixels — i.e. the waterline cuts across the quad partway
+up rather than colouring the whole quad one colour. It also asserts no
+unexpected page/console errors.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
-`gridPos`, `tileScreenPos`, `flattenRect`, `setAmount`, `setWater`,
+`gridPos`, `tileScreenPos`, `tileCorners`, `flattenRect`, `setAmount`, `setWater`,
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
 `undo`, `stepWalkers`, `isWaterTile`, `canEnter`, `render`,
 `findObjectAt`, `selectObject`, `selectTile`, `deselect`,
