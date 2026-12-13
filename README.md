@@ -185,17 +185,24 @@ altitude 30, colour (0.6, 0.7, 1), intensity 0.5); **remove** drops the
 selected one, and removing the last light restores the default sun — the list
 never goes empty. The source select switches between the lights.
 
-**Day cycle**: when on, the sun is derived from the simulation clock and the
-**season** slider instead of the manual sliders (which are disabled). The time
-of day is `simTime / 600 s` days converted to hours (one full day is 600 s of
-sim-time, i.e. ten real minutes at 1× speed), the sun's altitude is
-`maxAlt × cos(π × (t − 12) / 12)` with `maxAlt` lerped from 21.5° (winter) to
-68.5° (summer) by season, and the azimuth sweeps `15° × t` — so the sun rises
-in the east, crosses the south at noon, and sets in the west. The season
-readout shows the derived peak altitude (e.g. `45.0°` at mid-season). Turning
-the day cycle off captures the current sun position into the manual light, so
-there is no jump. While the day cycle is on and playing, the sun follows
-`simTime` and the scene re-renders every frame; a manual step moves the sun too.
+**Day cycle** (controls in the **time** dialog): when on, the sun is derived
+from the simulation clock instead of the manual sliders (which are disabled).
+The day length is explicit — one full day is `dayLength` of sim-time (default
+600 s, i.e. ten real minutes at 1× speed), and the time of day is
+`((simTime + dayPhase) / dayLength) × 24` hours, so the sun moves with every
+tick of the clock (a step advances it one 600 ms tick of the day). The
+**time of day** scrubber lets you move anywhere within the cycle: dragging it
+sets the phase so the sun sits on that hour no matter where the clock is, and
+it advances with the clock while playing. The sun's altitude is
+`seasonAlt × cos(π × (t − 12) / 12)` and its azimuth `seasonAz + 15° × (t − 12)`,
+so it rises a quarter turn before noon, crosses the sky at `seasonAz` (south by
+default), and sets a quarter turn after. The **seasonal altitude** slider
+(0–90°, default 45° — the peak at noon) and the **seasonal azimuth** slider
+(0–360°, default 180° — the bearing at noon) make the season explicit (the
+defaults reproduce the old mid-season position). Turning the day cycle off
+captures the current sun position into the manual light, so there is no jump.
+While the day cycle is on and playing, the sun follows `simTime` and the scene
+re-renders every frame; a manual step moves the sun too.
 
 ## Selection & properties dialog
 
@@ -281,8 +288,9 @@ dialog:
   (*cube*, *marker*, *walker*, *erase*), the object count and the **size**
   slider (footprint in tiles), plus a **clear all** button that wipes every
   object from the board.
-- **time** (bottom-right) and **light** (top-right) — the simulation clock and
-  the lighting.
+- **time** (bottom-right) — the simulation clock and the day cycle (the sun's
+  daily motion, its length, and where it sits in the cycle).
+- **light** (top-right) — the lighting.
 - **render** (top-right, above the light dialog) — the render-look panel: the
   **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
   (invisible).
@@ -366,8 +374,8 @@ node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 24/24 assertions; exit 0 on pass
-node time-e2e.js        # 25/25 assertions; exit 0 on pass
-node light-e2e.js       # 45/45 assertions; exit 0 on pass
+node time-e2e.js        # 45/45 assertions; exit 0 on pass
+node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 14/14 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
@@ -460,27 +468,37 @@ continues from the paused instant; that the speed slider writes back and the
 clock runs twice as fast at 2× (and resets to 1×); that step advances the clock
 by one 600 ms tick (exactly while paused); that the clock and steps readouts
 match `simTime` and `totalSteps`; that a walker's move increments the step
-count by 1; that `formatSimTime` formats 0, 6500 ms, 65000 ms and 3661500 ms
-as `00:00.00`, `00:06.50`, `01:05.00` and `61:01.50`; and that the × and the
-bar's time button toggle the dialog's visibility.
+count by 1; that the day cycle is off by default (scrubber disabled, readout
+following the clock); that turning it on derives the sun from the simulation
+clock (noon at the seasonal peak altitude, midnight sub-horizon to the north,
+winter noon lower than summer noon); that the day length writes back (300 s)
+and the seasonal noon azimuth moves the noon sun with it; that scrubbing the
+time of day (by slider or `setDayPhase`) lands the sun on that hour — at
+06:00 the sun is on the horizon a quarter turn from noon; that the seasonal
+altitude/azimuth sliders write back; that the readout shows "on"/"stop" with
+the scrubber enabled while on and "off"/"start" with it disabled while off;
+that the note names the connection to the simulation clock and step ticks;
+that leaving the day cycle captures the sun into the manual light; that
+`formatSimTime` formats 0, 6500 ms, 65000 ms and 3661500 ms as `00:00.00`,
+`00:06.50`, `01:05.00` and `61:01.50`; and that the × and the bar's time
+button toggle the dialog's visibility.
 
 `light-e2e.js` verifies the lighting system: that the defaults are one warm
 sun (azimuth 45 / altitude 45, colour (1, 0.945, 0.839), intensity 1) with a
-dim blue ambient (level 0.15), that `setLight` clamps altitude to [−90, 90],
-intensity to [0, 2] and azimuth to [0, 360], that `addLight` pushes a distinct
-cool second source and `removeLight` drops it while removing the last light
-restores the sun (never zero lights), that `setAmbient`/`setSeason` write
-back and clamp, that `lightDir` returns unit vectors for the cardinal
-directions, that `shade` gives ambient + one light for an up-facing face, that
-two lights superpose (brighter than one), and that a sub-horizon light
-contributes nothing; that the day cycle derives the sun from `simTime` and
-season (noon at its peak altitude, midnight sub-horizon, winter noon lower
-than summer noon) and that turning it off captures the sun into the manual
-light; that the day cycle forces a re-render every frame while playing; and
-that the light dialog opens/closes, its sliders and colour write back, and the
-sun sliders are disabled while the day cycle is on. It also checks the filled
-terrain by pixel: that the sunlit face is brighter than the ambient-only face
-and that the night (sub-horizon) scene is darker.
+dim blue ambient (level 0.15); that the day cycle is off by default with the
+default parameters (day length 600 s, seasonal altitude 45°, noon azimuth
+180°); that `setLight` clamps altitude to [−90, 90], intensity to [0, 2] and
+azimuth to [0, 360], that `addLight` pushes a distinct cool second source and
+`removeLight` drops it while removing the last light restores the sun (never
+zero lights), that `setAmbient`/`setSeasonAlt` write back and clamp, that
+`lightDir` returns unit vectors for the cardinal directions, that `shade`
+gives ambient + one light for an up-facing face, that two lights superpose
+(brighter than one), and that a sub-horizon light contributes nothing; that
+while the day cycle is on the sun sliders are disabled and the readout shows
+the derived position; and that the light dialog opens/closes, its sliders and
+colour write back. It also checks the filled terrain by pixel: that the
+sunlit face is brighter than the ambient-only face and that the night
+(sub-horizon) scene is darker.
 
 `render-e2e.js` verifies the render dialog: that it is closed by default (bar
 button not open, `gridTransparency` 0, label "0.00"), that the bar's render
@@ -505,9 +523,10 @@ errors.
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
 `amount`, `water`, `gridTransparency`, `lassoPath`,
-`objSize`, `lights`, `ambient`, `dayCycle`, `season`, `setLight`,
-`addLight`, `removeLight`, `setAmbient`, `setSeason`, `toggleDayCycle`,
-`sunPosition`, `lightDir`, `shade`, `state` for
+`objSize`, `lights`, `ambient`, `dayCycle`, `dayLengthMs`, `dayPhaseMs`,
+`seasonAlt`, `seasonAz`, `setLight`, `addLight`, `removeLight`, `setAmbient`,
+`setSeasonAlt`, `setSeasonAz`, `setDayLength`, `setDayPhase`, `toggleDayCycle`,
+`sunPosition`, `lightDir`, `shade`, `timeOfDay`, `formatDayTime`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
 `lightDir(azimuth, altitude)` returns the unit direction toward a light;

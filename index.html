@@ -112,6 +112,8 @@
   #timeDialog .row{margin-top:8px}
   #timeDialog .btnrow{display:flex;gap:6px;margin-top:10px}
   #timeDialog .btnrow button{flex:1}
+  #timeDialog .note{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4}
+  #timeDialog input[type=range]:disabled{opacity:0.4;cursor:default}
   #lightDialog{top:160px;right:14px;left:auto;bottom:auto}
   #lightDialog .row{margin-top:8px}
   #lightDialog .btnrow{display:flex;gap:6px;margin-top:10px}
@@ -221,6 +223,27 @@
     <label>speed <span class="val" id="timeSpeedVal">1.00×</span></label>
     <input type="range" id="timeSpeed" min="0.25" max="4" step="0.25" value="1" title="global time speed — every walker">
   </div>
+  <div class="row">
+    <label>day cycle <span class="val" id="dayCycleVal">off</span></label>
+    <button id="dayCycleBtn" type="button">start</button>
+  </div>
+  <div class="note" id="dayCycleNote">the sun follows the simulation clock — one full day every 600 s of sim-time; each step tick (600 ms) moves it one tick of the day</div>
+  <div class="row">
+    <label>day length <span class="val" id="dayLengthVal">600 s</span></label>
+    <input type="range" id="dayLength" min="60" max="3600" step="60" value="600" title="one full day in sim-time — the sun turns once per day">
+  </div>
+  <div class="row">
+    <label>time of day <span class="val" id="dayPhaseVal">00:00</span></label>
+    <input type="range" id="dayPhase" min="0" max="24" step="0.1" value="0" title="move the sun through the day — the cycle keeps running after you release">
+  </div>
+  <div class="row">
+    <label>seasonal peak altitude <span class="val" id="seasonAltVal">45°</span></label>
+    <input type="range" id="seasonAlt" min="0" max="90" step="1" value="45" title="the highest point the sun reaches in the day">
+  </div>
+  <div class="row">
+    <label>seasonal noon azimuth <span class="val" id="seasonAzVal">180°</span></label>
+    <input type="range" id="seasonAz" min="0" max="360" step="1" value="180" title="where the sun stands at noon; sunrise and sunset are ±180° from it">
+  </div>
   <div class="btnrow">
     <button id="timePlayBtn" type="button">pause</button>
     <button id="timeStepBtn" type="button">step</button>
@@ -263,14 +286,6 @@
   <div class="row">
     <label>ambient colour</label>
     <input type="color" id="ambientColor" value="#7a82b8">
-  </div>
-  <div class="row">
-    <label>day cycle <span class="val" id="dayCycleVal">off</span></label>
-    <button id="dayCycleBtn" type="button">start</button>
-  </div>
-  <div class="row">
-    <label>season <span class="val" id="seasonVal">mid</span></label>
-    <input type="range" id="seasonSlider" min="0" max="1" step="0.01" value="0.5" title="winter → summer; sets the sun's peak altitude">
   </div>
 </div>
 
@@ -400,11 +415,12 @@ let lights = [
   { azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 }, // the sun (warm)
 ];
 let ambient = { level: 0.15, color: [0.478, 0.51, 0.722] }; // dim blue fill for night
-let dayCycle = false;   // when true, the sun (lights[0]) follows simTime + season
-let season = 0.5;       // 0 = winter, 1 = summer (sets the sun's peak altitude)
-const SIM_DAY_MS = 600000;       // one full day in sim-time (ms)
-const SEASON_WINTER_MAXALT = 21.5; // deg — sun's peak altitude in winter
-const SEASON_SUMMER_MAXALT = 68.5; // deg — sun's peak altitude in summer
+let dayCycle = false;     // when true, the sun (lights[0]) follows the simulation clock
+let dayLengthMs = 600000; // one full day in sim-time (ms) — the sun turns once per day
+let dayPhaseMs = 0;       // phase offset within the day (ms) — set by the time-of-day scrubber
+let seasonAlt = 45;       // deg — the sun's peak altitude in the day (the season)
+let seasonAz = 180;       // deg — the sun's azimuth at noon (the season)
+let phaseScrubbing = false; // true while the user drags the time-of-day scrubber
 let objSize = 1;        // object footprint size in tiles (square; 1 = single tile)
 let flattenTarget = 0;  // target height for the active lasso (flatten)
 let lassoPath = null;   // array of {i, j} grid points while a lasso is being drawn
@@ -1012,8 +1028,15 @@ document.getElementById('ambientColor').addEventListener('input', e => setAmbien
 document.getElementById('dayCycleBtn').addEventListener('click', () => {
   toggleDayCycle();
   updateLightDialog();
+  updateTimeDialog();
 });
-document.getElementById('seasonSlider').addEventListener('input', e => setSeason(+e.target.value));
+document.getElementById('dayLength').addEventListener('input', e => setDayLength(+e.target.value));
+document.getElementById('dayPhase').addEventListener('input', e => setDayPhase(+e.target.value));
+document.getElementById('dayPhase').addEventListener('pointerdown', () => { phaseScrubbing = true; });
+document.getElementById('dayPhase').addEventListener('pointerup', () => { phaseScrubbing = false; });
+document.getElementById('dayPhase').addEventListener('pointercancel', () => { phaseScrubbing = false; });
+document.getElementById('seasonAlt').addEventListener('input', e => setSeasonAlt(+e.target.value));
+document.getElementById('seasonAz').addEventListener('input', e => setSeasonAz(+e.target.value));
 document.getElementById('objErase').addEventListener('click', () => {
   if (selectedObject){
     if (moveObject === selectedObject) cancelMove();
@@ -1475,6 +1498,20 @@ function updateTimeDialog(){
   setVal('timeSpeedVal', timeSpeed.toFixed(2) + '×');
   const playBtn = document.getElementById('timePlayBtn');
   if (playBtn) playBtn.textContent = timePlaying ? 'pause' : 'play';
+  // the day cycle is driven by the simulation clock: the sun turns once per
+  // dayLengthMs of simTime, so it moves with every tick of the clock.
+  const phase = timeOfDay();
+  const phaseSlider = document.getElementById('dayPhase');
+  setVal('dayPhaseVal', formatDayTime(phase));
+  phaseSlider.disabled = !dayCycle;
+  if (!phaseScrubbing) phaseSlider.value = phase;
+  setVal('dayLengthVal', (dayLengthMs / 1000) + ' s');
+  setVal('seasonAltVal', Math.round(seasonAlt) + '°');
+  setVal('seasonAzVal', Math.round(seasonAz) + '°');
+  setVal('dayCycleVal', dayCycle ? 'on' : 'off');
+  document.getElementById('dayCycleBtn').textContent = dayCycle ? 'stop' : 'start';
+  setVal('dayCycleNote', 'the sun follows the simulation clock — one full day every ' +
+    (dayLengthMs / 1000) + ' s of sim-time; each step tick (' + STEP_TICK + ' ms) moves it one tick of the day');
 }
 
 // walkers: each steps on its own clock. Locomotion state machine:
@@ -1959,21 +1996,51 @@ function setAmbient(level, color){
   dirty = true;
   updateLightDialog();
 }
-function setSeason(s){
-  season = clamp(s, 0, 1);
+function setSeasonAlt(a){
+  seasonAlt = clamp(a, 0, 90);
   if (dayCycle) dirty = true;
-  updateLightDialog();
+  updateTimeDialog();
+}
+function setSeasonAz(a){
+  seasonAz = clamp(a, 0, 360);
+  if (dayCycle) dirty = true;
+  updateTimeDialog();
+}
+function setDayLength(seconds){
+  const oldLength = dayLengthMs;
+  dayLengthMs = clamp(seconds, 60, 3600) * 1000;
+  // keep the time of day fixed so the sun does not jump when the day rescales
+  if (dayPhaseMs > 0) dayPhaseMs = dayPhaseMs * (dayLengthMs / oldLength);
+  if (dayCycle) dirty = true;
+  updateTimeDialog();
+}
+function setDayPhase(hour){
+  dayPhaseMs = ((hour / 24) * dayLengthMs - simTime) % dayLengthMs;
+  if (dayPhaseMs < 0) dayPhaseMs += dayLengthMs;
+  if (dayCycle) dirty = true;
+  updateTimeDialog();
+}
+// time of day within the cycle (0–24 h): the sun completes one turn per
+// dayLengthMs of simTime, plus the phase offset set by the time-of-day scrubber
+function timeOfDay(){
+  return (((simTime + dayPhaseMs) / dayLengthMs) * 24) % 24;
+}
+// format a time of day (hours) as HH:MM
+function formatDayTime(hour){
+  const total = ((hour % 24) + 24) % 24;
+  const h = Math.floor(total);
+  const m = Math.min(59, Math.round((total - h) * 60));
+  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 }
 // The sun's position: when the day cycle is on it follows simTime and the
-// season (peak altitude), otherwise it is the manually set position on
-// lights[0].
+// seasonal parameters (peak altitude, noon azimuth), otherwise it is the
+// manually set position on lights[0].
 function sunPosition(){
   if (dayCycle){
-    const timeOfDay = (((simTime / SIM_DAY_MS) * 24) % 24 + 24) % 24;
-    const maxAlt = SEASON_WINTER_MAXALT + (SEASON_SUMMER_MAXALT - SEASON_WINTER_MAXALT) * season;
+    const t = timeOfDay();
     return {
-      altitude: maxAlt * Math.cos(Math.PI * (timeOfDay - 12) / 12),
-      azimuth: (15 * timeOfDay) % 360,
+      altitude: seasonAlt * Math.cos(Math.PI * (t - 12) / 12),
+      azimuth: ((seasonAz + 15 * (t - 12)) % 360 + 360) % 360,
     };
   }
   return { altitude: lights[0].altitude, azimuth: lights[0].azimuth };
@@ -1990,9 +2057,6 @@ function toggleDayCycle(){
     dayCycle = true;
   }
   dirty = true;
-}
-function seasonPeakAlt(){
-  return SEASON_WINTER_MAXALT + (SEASON_SUMMER_MAXALT - SEASON_WINTER_MAXALT) * season;
 }
 function updateLightDialog(){
   const dialog = document.getElementById('lightDialog');
@@ -2015,10 +2079,6 @@ function updateLightDialog(){
   document.getElementById('ambientLevel').value = ambient.level;
   document.getElementById('ambientVal').textContent = ambient.level.toFixed(2);
   document.getElementById('ambientColor').value = toHex(ambient.color);
-  document.getElementById('seasonSlider').value = season;
-  document.getElementById('seasonVal').textContent = seasonPeakAlt().toFixed(1) + '°';
-  document.getElementById('dayCycleBtn').textContent = dayCycle ? 'stop' : 'start';
-  document.getElementById('dayCycleVal').textContent = dayCycle ? 'on' : 'off';
 }
 
 // ---------- test hooks (used by tmp/terrain-test harness) ----------
@@ -2090,12 +2150,20 @@ window.__terrain = {
   get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
   get ambient(){ return { level: ambient.level, color: ambient.color.slice() }; },
   get dayCycle(){ return dayCycle; },
-  get season(){ return season; },
+  get dayLengthMs(){ return dayLengthMs; },
+  get dayPhaseMs(){ return dayPhaseMs; },
+  get seasonAlt(){ return seasonAlt; },
+  get seasonAz(){ return seasonAz; },
   setLight,
   addLight,
   removeLight,
   setAmbient,
-  setSeason,
+  setSeasonAlt,
+  setSeasonAz,
+  setDayLength,
+  setDayPhase,
+  timeOfDay,
+  formatDayTime,
   toggleDayCycle,
   sunPosition,
   lightDir,
