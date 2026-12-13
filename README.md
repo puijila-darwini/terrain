@@ -263,8 +263,9 @@ bottom-left (house style) showing the tile's:
 - **incoming** — every **toward**-walker whose target is this tile (a walker
   already sitting on the tile is listed under objects instead).
 
-The selection is drawn as a straw diamond on the tile (the same geometry as the
-object selection indicator). Tile and object selection are mutually exclusive —
+The selection is drawn as the tile's actual projected outline — its four
+corners at their own heights — so it follows the terrain's relief rather than
+a flat rhombus. Tile and object selection are mutually exclusive —
 selecting a tile clears the object selection and vice versa; **Escape** or the
 dialog's **×** closes it. The tile dialog is read-only: it never places or
 erases.
@@ -446,14 +447,14 @@ toolbar receives no pointer events.
 inspect tool in two stages (first click selects the cube, second click steps
 down to the tile) and asserts the dialog shows the correct position/height/water,
 lists the cube, and shows no incoming walkers; that the
-straw selection diamond is drawn (canvas pixel diff); that the water status
+selection outline is drawn (canvas pixel diff); that the water status
 flips with the water slider (0 → land, 1 → wet matching the tile's height); that
 an empty tile shows no objects; that placing a cube on the selected tile updates
 the dialog to list it and keeps the tile selected; that a toward-walker (frozen
 before it can arrive) appears in "incoming" on its target tile (and not under
 objects while it hasn't arrived); that selecting an object hides the tile
 dialog (mutual exclusion); and that Escape and the close button both hide it. It
-also confirms the diamond draws with zero objects.
+also confirms the outline draws with zero objects.
 
 `dialog-e2e.js` verifies the dialog system: that the bottom menu bar exists
 with its seven buttons (generate, edit, plop, object, tile, time, light), that

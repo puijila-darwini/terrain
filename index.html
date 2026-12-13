@@ -1822,28 +1822,21 @@ function drawObjects(){
   }
 }
 
-// draw the selected tile as a straw diamond — done in render() rather than
-// drawObjects() so it shows even when the map has no objects
+// draw the selected tile's actual outline (the projected quad, corners at
+// their own heights) — done in render() rather than drawObjects() so it
+// shows even when the map has no objects
 function drawSelectedTile(){
   if (!selectedTile) return;
   const { i, j } = selectedTile;
   if (i < 0 || i >= N || j < 0 || j >= N) return;
-  const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  const Wd = N + 1;
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
-  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
-  const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
-  const havg = (h00 + h10 + h11 + h01) / 4;
-  const cx = sx(i + 0.5, j + 0.5, havg);
-  const cy = sy(i + 0.5, j + 0.5, havg);
-  const hw = C * scale;      // half the horizontal diagonal
-  const hh = C * scale / 2;  // half the vertical diagonal
+  // trace the tile's actual projected outline — the four corners at their own
+  // heights — so the indicator follows the terrain instead of drawing a flat
+  // rhombus that ignores the tile's relief
+  const corners = tileCorners(i, j);
+  if (!corners) return;
   ctx.beginPath();
-  ctx.moveTo(cx, cy - hh);
-  ctx.lineTo(cx + hw, cy);
-  ctx.lineTo(cx, cy + hh);
-  ctx.lineTo(cx - hw, cy);
+  ctx.moveTo(corners[0].x, corners[0].y);
+  for (let k = 1; k < corners.length; k++) ctx.lineTo(corners[k].x, corners[k].y);
   ctx.closePath();
   ctx.fillStyle = 'rgba(242,230,166,0.07)';
   ctx.fill();
