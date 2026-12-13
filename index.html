@@ -117,6 +117,8 @@
   #lightDialog select{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #lightDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
   #lightDialog input[type=range]:disabled{opacity:0.4;cursor:default}
+  #editDialog{right:14px;left:auto}
+  #plopDialog{top:165px;left:14px;bottom:auto}
   #dialogBar{
     position:fixed;left:0;right:0;bottom:0;z-index:10;
     display:flex;align-items:center;gap:8px;padding:8px 14px;
@@ -133,7 +135,6 @@
   #dialogBar button:hover{border-color:var(--straw);color:var(--straw)}
   #dialogBar button.open{border-color:var(--straw);background:rgba(242,230,166,0.18);color:var(--straw)}
   #dialogBar button:disabled{opacity:0.4;cursor:default}
-  #timeBtn{margin-top:12px;width:100%}
   #objectDialog .walker-ctl{margin-top:10px}
   #objectDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #objectDialog .target-inputs{display:flex;gap:10px;margin-top:4px}
@@ -148,49 +149,7 @@
 
 <div id="controls">
   <div class="cardhead"><h3>heightmap terrain</h3><span class="pill">wireframe</span></div>
-  <button id="loadBtn" type="button">load image…</button>
-  <input type="file" id="fileInput" accept="image/*" hidden>
-  <div class="row">
-    <label>resolution <span class="val" id="resVal">128</span></label>
-    <input type="range" id="resSlider" min="32" max="256" step="16" value="128">
-  </div>
-  <div class="row">
-    <label>height <span class="val" id="heightVal">60</span></label>
-    <input type="range" id="heightSlider" min="10" max="160" step="5" value="60">
-  </div>
-  <div class="row">
-    <label>water <span class="val" id="waterVal">0.50</span></label>
-    <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
-  </div>
-  <div class="row">
-    <label>objects <span class="val" id="objVal">0</span></label>
-    <div class="tools">
-      <button type="button" data-tool="tree">tree</button>
-      <button type="button" data-tool="cube">cube</button>
-      <button type="button" data-tool="marker">marker</button>
-      <button type="button" data-tool="walker">walker</button>
-      <button type="button" data-tool="inspect">inspect</button>
-      <button type="button" data-tool="erase">erase</button>
-    </div>
-    <label>size <span class="val" id="sizeVal">1</span></label>
-    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square)">
-  </div>
-  <div class="row">
-    <label>terrain <span class="val" id="amountVal">0.20</span></label>
-    <div class="tools">
-      <button type="button" data-tool="flatten">flatten</button>
-      <button type="button" data-tool="raise">raise</button>
-      <button type="button" data-tool="lower">lower</button>
-      <button type="button" data-tool="smooth">smooth</button>
-    </div>
-    <input type="range" id="amountSlider" min="0.05" max="1" step="0.05" value="0.2" title="raise/lower amount">
-    <div class="tools">
-      <button type="button" id="undoBtn">undo</button>
-    </div>
-  </div>
   <button id="resetBtn" type="button">reset view</button>
-  <button id="timeBtn" type="button">time</button>
-  <button id="lightBtn" type="button">light</button>
   <div id="status"></div>
 </div>
 
@@ -309,8 +268,72 @@
   </div>
 </div>
 
+<div id="generateDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>generate</h3>
+    <button id="generateClose" type="button" title="close">×</button>
+  </div>
+  <button id="loadBtn" type="button">load image…</button>
+  <input type="file" id="fileInput" accept="image/*" hidden>
+  <div class="row">
+    <label>map size <span class="val" id="resVal">128</span></label>
+    <input type="range" id="resSlider" min="32" max="256" step="16" value="128">
+  </div>
+  <div class="row">
+    <label>height <span class="val" id="heightVal">60</span></label>
+    <input type="range" id="heightSlider" min="10" max="160" step="5" value="60">
+  </div>
+  <div class="row">
+    <label>water <span class="val" id="waterVal">0.50</span></label>
+    <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
+  </div>
+</div>
+
+<div id="editDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>edit</h3>
+    <button id="editClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>terrain <span class="val" id="amountVal">0.20</span></label>
+    <div class="tools">
+      <button type="button" data-tool="flatten">flatten</button>
+      <button type="button" data-tool="raise">raise</button>
+      <button type="button" data-tool="lower">lower</button>
+      <button type="button" data-tool="smooth">smooth</button>
+    </div>
+    <input type="range" id="amountSlider" min="0.05" max="1" step="0.05" value="0.2" title="raise/lower amount">
+    <div class="tools">
+      <button type="button" id="undoBtn">undo</button>
+    </div>
+  </div>
+</div>
+
+<div id="plopDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>plop</h3>
+    <button id="plopClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>objects <span class="val" id="objVal">0</span></label>
+    <div class="tools">
+      <button type="button" data-tool="tree">tree</button>
+      <button type="button" data-tool="cube">cube</button>
+      <button type="button" data-tool="marker">marker</button>
+      <button type="button" data-tool="walker">walker</button>
+      <button type="button" data-tool="inspect">inspect</button>
+      <button type="button" data-tool="erase">erase</button>
+    </div>
+    <label>size <span class="val" id="sizeVal">1</span></label>
+    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square)">
+  </div>
+</div>
+
 <div id="dialogBar">
   <span class="bar-label">panels</span>
+  <button id="barGenerate" type="button" title="show / hide the generate dialog">generate</button>
+  <button id="barEdit" type="button" title="show / hide the edit dialog">edit</button>
+  <button id="barPlop" type="button" title="show / hide the plop dialog">plop</button>
   <button id="barObj" type="button" title="show / hide the object dialog">object</button>
   <button id="barTile" type="button" title="show / hide the tile dialog">tile</button>
   <button id="barTime" type="button" title="show / hide the time dialog">time</button>
@@ -891,15 +914,13 @@ document.querySelectorAll('[data-tool]').forEach(b =>
 document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('tileClose').addEventListener('click', deselect);
 document.getElementById('timeClose').addEventListener('click', () => showDialog('timeDialog', false));
-document.getElementById('timeBtn').addEventListener('click', () => showDialog('timeDialog', !dialogVisible('timeDialog')));
 document.getElementById('timePlayBtn').addEventListener('click', toggleTimePlaying);
 document.getElementById('timeStepBtn').addEventListener('click', stepOnce);
 document.getElementById('timeSpeed').addEventListener('input', e => setTimeSpeed(+e.target.value));
-document.getElementById('lightBtn').addEventListener('click', () => {
-  showDialog('lightDialog', !dialogVisible('lightDialog'));
-  updateLightDialog();
-});
 document.getElementById('lightClose').addEventListener('click', () => showDialog('lightDialog', false));
+document.getElementById('generateClose').addEventListener('click', () => showDialog('generateDialog', false));
+document.getElementById('editClose').addEventListener('click', () => showDialog('editDialog', false));
+document.getElementById('plopClose').addEventListener('click', () => showDialog('plopDialog', false));
 // bottom menu bar: one button per dialog, opening and closing them. The
 // object and tile dialogs only exist while their selection is live, so their
 // buttons close by deselecting and are disabled when nothing is selected.
@@ -911,6 +932,9 @@ document.getElementById('barTile').addEventListener('click', () => {
 });
 document.getElementById('barTime').addEventListener('click', () => showDialog('timeDialog', !dialogVisible('timeDialog')));
 document.getElementById('barLight').addEventListener('click', () => showDialog('lightDialog', !dialogVisible('lightDialog')));
+document.getElementById('barGenerate').addEventListener('click', () => showDialog('generateDialog', !dialogVisible('generateDialog')));
+document.getElementById('barEdit').addEventListener('click', () => showDialog('editDialog', !dialogVisible('editDialog')));
+document.getElementById('barPlop').addEventListener('click', () => showDialog('plopDialog', !dialogVisible('plopDialog')));
 updateDialogBar();
 function hexToRgb(hex){
   return [
@@ -1245,12 +1269,15 @@ function updateDialogBar(){
   barTile.classList.toggle('open', tile.style.display === 'block');
   document.getElementById('barTime').classList.toggle('open', document.getElementById('timeDialog').style.display === 'block');
   document.getElementById('barLight').classList.toggle('open', document.getElementById('lightDialog').style.display === 'block');
+  document.getElementById('barGenerate').classList.toggle('open', document.getElementById('generateDialog').style.display === 'block');
+  document.getElementById('barEdit').classList.toggle('open', document.getElementById('editDialog').style.display === 'block');
+  document.getElementById('barPlop').classList.toggle('open', document.getElementById('plopDialog').style.display === 'block');
 }
 
 // ---------- movable dialogs: drag by the card head ----------
 // The card head of each dialog is the drag handle. Positions are remembered
 // in localStorage ('terrain.dialogs') so they survive a reload.
-const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog'];
+const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'generateDialog', 'editDialog', 'plopDialog'];
 let dialogPos = {};
 try {
   const saved = JSON.parse(localStorage.getItem('terrain.dialogs'));

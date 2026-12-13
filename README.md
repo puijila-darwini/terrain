@@ -42,7 +42,7 @@ so the page is never empty.
 ## Objects
 
 Three wireframe object types — tree, cube, marker — placed on tiles via the
-tool buttons in the control card (click to place, right-click or the erase
+tool buttons in the **plop** dialog (click to place, right-click or the erase
 tool to remove). An object sits on the tile's actual top face (average of the
 four corner heights), so it follows the terrain. Picking uses the nearest
 top-face centre within an acceptance radius, so it stays accurate on sloped
@@ -63,7 +63,8 @@ all. Old saved objects (no size) load as size 1.
 ## Terrain manipulation
 
 Four terrain tools — **flatten**, **raise**, **lower**, **smooth** — shape the
-terrain itself. All four are **lasso-driven**: click and drag to draw a closed
+terrain itself (the **edit** dialog). All four are **lasso-driven**: click and
+drag to draw a closed
 outline; the enclosed area is the region of effect (there is no brush radius).
 Points are captured at ≥0.25 tile spacing and the lasso commits on release
 when it has ≥3 points. The affected vertices are the grid vertices strictly
@@ -129,9 +130,9 @@ brighter purple (`#A67BDC`) with a small straw cross marking its target tile.
 
 ## Time
 
-The **time** dialog (toggled by the *time* button in the control card) controls
-and measures the passage of time — the global simulation clock the walkers step
-on. `simTime` (ms) advances at `timeSpeed` × real time while playing, and every
+The **time** dialog (toggled by the *time* button in the bottom menu bar)
+controls and measures the passage of time — the global simulation clock the
+walkers step on. `simTime` (ms) advances at `timeSpeed` × real time while playing, and every
 walker's step clock (`o.next`) lives on `simTime`:
 
 - **pause / play** — freezes the simulation clock; walkers stop in place with no
@@ -175,8 +176,9 @@ sun: azimuth 45, altitude 45, warm colour `#fff1d6`, intensity 1. The ambient
 defaults to level 0.15 with a dim blue colour `#7a82b8`, so shadows are never
 pure black.
 
-The **light** dialog (toggled by the *light* button in the control card) edits
-the active light (altitude/azimuth sliders, colour picker, luminosity 0–2) and
+The **light** dialog (toggled by the *light* button in the bottom menu bar)
+edits the active light (altitude/azimuth sliders, colour picker, luminosity
+0–2) and
 the ambient level and colour. **Add** pushes a second cool light (azimuth 315,
 altitude 30, colour (0.6, 0.7, 1), intensity 0.5); **remove** drops the
 selected one, and removing the last light restores the default sun — the list
@@ -259,17 +261,40 @@ resolution change, and (for a selected tile) each walker step — so "incoming"
 stays live as a walker approaches. Placing an object on a selected tile keeps
 the tile selected, so the dialog immediately shows the new object.
 
+## Dialog panels
+
+The controls are split into dialogs rather than one big card. The control
+card in the top-left corner is slimmed to the title, the *reset view* button
+and the status line; everything else lives in a dialog:
+
+- **generate** (bottom-left) — the setup panel: *load image…* (heightmap
+  import), **map size** (grid resolution), **height** (terrain scale) and
+  **water** (the datum level).
+- **edit** (bottom-right) — the terrain-editing panel: the four lasso tools
+  (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
+  **undo**.
+- **plop** (top-left, under the card) — the object panel: the object tools
+  (*tree*, *cube*, *marker*, *walker*, *inspect*, *erase*), the object count
+  and the **size** slider (footprint in tiles).
+- **time** (bottom-right) and **light** (top-right) — the simulation clock and
+  the lighting.
+- **object** / **tile** — the selection dialogs, open only while a selection
+  is live.
+
+All dialogs are open/closed from the bottom menu bar and are movable and
+closable (see below). The time dialog is open by default; the rest are closed.
+
 ## Movable dialogs & the bottom menu bar
 
-All four dialogs (object, tile, time, light) are **movable**: their card head
-(the title + × button) is the drag handle — press and drag with the left
-button and the dialog follows the pointer, clamped to the viewport (a 4 px
-margin). A grabbed head shows a grab cursor; the × button itself never starts
-a drag. The position is saved to `localStorage` under the `terrain.dialogs`
-key and restored on load, so a dragged dialog stays where you left it across
-a reload.
+All seven dialogs (object, tile, time, light, generate, edit, plop) are
+**movable**: their card head (the title + × button) is the drag handle — press
+and drag with the left button and the dialog follows the pointer, clamped to
+the viewport (a 4 px margin). A grabbed head shows a grab cursor; the × button
+itself never starts a drag. The position is saved to `localStorage` under the
+`terrain.dialogs` key and restored on load, so a dragged dialog stays where you
+left it across a reload.
 
-All four are **closable** with their × button (and Escape for the object/tile
+All seven are **closable** with their × button (and Escape for the object/tile
 dialogs), and a **bottom menu bar** (`#dialogBar`) carries one button per
 dialog to open and close them:
 
@@ -277,14 +302,14 @@ dialog to open and close them:
   live, so the buttons close the dialog by deselecting and are disabled (dimmed)
   when nothing is selected. Selecting an object or a tile opens its dialog
   again.
-- **time** / **light** — plain visibility toggles (the time dialog is open by
-  default, the light dialog closed). The control-card buttons behave the same
-  way.
+- **time** / **light** / **generate** / **edit** / **plop** — plain visibility
+  toggles (the time dialog is open by default, the others closed).
 
 The bar mirrors the open/close state with a straw highlight on the open
 buttons, and keeps itself in sync on every selection change. The dialog cards
-sit above the bar by default (`bottom: 50px`) so they never cover it; a dialog
-dragged down over the bar renders above it.
+sit above the bar by default (`bottom: 50px`, or `top: 165px` for the plop
+dialog) so they never cover it; a dialog dragged down over the bar renders
+above it.
 
 ## Box integration
 
@@ -311,8 +336,8 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
 Expected: `23/23 passed`.
 
 Note: on this box the headless-Chrome CLI can hang at GPU-process init
-(after a reboot), so the full 23-check harness above is the primary gate but
-may need a retry. The core lasso logic (checks 15–16) is also verified with a
+(after a reboot), so each e2e suite below is the primary gate and may need a
+retry. The core lasso logic (checks 15–16) is also verified with a
 node script (`~/ai/tmp/terrain-test/lasso-node-test.js`), which is the most
 reliable path. The pointer-lasso *interaction* (check 17's browser e2e) is
 verified end-to-end with a Playwright script
@@ -334,7 +359,8 @@ node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 21/21 assertions; exit 0 on pass
 node time-e2e.js        # 25/25 assertions; exit 0 on pass
 node light-e2e.js       # 45/45 assertions; exit 0 on pass
-node dialog-e2e.js      # 17/17 assertions; exit 0 on pass
+node dialog-e2e.js      # 24/24 assertions; exit 0 on pass
+node smoke-refactor.js  # 14/14 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count: with the water level
@@ -386,9 +412,9 @@ over its step interval (it does not step while held) and its step clock is
 reset on drop (it steps again afterwards). Finally the dialog erase button
 removes the selected object, and a press-drag-release in move mode drops the
 object instead of starting a lasso. Note the corner-adjacent tiles it uses
-(`(1,80)`, `(60,1)`) are chosen to avoid the control card, which overlays the
-far-left/top of the diamond; a tile hidden under the toolbar receives no
-pointer events.
+(`(1,80)`, `(60,1)`) are chosen to avoid the control card and the open plop
+dialog, which overlay the far-left/top of the diamond; a tile hidden under a
+toolbar receives no pointer events.
 
 `tile-e2e.js` verifies tile selection: it places a cube at the centre, uses the
 inspect tool to select the cube's tile, and asserts the dialog shows the correct
@@ -403,15 +429,17 @@ dialog (mutual exclusion); and that Escape and the close button both hide it. It
 also confirms the diamond draws with zero objects.
 
 `dialog-e2e.js` verifies the dialog system: that the bottom menu bar exists
-with its four buttons, that the time dialog is open and the light dialog
-closed by default (the bar reflects both), that the bar toggles the time and
-light dialogs open/closed, that × closes the light dialog and the bar clears its
-open mark, that selecting an object opens its dialog (bar button enabled +
-open) and that the bar closes it (deselects), the same for inspecting a tile,
-that dragging a dialog's card head moves it exactly by the pointer delta (and
-persists the position to `localStorage`), that dragging clamps to the viewport
-edge, that the position survives a reload, and that dragging does not place
-objects or start a lasso.
+with its seven buttons (generate, edit, plop, object, tile, time, light), that
+the time dialog is open and the light/generate/edit/plop dialogs are closed by
+default (the bar reflects all of it), that the object/tile buttons are disabled
+with no selection, that the bar toggles the time, light, generate, edit and
+plop dialogs open/closed, that × closes the light/generate/edit dialogs and the
+bar clears their open mark, that selecting an object opens its dialog (bar
+button enabled + open) and that the bar closes it (deselects), the same for
+inspecting a tile, that dragging a dialog's card head moves it exactly by the
+pointer delta (and persists the position to `localStorage`), that dragging
+clamps to the viewport edge, that the position survives a reload, and that
+dragging does not place objects or start a lasso.
 
 `time-e2e.js` verifies the time dialog: that it is visible by default with the
 clock playing at 1× and zero steps; that the sim clock advances at ≈real time
@@ -422,7 +450,7 @@ by one 600 ms tick (exactly while paused); that the clock and steps readouts
 match `simTime` and `totalSteps`; that a walker's move increments the step
 count by 1; that `formatSimTime` formats 0, 6500 ms, 65000 ms and 3661500 ms
 as `00:00.00`, `00:06.50`, `01:05.00` and `61:01.50`; and that the × and the
-control-card time button toggle the dialog's visibility.
+bar's time button toggle the dialog's visibility.
 
 `light-e2e.js` verifies the lighting system: that the defaults are one warm
 sun (azimuth 45 / altitude 45, colour (1, 0.945, 0.839), intensity 1) with a
