@@ -560,7 +560,7 @@ function render(){
     ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs)
     : null;
 
-  // Clip a triangle (array of {x, y, h}) against the flat horizontal water
+  // Clip a polygon (array of {x, y, h}) against the flat horizontal water
   // plane at height `water`, returning the above (land) and below (water)
   // polygons as arrays of {x, y}. The water is a plane, not a surface that
   // follows the terrain slope: whatever part of the terrain sits below the
@@ -646,23 +646,19 @@ function render(){
       ] : bathy;
       const landStr = `rgb(${Math.round(landColor[0])},${Math.round(landColor[1])},${Math.round(landColor[2])})`;
       const waterStr = `rgb(${Math.round(waterColor[0])},${Math.round(waterColor[1])},${Math.round(waterColor[2])})`;
-      // Clip the quad (two triangles sharing the v00–v11 diagonal) against
-      // the water plane and fill each part
-      const tri1 = [
+      // Clip the whole quad against the water plane and fill the land and
+      // water parts once each. Clipping the quad directly (instead of two
+      // triangles sharing the v00–v11 diagonal) leaves no internal edge, so
+      // no seam can appear down the middle of the tile
+      const quad = [
         { x: x00, y: y00, h: h00 },
         { x: x10, y: y10, h: h10 },
         { x: x11, y: y11, h: h11 },
-      ];
-      const tri2 = [
-        { x: x00, y: y00, h: h00 },
-        { x: x11, y: y11, h: h11 },
         { x: x01, y: y01, h: h01 },
       ];
-      for (const tri of [tri1, tri2]){
-        const { above, below } = clipTri(tri);
-        if (above.length >= 3) fillPoly(above, landStr);
-        if (below.length >= 3) fillPoly(below, waterStr);
-      }
+      const { above, below } = clipTri(quad);
+      if (above.length >= 3) fillPoly(above, landStr);
+      if (below.length >= 3) fillPoly(below, waterStr);
 
       // Wireframe edges (accumulated for the stroke pass)
       addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
