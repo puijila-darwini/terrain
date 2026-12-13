@@ -105,6 +105,26 @@ slider (1 = flat, the default). The outer boundary is stroked the same way —
 straw where it's land, teal where it's submerged. Moving the slider only
 re-renders: it changes no heights and pushes no undo entry.
 
+## Known issues
+
+- **Waterline seam (TODO, 2026-12-13).** After the flat waterline clipping was
+  added (commit `03482af`), a vertical line appears down the middle of every
+  tile; with gridlines hidden (`gridTransparency = 1`) and flat water
+  (`waterOpacity = 1`) the tiles read as two triangles. Hypothesis: the
+  waterline commit splits each quad into two triangles (`tri1 = v00,v10,v11`
+  and `tri2 = v00,v11,v01`) filled as separate path fills, so the shared
+  `v00→v11` diagonal (vertical on screen) renders as an anti-aliased seam where
+  the background differs from the fill. Not confirmed by pixel probes on the
+  demo terrain (uniform at `water = 0` and `water = 1`; user's screenshot at
+  `tmp/eeeeee.png` not analyzed). Likely fix: clip the whole 4-vertex quad
+  `[v00, v10, v11, v01]` against the water plane in one `clipTri` call (works
+  for any `n`) and fill the single land and single water polygons once each —
+  the union of the two triangle clips equals the quad's clip, so the region is
+  unchanged and only the internal diagonal disappears. Fill loop in
+  `index.html` ~lines 626–665 (`clipTri` at 570–596, `fillPoly` at 599+); a
+  pre-fix copy is saved at `tmp/terrain-test/terrain-before.html` for an A/B
+  pixel diff.
+
 ## Walkers
 
 The **walker** is a fourth object type (after tree/cube/marker): a single-tile
