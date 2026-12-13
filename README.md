@@ -278,6 +278,9 @@ and the status line; everything else lives in a dialog:
   and the **size** slider (footprint in tiles).
 - **time** (bottom-right) and **light** (top-right) — the simulation clock and
   the lighting.
+- **render** (top-right, above the light dialog) — the render-look panel: the
+  **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
+  (invisible).
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -286,7 +289,7 @@ closable (see below). The time dialog is open by default; the rest are closed.
 
 ## Movable dialogs & the bottom menu bar
 
-All seven dialogs (object, tile, time, light, generate, edit, plop) are
+All eight dialogs (object, tile, time, light, generate, edit, plop, render) are
 **movable**: their card head (the title + × button) is the drag handle — press
 and drag with the left button and the dialog follows the pointer, clamped to
 the viewport (a 4 px margin). A grabbed head shows a grab cursor; the × button
@@ -294,7 +297,7 @@ itself never starts a drag. The position is saved to `localStorage` under the
 `terrain.dialogs` key and restored on load, so a dragged dialog stays where you
 left it across a reload.
 
-All seven are **closable** with their × button (and Escape for the object/tile
+All eight are **closable** with their × button (and Escape for the object/tile
 dialogs), and a **bottom menu bar** (`#dialogBar`) carries one button per
 dialog to open and close them:
 
@@ -302,8 +305,9 @@ dialog to open and close them:
   live, so the buttons close the dialog by deselecting and are disabled (dimmed)
   when nothing is selected. Selecting an object or a tile opens its dialog
   again.
-- **time** / **light** / **generate** / **edit** / **plop** — plain visibility
-  toggles (the time dialog is open by default, the others closed).
+- **time** / **light** / **generate** / **edit** / **plop** / **render** —
+  plain visibility toggles (the time dialog is open by default, the others
+  closed).
 
 The bar mirrors the open/close state with a straw highlight on the open
 buttons, and keeps itself in sync on every selection change. The dialog cards
@@ -359,7 +363,8 @@ node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 21/21 assertions; exit 0 on pass
 node time-e2e.js        # 25/25 assertions; exit 0 on pass
 node light-e2e.js       # 45/45 assertions; exit 0 on pass
-node dialog-e2e.js      # 24/24 assertions; exit 0 on pass
+node dialog-e2e.js      # 25/25 assertions; exit 0 on pass
+node render-e2e.js      # 14/14 assertions; exit 0 on pass
 node smoke-refactor.js  # 14/14 assertions; exit 0 on pass
 ```
 
@@ -470,6 +475,15 @@ sun sliders are disabled while the day cycle is on. It also checks the filled
 terrain by pixel: that the sunlit face is brighter than the ambient-only face
 and that the night (sub-horizon) scene is darker.
 
+`render-e2e.js` verifies the render dialog: that it is closed by default (bar
+button not open, `gridTransparency` 0, label "0.00"), that the bar's render
+button opens it and the × button closes it (with the bar's open mark following),
+that dragging the gridlines slider to 1 sets `gridTransparency` to 1 and the
+label to "1.00", and that the canvas actually changes when the transparency
+changes (a pixel diff between the transparency-0 and transparency-1 renders,
+and again between 0 and 0.5). It also asserts no unexpected page/console
+errors.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -483,7 +497,7 @@ and that the night (sub-horizon) scene is darker.
 `updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
-`amount`, `water`, `lassoPath`,
+`amount`, `water`, `gridTransparency`, `lassoPath`,
 `objSize`, `lights`, `ambient`, `dayCycle`, `season`, `setLight`,
 `addLight`, `removeLight`, `setAmbient`, `setSeason`, `toggleDayCycle`,
 `sunPosition`, `lightDir`, `shade`, `state` for
