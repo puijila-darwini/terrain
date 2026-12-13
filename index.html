@@ -2185,8 +2185,18 @@ function frame(){
   if (timePlaying) simTime += (now - lastRealTime) * timeSpeed;
   lastRealTime = now;
   stepWalkers(simTime);
+  if (dayCycle){
+    // the sun follows simTime — keep lights[0] in sync with the derived
+    // position so the map is shaded from it (the dialog readouts show the
+    // same values)
+    const pos = sunPosition();
+    if (lights[0].azimuth !== pos.azimuth || lights[0].altitude !== pos.altitude){
+      lights[0].azimuth = pos.azimuth;
+      lights[0].altitude = pos.altitude;
+      dirty = true; // the sun moved → re-shade
+    }
+  }
   updateTimeDialog();
-  if (dayCycle && timePlaying) dirty = true; // the sun follows simTime → re-shade every frame
   if (dirty){ render(); dirty = false; }
   if (dayCycle) updateLightDialog(); // keep the sun readout live while the cycle runs
   requestAnimationFrame(frame);

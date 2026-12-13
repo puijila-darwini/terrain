@@ -374,7 +374,7 @@ node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 28/28 assertions; exit 0 on pass
 node move-e2e.js        # 22/22 assertions; exit 0 on pass
 node tile-e2e.js        # 24/24 assertions; exit 0 on pass
-node time-e2e.js        # 45/45 assertions; exit 0 on pass
+node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 14/14 assertions; exit 0 on pass
@@ -478,10 +478,13 @@ time of day (by slider or `setDayPhase`) lands the sun on that hour — at
 altitude/azimuth sliders write back; that the readout shows "on"/"stop" with
 the scrubber enabled while on and "off"/"start" with it disabled while off;
 that the note names the connection to the simulation clock and step ticks;
-that leaving the day cycle captures the sun into the manual light; that
-`formatSimTime` formats 0, 6500 ms, 65000 ms and 3661500 ms as `00:00.00`,
-`00:06.50`, `01:05.00` and `61:01.50`; and that the × and the bar's time
-button toggle the dialog's visibility.
+that leaving the day cycle captures the sun into the manual light; that the
+map is actually shaded by the cycle's sun (a pixel check: the scene at noon
+is much brighter than at midnight, which fails if the sun position only
+reaches the dialog readouts and not the lighting); that `formatSimTime`
+formats 0, 6500 ms, 65000 ms and 3661500 ms as `00:00.00`, `00:06.50`,
+`01:05.00` and `61:01.50`; and that the × and the bar's time button toggle
+the dialog's visibility.
 
 `light-e2e.js` verifies the lighting system: that the defaults are one warm
 sun (azimuth 45 / altitude 45, colour (1, 0.945, 0.839), intensity 1) with a
