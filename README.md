@@ -293,7 +293,9 @@ dialog:
 - **light** (top-right) — the lighting.
 - **render** (top-right, above the light dialog) — the render-look panel: the
   **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
-  (invisible).
+  (invisible), and the **water opacity** slider, 0 (bathymetry visible:
+  submerged quads keep their depth-graded blue) to 1 (a flat single-colour
+  surface over all water).
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -377,7 +379,7 @@ node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
-node render-e2e.js      # 14/14 assertions; exit 0 on pass
+node render-e2e.js      # 19/19 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -509,8 +511,12 @@ button opens it and the × button closes it (with the bar's open mark following)
 that dragging the gridlines slider to 1 sets `gridTransparency` to 1 and the
 label to "1.00", and that the canvas actually changes when the transparency
 changes (a pixel diff between the transparency-0 and transparency-1 renders,
-and again between 0 and 0.5). It also asserts no unexpected page/console
-errors.
+and again between 0 and 0.5). It also verifies the water opacity slider:
+that it writes back to `waterOpacity` and the label, and by pixel — with the
+whole map set to water — that at opacity 0 two tiles at very different depths
+render different colours (bathymetry), at opacity 1 they are identical (flat
+single-colour surface), and at 0.5 the difference is intermediate. It also
+asserts no unexpected page/console errors.
 
 ## Test hooks
 
@@ -525,7 +531,8 @@ errors.
 `updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
-`amount`, `water`, `gridTransparency`, `lassoPath`,
+`amount`, `water`, `gridTransparency`, `waterOpacity`, `setWaterOpacity`,
+`lassoPath`,
 `objSize`, `lights`, `ambient`, `dayCycle`, `dayLengthMs`, `dayPhaseMs`,
 `seasonAlt`, `seasonAz`, `setLight`, `addLight`, `removeLight`, `setAmbient`,
 `setSeasonAlt`, `setSeasonAz`, `setDayLength`, `setDayPhase`, `toggleDayCycle`,

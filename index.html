@@ -358,6 +358,10 @@
     <label>gridlines <span class="val" id="gridTransVal">0.00</span></label>
     <input type="range" id="gridTransSlider" min="0" max="1" step="0.01" value="0" title="gridline transparency — 0 = opaque, 1 = invisible">
   </div>
+  <div class="row">
+    <label>water opacity <span class="val" id="waterOpacityVal">0.00</span></label>
+    <input type="range" id="waterOpacitySlider" min="0" max="1" step="0.01" value="0" title="water opacity — 0 = bathymetry visible, 1 = flat single-colour surface">
+  </div>
 </div>
 
 <div id="dialogBar">
@@ -407,6 +411,7 @@ let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
+let waterOpacity = 0;     // water surface opacity (0 = bathymetry visible, 1 = flat single-colour surface)
 // ---------- lighting ----------
 // Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
 // A scene is lit by the superposition of the global ambient plus every light:
@@ -451,7 +456,17 @@ function waterColorNum(k){
   return [(10 + 55 * t) / 255, (30 + 115 * t) / 255, (55 + 110 * t) / 255];
 }
 function waterColor(k){
-  const c = waterColorNum(k);
+  let c = waterColorNum(k);
+  // at water opacity 1 the surface is a single colour, so every water edge
+  // blends toward the waterline (surface) colour as the slider rises
+  if (waterOpacity > 0){
+    const f = waterColorNum(Math.max(1, Math.floor(water * B)));
+    c = [
+      c[0] + (f[0] - c[0]) * waterOpacity,
+      c[1] + (f[1] - c[1]) * waterOpacity,
+      c[2] + (f[2] - c[2]) * waterOpacity,
+    ];
+  }
   const a = 1 - gridTransparency;
   return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
 }
@@ -538,6 +553,13 @@ function render(){
     return [d[0], d[1], d[2], L.intensity, L.color[0], L.color[1], L.color[2]];
   });
 
+  // Flat water surface colour (waterOpacity = 1): the waterline band shaded
+  // with an up-facing normal, so every wet quad shares one uniform colour
+  const waterTop = Math.max(1, Math.floor(water * B));
+  const flatWater = waterOpacity > 0
+    ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs)
+    : null;
+
   const Wd = N + 1;
   // Walk the quads in far-to-near order (by i+j): a larger i+j is closer to
   // the viewer in this projection, so drawing them last keeps taller nearer
@@ -567,7 +589,16 @@ function render(){
       // Up-facing face normal from the height gradients (z component is 1)
       const dhI = h00 - h10, dhJ = h00 - h01;
       const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
-      const c = shade(base, dhI * inv, dhJ * inv, inv, lightDirs);
+      let c = shade(base, dhI * inv, dhJ * inv, inv, lightDirs);
+      // water: blend toward the flat surface colour as waterOpacity rises
+      if (wet && flatWater){
+        const o = waterOpacity;
+        c = [
+          c[0] + (flatWater[0] - c[0]) * o,
+          c[1] + (flatWater[1] - c[1]) * o,
+          c[2] + (flatWater[2] - c[2]) * o,
+        ];
+      }
       ctx.fillStyle = `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})`;
       ctx.beginPath();
       ctx.moveTo(x00, y00);
@@ -959,6 +990,11 @@ document.getElementById('gridTransSlider').addEventListener('input', e => {
   gridTransparency = clamp(+e.target.value, 0, 1);
   document.getElementById('gridTransVal').textContent = gridTransparency.toFixed(2);
   dirty = true; // gridline transparency changes the render
+});
+document.getElementById('waterOpacitySlider').addEventListener('input', e => {
+  waterOpacity = clamp(+e.target.value, 0, 1);
+  document.getElementById('waterOpacityVal').textContent = waterOpacity.toFixed(2);
+  dirty = true; // water opacity changes the render
 });
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -1963,6 +1999,11 @@ function setWater(w){
   updateTileDialog(); // keep the selected tile's water status fresh
 }
 
+function setWaterOpacity(v){
+  waterOpacity = clamp(v, 0, 1);
+  dirty = true; // water opacity changes the render
+}
+
 function setObjSize(s){
   objSize = clamp(s, 1, 8);
   document.getElementById('sizeVal').textContent = objSize;
@@ -2113,6 +2154,7 @@ window.__terrain = {
   flattenRect,
   setAmount,
   setWater,
+  setWaterOpacity,
   pointInPolygon,
   lassoVertices,
   applyLasso,
@@ -2145,6 +2187,7 @@ window.__terrain = {
   get amount(){ return amount; },
   get water(){ return water; },
   get gridTransparency(){ return gridTransparency; },
+  get waterOpacity(){ return waterOpacity; },
   get lassoPath(){ return lassoPath; },
   get objSize(){ return objSize; },
   get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
