@@ -199,6 +199,24 @@
       <input type="range" id="objSpeed" min="0.25" max="4" step="0.25" value="1">
     </div>
   </div>
+  <div id="lightProps" style="display:none">
+    <div class="row walker-ctl">
+      <label>emit light</label>
+      <input type="checkbox" id="objLightOn">
+    </div>
+    <div class="row walker-ctl light-settings" style="display:none">
+      <label>light colour</label>
+      <input type="color" id="objLightColor" value="#fff1d6">
+    </div>
+    <div class="row walker-ctl light-settings">
+      <label>luminosity <span class="val" id="objLightIntensityVal">1.00</span></label>
+      <input type="range" id="objLightIntensity" min="0" max="2" step="0.05" value="1">
+    </div>
+    <div class="row walker-ctl light-settings">
+      <label>range <span class="val" id="objLightRangeVal">4</span></label>
+      <input type="range" id="objLightRange" min="0" max="8" step="0.5" value="4" title="distance in tiles the light reaches">
+    </div>
+  </div>
   <div class="btnrow">
     <button id="objMove" type="button">move</button>
     <button id="objMoveTo" type="button">move to...</button>
@@ -427,6 +445,27 @@ let lights = [
 ];
 let ambient = { level: 0.15, color: [0.478, 0.51, 0.722] }; // dim blue fill for night
 let dayCycle = false;     // when true, the sun (lights[0]) follows the simulation clock
+// Height (in height units) above the terrain at which a light emitted by an
+// object sits — like a lamp on top of the object, so it reaches surrounding
+// tiles instead of being buried in its own.
+const LIGHT_LIFT = 0.3;
+// Point lights emitted by objects that have light.on: one flat entry per
+// light [x, y, z, range, intensity, r, g, b] in world coords (x=i, y=j, z=up).
+// Empty when nothing is emitting; computed fresh each frame so a walker's
+// light follows it and tracks terrain height.
+function computePointLights(){
+  const out = [];
+  for (const o of objects){
+    if (!o.light || !o.light.on) continue;
+    const Wd = N + 1;
+    const h00 = H[o.j * Wd + o.i], h10 = H[o.j * Wd + o.i + o.size];
+    const h11 = H[(o.j + o.size) * Wd + o.i + o.size], h01 = H[(o.j + o.size) * Wd + o.i];
+    const havg = (h00 + h10 + h11 + h01) / 4;
+    out.push([o.i + o.size / 2, o.j + o.size / 2, havg + LIGHT_LIFT,
+      o.light.range, o.light.intensity, o.light.color[0], o.light.color[1], o.light.color[2]]);
+  }
+  return out;
+}
 let dayLengthMs = 600000; // one full day in sim-time (ms) — the sun turns once per day
 let dayPhaseMs = 0;       // phase offset within the day (ms) — set by the time-of-day scrubber
 let seasonAlt = 45;       // deg — the sun's peak altitude in the day (the season)
@@ -493,8 +532,13 @@ function lightDir(azimuth, altitude){
 // Shade a base colour (channels 0..1) for a unit face normal (nx, ny, nz).
 // `lightDirs` is precomputed once per frame: one flat
 // [lx, ly, lz, intensity, r, g, b] entry per light. The result is the
-// superposition of the ambient plus every light, returned as [r, g, b] 0..255.
-function shade(base, nx, ny, nz, lightDirs){
+// Superposition of the ambient plus every light, returned as [r, g, b] 0..255.
+// Optional point-light parameters: pointLights (flat entries
+// [x, y, z, range, intensity, r, g, b]) and the quad's world position
+// (px, py, pz). Point lights are skipped when omitted (undefined) so the old
+// signature keeps working; the flat-water surface is shaded with pointLights
+// left undefined so it stays a single uniform colour.
+function shade(base, nx, ny, nz, lightDirs, pointLights, px, py, pz){
   let r = base[0] * ambient.level * ambient.color[0];
   let g = base[1] * ambient.level * ambient.color[1];
   let b = base[2] * ambient.level * ambient.color[2];
@@ -506,6 +550,25 @@ function shade(base, nx, ny, nz, lightDirs){
       r += base[0] * w * L[4];
       g += base[1] * w * L[5];
       b += base[2] * w * L[6];
+    }
+  }
+  // Point lights (objects emitting): each contributes the albedo scaled by
+  // intensity, the cosine of the face-to-light angle, and a linear falloff
+  // over the light's range.
+  if (pointLights && pointLights.length){
+    for (let pi = 0; pi < pointLights.length; pi++){
+      const L = pointLights[pi];
+      const dx = L[0] - px, dy = L[1] - py, dz = L[2] - pz;
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d >= L[3]) continue; // outside the light's range
+      const nd = 1 / (d < 1e-6 ? 1e-6 : d);
+      const illum = nx * dx * nd + ny * dy * nd + nz * dz * nd;
+      if (illum > 0){
+        const w = L[4] * illum * (1 - d / L[3]);
+        r += base[0] * w * L[5];
+        g += base[1] * w * L[6];
+        b += base[2] * w * L[7];
+      }
     }
   }
   return [clamp(r, 0, 1) * 255, clamp(g, 0, 1) * 255, clamp(b, 0, 1) * 255];
@@ -558,12 +621,14 @@ function render(){
     const d = lightDir(L.azimuth, L.altitude);
     return [d[0], d[1], d[2], L.intensity, L.color[0], L.color[1], L.color[2]];
   });
+  // Point lights emitted by objects (empty when nothing is emitting)
+  const pointLights = computePointLights();
 
   // Flat water surface colour (waterOpacity = 1): the waterline band shaded
   // with an up-facing normal, so every wet quad shares one uniform colour
   const waterTop = Math.max(1, Math.floor(water * B));
   const flatWater = waterOpacity > 0
-    ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs)
+    ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs, null)
     : null;
 
   // Clip a triangle (array of {x, y, h}) against the flat horizontal water
@@ -641,10 +706,10 @@ function render(){
       // Up-facing face normal from the height gradients (z component is 1)
       const dhI = h00 - h10, dhJ = h00 - h01;
       const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
-      const landColor = shade(bandColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs);
+      const landColor = shade(bandColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs, pointLights, i + 0.5, j + 0.5, avg);
       // water colour: depth-graded bathymetry blended toward the flat
       // surface colour as waterOpacity rises
-      const bathy = shade(waterColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs);
+      const bathy = shade(waterColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs, pointLights, i + 0.5, j + 0.5, avg);
       const waterColor = flatWater ? [
         bathy[0] + (flatWater[0] - bathy[0]) * waterOpacity,
         bathy[1] + (flatWater[1] - bathy[1]) * waterOpacity,
@@ -1112,6 +1177,9 @@ function hexToRgb(hex){
     parseInt(hex.slice(5, 7), 16) / 255,
   ];
 }
+function toHex(c){
+  return '#' + c.map(v => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+}
 function updateLightSelect(){
   const sel = document.getElementById('lightSelect');
   sel.innerHTML = '';
@@ -1231,6 +1299,44 @@ document.getElementById('objSpeed').addEventListener('input', () => {
     document.getElementById('objSpeedVal').textContent = o.speed.toFixed(2) + '×';
   }
 });
+// light controls: every plop-able object can emit a point light (the tree is
+// the only plop-able that never shows the block)
+document.getElementById('objLightOn').addEventListener('change', () => {
+  const o = selectedObject;
+  if (o && o.light){
+    o.light.on = document.getElementById('objLightOn').checked;
+    document.querySelectorAll('#lightProps .light-settings').forEach(el =>
+      el.style.display = o.light.on ? 'block' : 'none');
+    saveObjects();
+    dirty = true;
+  }
+});
+document.getElementById('objLightColor').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.light && o.light.on){
+    o.light.color = hexToRgb(document.getElementById('objLightColor').value);
+    saveObjects();
+    dirty = true;
+  }
+});
+document.getElementById('objLightIntensity').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.light && o.light.on){
+    o.light.intensity = +document.getElementById('objLightIntensity').value;
+    document.getElementById('objLightIntensityVal').textContent = o.light.intensity.toFixed(2);
+    saveObjects();
+    dirty = true;
+  }
+});
+document.getElementById('objLightRange').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.light && o.light.on){
+    o.light.range = +document.getElementById('objLightRange').value;
+    document.getElementById('objLightRangeVal').textContent = o.light.range;
+    saveObjects();
+    dirty = true;
+  }
+});
 
 function setResolution(n){
   N = clamp(n, 32, 256);
@@ -1282,13 +1388,16 @@ function loadObjects(){
       // v1 entries have no size; default to 1 so old objects load unchanged
       .map(o => ({ i: o.i, j: o.j, type: o.type, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
       : [];
-    // walkers are live: give each a first step time on load and default
-    // locomotion properties (older saves may predate them)
-    for (const o of objects)
+    // give every object its light defaults (older saves may predate them)
+    // and keep walkers live: a first step time on load plus default
+    // locomotion properties
+    for (const o of objects){
+      ensureLightDefaults(o);
       if (o.type === 'walker'){
         ensureWalkerDefaults(o);
         o.next = simTime + baseStepInterval(o);
       }
+    }
   } catch (e) { objects = []; }
 }
 
@@ -1315,11 +1424,12 @@ function placeObject(i, j, type, size){
     }
     if (k >= 0) objects[k].type = type;
     else objects.push({ i: i0, j: j0, type, size });
+    const o = k >= 0 ? objects[k] : objects[objects.length - 1];
+    ensureLightDefaults(o); // a fresh (or re-typed) object gets its light defaults
     if (type === 'walker'){
       // a freshly placed (or re-typed) walker gets its own wander clock
-      const w = k >= 0 ? objects[k] : objects[objects.length - 1];
-      ensureWalkerDefaults(w); // re-typed objects may lack them
-      w.next = simTime + baseStepInterval(w);
+      ensureWalkerDefaults(o); // re-typed objects may lack them
+      o.next = simTime + baseStepInterval(o);
     }
   }
   // if the selected object was erased, drop the selection
@@ -1424,6 +1534,23 @@ function updateDialog(){
     walkerProps.style.display = 'none';
   }
   document.getElementById('objMoveTo').disabled = o.type !== 'walker';
+  // light block: every plop-able object (cube, marker, walker) can emit light;
+  // the tree is not plop-able so it never gets one
+  const lightProps = document.getElementById('lightProps');
+  const plopType = o.type === 'cube' || o.type === 'marker' || o.type === 'walker';
+  lightProps.style.display = plopType ? 'block' : 'none';
+  if (plopType){
+    ensureLightDefaults(o);
+    const on = o.light.on;
+    document.getElementById('objLightOn').checked = on;
+    document.querySelectorAll('#lightProps .light-settings').forEach(el =>
+      el.style.display = on ? 'block' : 'none');
+    document.getElementById('objLightColor').value = toHex(o.light.color);
+    document.getElementById('objLightIntensity').value = o.light.intensity;
+    document.getElementById('objLightIntensityVal').textContent = o.light.intensity.toFixed(2);
+    document.getElementById('objLightRange').value = o.light.range;
+    document.getElementById('objLightRangeVal').textContent = o.light.range;
+  }
 }
 
 function selectObject(o){
@@ -1734,6 +1861,20 @@ function ensureWalkerDefaults(o){
   if (typeof o.speed !== 'number') o.speed = 1;
   if (typeof o.targetI !== 'number') o.targetI = 0;
   if (typeof o.targetJ !== 'number') o.targetJ = 0;
+}
+
+// Default light properties for plop-able objects: off by default, warm white,
+// unit luminosity, 4-tile range. Called so pre-light saves load unchanged and
+// new objects start with a complete light object.
+function ensureLightDefaults(o){
+  if (!o.light){
+    o.light = { on: false, color: [1, 0.945, 0.839], intensity: 1, range: 4 };
+    return;
+  }
+  if (typeof o.light.on !== 'boolean') o.light.on = false;
+  if (!Array.isArray(o.light.color)) o.light.color = [1, 0.945, 0.839];
+  if (typeof o.light.intensity !== 'number') o.light.intensity = 1;
+  if (typeof o.light.range !== 'number') o.light.range = 4;
 }
 
 // is tile (i, j) submerged at the current water datum? (average of the four
@@ -2333,6 +2474,8 @@ window.__terrain = {
   get objSize(){ return objSize; },
   get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
   get ambient(){ return { level: ambient.level, color: ambient.color.slice() }; },
+  get pointLights(){ return computePointLights(); },
+  toHex,
   get dayCycle(){ return dayCycle; },
   get dayLengthMs(){ return dayLengthMs; },
   get dayPhaseMs(){ return dayPhaseMs; },

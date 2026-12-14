@@ -62,6 +62,16 @@ footprint contains the clicked tile. Objects persist in `localStorage`
 (`terrain-objects-v1`); the plop dialog's **clear all** button (or
 `clearObjects()`) removes them all. Old saved objects (no size) load as size 1.
 
+**Point lights**: each plop-able object (cube, marker, walker) can emit a point
+light — toggle it in the object dialog with the **emit light** checkbox, then
+set its colour, luminosity (0–2) and range (0–8 tiles) in the rows that appear
+while the light is on. The light sits at the object's centre, lifted 0.3 tiles
+above the terrain so it reaches its neighbours, and falls off linearly with
+distance: `intensity × (1 − d/range) × max(0, n·L)`, superposed on the
+directional lights. It lights land and bathymetric water, but not the flat
+water surface (which stays one colour). Lights are off by default and persist
+with the object.
+
 ## Terrain manipulation
 
 Four terrain tools — **flatten**, **raise**, **lower**, **smooth** — shape the
@@ -213,6 +223,14 @@ lights nothing (night is held by the ambient fill). The default light is the
 sun: azimuth 45, altitude 45, warm colour `#fff1d6`, intensity 1. The ambient
 defaults to level 0.15 with a dim blue colour `#7a82b8`, so shadows are never
 pure black.
+
+**Point lights** (from plop-able objects — see [Objects](#objects)): in addition
+to the lights at infinity, each object with its light on contributes a point
+source at its centre, lifted 0.3 tiles above the terrain, with linear falloff
+`w = intensity × (1 − d/range)` multiplied by the face term `max(0, n·L)` — a
+tile at or beyond `range` receives nothing. Point lights affect land and
+bathymetric water, but not the flat water surface, so the opacity-1 flat
+single-colour invariant holds regardless of which objects are emitting.
 
 The **light** dialog (toggled by the *light* button in the bottom menu bar)
 edits the active light (altitude/azimuth sliders, colour picker, luminosity
@@ -427,6 +445,7 @@ node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
+node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -587,6 +606,22 @@ both land and water pixels — i.e. the waterline cuts across the quad partway
 up rather than colouring the whole quad one colour. It also asserts no
 unexpected page/console errors.
 
+`object-light-e2e.js` verifies the per-object point light: that a freshly
+placed object gets a complete light object (off by default, warm white
+(1, 0.945, 0.839), intensity 1, range 4), that `pointLights` is empty while
+nothing emits and carries one entry — at the object's centre lifted 0.3 above
+the terrain, with range, intensity and colour — while it's on, and that the
+entry follows the object when it moves; that the object dialog shows the
+light block for plop-ables (cube/marker/walker) and hides it for a tree, with
+the checkbox/colour/luminosity/range controls reflecting the object's light
+and the rows hidden while the light is off; that checking **emit light**
+turns the light on and shows the rows, and that the colour/luminosity/range
+sliders write back to the object; and that, after flattening a region, the
+light brightens a nearby tile (on > off), falls off with distance (nearer
+tile brighter than farther), lights a tile within range, and leaves a tile
+outside the range unlit (its render is unchanged). It also asserts no
+unexpected page/console errors.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -605,7 +640,8 @@ unexpected page/console errors.
 `objSize`, `lights`, `ambient`, `dayCycle`, `dayLengthMs`, `dayPhaseMs`,
 `seasonAlt`, `seasonAz`, `setLight`, `addLight`, `removeLight`, `setAmbient`,
 `setSeasonAlt`, `setSeasonAz`, `setDayLength`, `setDayPhase`, `toggleDayCycle`,
-`sunPosition`, `lightDir`, `shade`, `timeOfDay`, `formatDayTime`, `state` for
+`sunPosition`, `lightDir`, `shade`, `pointLights`, `toHex`, `timeOfDay`,
+`formatDayTime`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
 `lightDir(azimuth, altitude)` returns the unit direction toward a light;
