@@ -72,6 +72,35 @@ directional lights. It lights land and bathymetric water, but not the flat
 water surface (which stays one colour). Lights are off by default and persist
 with the object.
 
+## Fields
+
+A field is a per-cell tensor built from signed **sources** and **sinks**
+(modeling flow / aura / air / mana). Each field has a rank:
+
+- **rank 0 — scalar (potential)**: every cell gets the superposition of its
+  sources' contributions, `Σ strength × (1 − d/range)` with a strict
+  `d < range` cutoff (d = Euclidean distance in tiles from the source centre,
+  linear falloff). Positive strength is a source, negative is a sink. Rendered
+  as a per-cell tint over the band colour: warm (`[0.95, 0.35, 0.35]`) for
+  positive values, cool (`[0.3, 0.45, 0.95]`) for negative, strength scaled
+  by the field's maximum absolute value.
+- **rank 1 — vector (gradient)**: the central-difference gradient of the
+  potential. Rendered as arrows (the gradient projected to the same isometric
+  transform as the terrain, length auto-scaled so the strongest arrow is 14
+  px) or as level sets (contours at 25 / 50 / 75 % of the range, marching
+  squares, drawn in straw).
+- **rank 2 — tensor (Hessian)**: the second central differences. Rendered as
+  unit squares (each tile's `[[xx, xy], [xy, yy]]` as a linear map on the unit
+  square, the largest 16 px) or as level sets, the same way as rank 1.
+
+One set of sources feeds all three ranks. The field overlay is drawn after
+the terrain fill and before objects; the default render (no field selected)
+is unchanged. The **fields** dialog (opened from the bottom menu bar) lists
+the fields, sets the rank and the render mode, and edits each source
+(strength −2 to 2, range 0 to 16, tile coordinates). Fields and the
+selected field persist in `localStorage` (`terrain-fields-v1`) and are
+restored on load.
+
 ## Terrain manipulation
 
 Four terrain tools — **flatten**, **raise**, **lower**, **smooth** — shape the
@@ -361,6 +390,9 @@ dialog:
   (invisible), and the **water opacity** slider, 0 (bathymetry visible:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
   surface over all water; the default).
+- **fields** — the fields panel (see [Fields](#fields)): the field list, the
+  rank and render-mode selects, and the source editor (strength, range, tile
+  coordinates).
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -369,15 +401,15 @@ closable (see below). The time dialog is open by default; the rest are closed.
 
 ## Movable dialogs & the bottom menu bar
 
-All eight dialogs (object, tile, time, light, generate, edit, plop, render) are
-**movable**: their card head (the title + × button) is the drag handle — press
-and drag with the left button and the dialog follows the pointer, clamped to
-the viewport (a 4 px margin). A grabbed head shows a grab cursor; the × button
-itself never starts a drag. The position is saved to `localStorage` under the
-`terrain.dialogs` key and restored on load, so a dragged dialog stays where you
-left it across a reload.
+All nine dialogs (object, tile, time, light, generate, edit, plop, render,
+fields) are **movable**: their card head (the title + × button) is the drag
+handle — press and drag with the left button and the dialog follows the
+pointer, clamped to the viewport (a 4 px margin). A grabbed head shows a grab
+cursor; the × button itself never starts a drag. The position is saved to
+`localStorage` under the `terrain.dialogs` key and restored on load, so a
+dragged dialog stays where you left it across a reload.
 
-All eight are **closable** with their × button (and Escape for the object/tile
+All nine are **closable** with their × button (and Escape for the object/tile
 dialogs), and a **bottom menu bar** (`#dialogBar`) carries one button per
 dialog to open and close them:
 
@@ -385,9 +417,9 @@ dialog to open and close them:
   live, so the buttons close the dialog by deselecting and are disabled (dimmed)
   when nothing is selected. Selecting an object or a tile opens its dialog
   again.
-- **time** / **light** / **generate** / **edit** / **plop** / **render** —
-  plain visibility toggles (the time dialog is open by default, the others
-  closed).
+- **time** / **light** / **generate** / **edit** / **plop** / **render** /
+  **fields** — plain visibility toggles (the time dialog is open by default,
+  the others closed).
 
 The bar mirrors the open/close state with a straw highlight on the open
 buttons, and keeps itself in sync on every selection change. The dialog cards
@@ -446,6 +478,7 @@ node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
+node fields-e2e.js        # 49/49 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -622,6 +655,21 @@ tile brighter than farther), lights a tile within range, and leaves a tile
 outside the range unlit (its render is unchanged). It also asserts no
 unexpected page/console errors.
 
+`fields-e2e.js` verifies the field primitive: the rank-0 potential (superposition,
+linear falloff `strength × (1 − d/range)`, strict `d < range` cutoff,
+symmetry, signed sources, superposition of source + sink); the rank-1 gradient
+(central differences, magnitude at the source, `magMax`); the rank-2 Hessian
+(matching independent central-difference values, and the −0.5 cusp at the
+source where the potential peaks); the rank-0 tint by pixel (warm source tile,
+cool sink tile, falloff with distance, out-of-range tiles untouched); the rank-1
+arrows (white overlay pixels appear in arrows mode, and contours are drawn as
+straw pixels after switching the dialog's mode select to *contours*); the
+rank-2 squares (white overlay pixels in squares mode); the dialog wiring (add/
+remove fields, add/remove sources, strength/range/I inputs, rank change and its
+default mode, mode select visibility); and persistence across a reload (fields,
+sources and the selected field restored from `terrain-fields-v1`). It also
+asserts no unexpected page/console errors.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -641,7 +689,10 @@ unexpected page/console errors.
 `seasonAlt`, `seasonAz`, `setLight`, `addLight`, `removeLight`, `setAmbient`,
 `setSeasonAlt`, `setSeasonAz`, `setDayLength`, `setDayPhase`, `toggleDayCycle`,
 `sunPosition`, `lightDir`, `shade`, `pointLights`, `toHex`, `timeOfDay`,
-`formatDayTime`, `state` for
+`formatDayTime`, `fields`, `selectedField`, `fieldData`, `fieldPotential`,
+`fieldGradient`, `fieldHessian`, `fieldMagnitude`, `fieldTintColour`,
+`refreshFieldData`, `addField`, `removeField`, `setSelectedField`, `addSource`,
+`removeSource`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
 `lightDir(azimuth, altitude)` returns the unit direction toward a light;

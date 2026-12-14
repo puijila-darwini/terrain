@@ -128,6 +128,12 @@
   #plopDialog{top:165px;left:14px;bottom:auto}
   #renderDialog{top:14px;right:14px;left:auto;bottom:auto}
   #renderDialog .row{margin-top:8px}
+  #fieldsDialog{top:160px;right:14px;left:auto;bottom:auto}
+  #fieldsDialog .row{margin-top:8px}
+  #fieldsDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #fieldsDialog .target-inputs{display:flex;gap:10px;margin-top:4px}
+  #fieldsDialog .target-inputs span{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px}
+  #fieldsDialog .target-inputs input{width:60px;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #dialogBar{
     position:fixed;left:0;right:0;bottom:0;z-index:10;
     display:flex;align-items:center;gap:8px;padding:8px 14px;
@@ -388,6 +394,60 @@
   </div>
 </div>
 
+<div id="fieldsDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>fields</h3>
+    <button id="fieldsClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>field <span class="val" id="fieldNameVal"></span></label>
+    <div class="light-sources">
+      <select id="fieldSelect"></select>
+      <button id="fieldAddBtn" type="button" title="add a field">+</button>
+      <button id="fieldRemoveBtn" type="button" title="remove the selected field">−</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>rank <span class="val" id="fieldRankVal">0</span></label>
+    <select id="fieldRank" title="0 = scalar (potential), 1 = vector (gradient), 2 = tensor (Hessian)">
+      <option value="0">0 — scalar</option>
+      <option value="1">1 — vector</option>
+      <option value="2">2 — tensor</option>
+    </select>
+  </div>
+  <div class="row" id="fieldModeRow">
+    <label>mode <span class="val" id="fieldModeVal"></span></label>
+    <select id="fieldMode" style="display:none" title="how the field is drawn">
+      <option value="arrows">arrows (vector)</option>
+      <option value="squares">unit square (matrix)</option>
+      <option value="contours">level sets</option>
+    </select>
+  </div>
+  <div class="row">
+    <label>source</label>
+    <div class="light-sources">
+      <select id="sourceSelect"></select>
+      <button id="sourceAddBtn" type="button" title="add a source / sink">+</button>
+      <button id="sourceRemoveBtn" type="button" title="remove the selected source">−</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>strength <span class="val" id="sourceStrengthVal">1.00</span></label>
+    <input type="range" id="sourceStrength" min="-2" max="2" step="0.05" value="1" title="positive = source, negative = sink">
+  </div>
+  <div class="row">
+    <label>range <span class="val" id="sourceRangeVal">4</span></label>
+    <input type="range" id="sourceRange" min="0" max="16" step="0.5" value="4" title="distance in tiles the source reaches">
+  </div>
+  <div class="row">
+    <label>position</label>
+    <div class="target-inputs">
+      <span>X <input type="number" id="sourceI" min="0" step="1"></span>
+      <span>Y <input type="number" id="sourceJ" min="0" step="1"></span>
+    </div>
+  </div>
+</div>
+
 <div id="dialogBar">
   <span class="bar-label">panels</span>
   <button id="barGenerate" type="button" title="show / hide the generate dialog">generate</button>
@@ -398,6 +458,7 @@
   <button id="barTime" type="button" title="show / hide the time dialog">time</button>
   <button id="barLight" type="button" title="show / hide the light dialog">light</button>
   <button id="barRender" type="button" title="show / hide the render dialog">render</button>
+  <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
 </div>
 
 <div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
@@ -466,6 +527,112 @@ function computePointLights(){
   }
   return out;
 }
+
+// ---------- fields ----------
+// Scalar potential of a field at every tile centre (i + 0.5, j + 0.5): the
+// static superposition of its sources/sinks, each contributing
+// strength * (1 - d / range) while inside its range (d is the distance in
+// tiles, signed strength so sinks subtract). Returns a Float32Array of
+// length N * N (index j * N + i).
+function fieldPotential(field){
+  const phi = new Float32Array(N * N);
+  for (const s of field.sources){
+    const si = s.i + 0.5, sj = s.j + 0.5;
+    for (let j = 0; j < N; j++){
+      const dy = j + 0.5 - sj;
+      const row = j * N;
+      for (let i = 0; i < N; i++){
+        const dx = i + 0.5 - si;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < s.range) phi[row + i] += s.strength * (1 - d / s.range);
+      }
+    }
+  }
+  return phi;
+}
+// Gradient of the potential (dphi/di, dphi/dj) at each tile centre: central
+// differences with one-sided edges (tile spacing is 1).
+function fieldGradient(phi){
+  const dx = new Float32Array(N * N);
+  const dy = new Float32Array(N * N);
+  for (let j = 0; j < N; j++){
+    for (let i = 0; i < N; i++){
+      const im = i > 0 ? i - 1 : i;
+      const ip = i < N - 1 ? i + 1 : i;
+      const jm = j > 0 ? j - 1 : j;
+      const jp = j < N - 1 ? j + 1 : j;
+      dx[j * N + i] = (phi[j * N + ip] - phi[j * N + im]) / 2;
+      dy[j * N + i] = (phi[jp * N + i] - phi[jm * N + i]) / 2;
+    }
+  }
+  return { dx, dy };
+}
+// Hessian (2x2) of the potential at each tile centre:
+// [[d2phi/di2, d2phi/di dj], [d2phi/di dj, d2phi/dj2]], central differences
+// (tile spacing is 1, so the pure second derivatives carry no divisor and
+// the mixed one carries the standard /4).
+function fieldHessian(phi){
+  const xx = new Float32Array(N * N);
+  const xy = new Float32Array(N * N);
+  const yy = new Float32Array(N * N);
+  for (let j = 0; j < N; j++){
+    for (let i = 0; i < N; i++){
+      const im = i > 0 ? i - 1 : i;
+      const ip = i < N - 1 ? i + 1 : i;
+      const jm = j > 0 ? j - 1 : j;
+      const jp = j < N - 1 ? j + 1 : j;
+      const c = j * N + i;
+      xx[c] = phi[j * N + ip] - 2 * phi[c] + phi[j * N + im];
+      yy[c] = phi[jp * N + i] - 2 * phi[c] + phi[jm * N + i];
+      xy[c] = (phi[jp * N + ip] - phi[jp * N + im] - phi[jm * N + ip] + phi[jm * N + im]) / 4;
+    }
+  }
+  return { xx, xy, yy };
+}
+// Tint colour (0..1) for a field value: rank 0 is a diverging map (warm for
+// positive, cool for negative); ranks 1/2 use a single hue because the
+// arrows and unit squares carry the direction and shape.
+function fieldTintColour(rank, scalar){
+  if (rank === 0) return scalar >= 0 ? [0.95, 0.35, 0.35] : [0.3, 0.45, 0.95];
+  if (rank === 1) return [0.3, 0.8, 0.95];
+  return [0.6, 0.3, 0.85];
+}
+// The scalar magnitude of the field at a tile, per rank: the signed
+// potential (rank 0), the gradient norm (rank 1), or the Hessian Frobenius
+// norm (rank 2).
+function fieldMagnitude(data, idx){
+  if (data.field.rank === 0) return data.phi[idx];
+  if (data.field.rank === 1) return Math.hypot(data.grad.dx[idx], data.grad.dy[idx]);
+  return Math.sqrt(data.hess.xx[idx] ** 2 + 2 * data.hess.xy[idx] ** 2 + data.hess.yy[idx] ** 2);
+}
+// Recompute the derived data for the selected field (the potential always,
+// the gradient for rank >= 1, the Hessian for rank 2). Also records the
+// maximum magnitude so the tint and the arrow/square scales auto-fit the
+// field. Called whenever the selected field or its sources change.
+function refreshFieldData(){
+  if (!selectedField){ fieldData = null; return; }
+  const f = selectedField;
+  const phi = fieldPotential(f);
+  const data = { field: f, phi, grad: null, hess: null, magMax: 1e-9 };
+  if (f.rank === 0){
+    for (let p = 0; p < phi.length; p++) data.magMax = Math.max(data.magMax, Math.abs(phi[p]));
+  } else {
+    data.grad = fieldGradient(phi);
+    for (let p = 0; p < phi.length; p++){
+      const m = Math.hypot(data.grad.dx[p], data.grad.dy[p]);
+      data.magMax = Math.max(data.magMax, m);
+    }
+    if (f.rank === 2){
+      data.hess = fieldHessian(phi);
+      for (let p = 0; p < phi.length; p++){
+        const m = Math.sqrt(data.hess.xx[p] ** 2 + 2 * data.hess.xy[p] ** 2 + data.hess.yy[p] ** 2);
+        data.magMax = Math.max(data.magMax, m);
+      }
+    }
+  }
+  fieldData = data;
+}
+
 let dayLengthMs = 600000; // one full day in sim-time (ms) — the sun turns once per day
 let dayPhaseMs = 0;       // phase offset within the day (ms) — set by the time-of-day scrubber
 let seasonAlt = 45;       // deg — the sun's peak altitude in the day (the season)
@@ -476,6 +643,20 @@ let flattenTarget = 0;  // target height for the active lasso (flatten)
 let lassoPath = null;   // array of {i, j} grid points while a lasso is being drawn
 const undoStack = [];   // Float32Array snapshots of H (oldest first)
 const UNDO_MAX = 20;
+// ---------- fields ----------
+// A field is a tensor field over the grid, generated by signed sources and
+// sinks (positive strength = source, negative = sink). The scalar potential
+// is the static superposition of every source: strength * (1 - d / range) at
+// each tile centre. The rank decides what is visualised:
+//   rank 0: the potential itself (scalar, tinted by sign)
+//   rank 1: its gradient (vector — arrows, or level sets of the potential)
+//   rank 2: its Hessian (2x2 tensor — the unit square under the linear
+//           map, or level sets of the potential)
+let fields = [];           // [{ id, name, rank, mode, sources: [{ i, j, strength, range }] }]
+let selectedField = null;  // the field currently displayed (one at a time)
+let selectedSourceIndex = 0; // index into the selected field's sources (the one being edited)
+let fieldData = null;      // { field, phi, grad, hess, magMax } for the selected field, or null
+const FIELDS_STORE_KEY = 'terrain-fields-v1';
 
 const canvas = document.getElementById('terrain');
 const ctx = canvas.getContext('2d');
@@ -575,21 +756,30 @@ function shade(base, nx, ny, nz, lightDirs, pointLights, px, py, pz){
 }
 
 // ---------- render ----------
+// The tile range covering the viewport (plus a one-tile margin), shared by
+// the render loop and the field overlays.
+function visibleTileRange(){
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  // viewport in world coords (the -hs on wy0 lets lifted cells at the top
+  // edge stay in view)
+  const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
+  const wy0 = (-Hh / 2) / scale + camY - hs, wy1 = (Hh / 2) / scale + camY;
+  // a = i + j, b = i - j
+  const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
+  const b0 = wx0 / C, b1 = wx1 / C;
+  return {
+    iMin: Math.max(0, Math.floor((a0 + b0) / 2) - 1),
+    iMax: Math.min(N, Math.ceil((a1 + b1) / 2) + 1),
+    jMin: Math.max(0, Math.floor((a0 - b1) / 2) - 1),
+    jMax: Math.min(N, Math.ceil((a1 - b0) / 2) + 1),
+  };
+}
+
 function render(){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   ctx.clearRect(0, 0, W, Hh);
 
-  // viewport in world coords (the -hs on wy0 lets lifted cells at the top edge stay in view)
-  const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
-  const wy0 = (-Hh / 2) / scale + camY - hs, wy1 = (Hh / 2) / scale + camY;
-
-  // a = i + j, b = i - j
-  const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
-  const b0 = wx0 / C, b1 = wx1 / C;
-  const iMin = Math.max(0, Math.floor((a0 + b0) / 2) - 1);
-  const iMax = Math.min(N, Math.ceil((a1 + b1) / 2) + 1);
-  const jMin = Math.max(0, Math.floor((a0 - b1) / 2) - 1);
-  const jMax = Math.min(N, Math.ceil((a1 - b0) / 2) + 1);
+  const { iMin, iMax, jMin, jMax } = visibleTileRange();
 
   const bandsLand = [];
   const bandsWater = [];
@@ -715,6 +905,22 @@ function render(){
         bathy[1] + (flatWater[1] - bathy[1]) * waterOpacity,
         bathy[2] + (flatWater[2] - bathy[2]) * waterOpacity,
       ] : bathy;
+      // Field tint: with a field selected, blend every quad toward the field
+      // colour by its magnitude (auto-scaled to the field's max). A no-op
+      // while no field is selected, so the default render is unchanged.
+      if (fieldData){
+        const scalar = fieldMagnitude(fieldData, j * N + i);
+        const a = clamp(Math.abs(scalar) / fieldData.magMax, 0, 1);
+        if (a > 0){
+          const t = fieldTintColour(fieldData.field.rank, scalar);
+          landColor[0] += (t[0] * 255 - landColor[0]) * a;
+          landColor[1] += (t[1] * 255 - landColor[1]) * a;
+          landColor[2] += (t[2] * 255 - landColor[2]) * a;
+          waterColor[0] += (t[0] * 255 - waterColor[0]) * a;
+          waterColor[1] += (t[1] * 255 - waterColor[1]) * a;
+          waterColor[2] += (t[2] * 255 - waterColor[2]) * a;
+        }
+      }
       const landStr = `rgb(${Math.round(landColor[0])},${Math.round(landColor[1])},${Math.round(landColor[2])})`;
       const waterStr = `rgb(${Math.round(waterColor[0])},${Math.round(waterColor[1])},${Math.round(waterColor[2])})`;
       // Clip the quad (two triangles sharing the v00–v11 diagonal) against
@@ -761,6 +967,7 @@ function render(){
   ctx.stroke(boundaryWater);
 
   drawLasso();
+  drawField();
   drawObjects();
   drawSelectedTile();
 }
@@ -783,6 +990,138 @@ function drawLasso(){
   ctx.strokeStyle = 'rgba(242,230,166,0.6)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
+}
+
+// Draw the selected field's overlay (rank 0 is tint-only, so a no-op here).
+// Rank 1: gradient arrows (mode 'arrows') or level sets of the potential
+// (mode 'contours'); rank 2: the Hessian as a linear map on the unit square
+// (mode 'squares') or level sets. Drawn over the terrain, under the objects.
+function drawField(){
+  if (!fieldData) return;
+  const field = fieldData.field;
+  if (field.rank === 0) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const { iMin, iMax, jMin, jMax } = visibleTileRange();
+  if (field.mode === 'contours'){
+    drawFieldContours();
+    return;
+  }
+  if (field.rank === 1){
+    // Gradient arrows: direction = the gradient projected to screen (the same
+    // isometric transform the terrain uses), length scaled by magnitude so
+    // the strongest arrow in the field reaches ARROW_MAX_LEN px.
+    const ARROW_MAX_LEN = 14;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    for (let j = jMin; j < jMax; j++){
+      for (let i = iMin; i < iMax; i++){
+        const idx = j * N + i;
+        const gi = fieldData.grad.dx[idx], gj = fieldData.grad.dy[idx];
+        const mag = Math.hypot(gi, gj);
+        if (mag < 1e-9) continue;
+        const h = heightAtF(i + 0.5, j + 0.5);
+        const cx = sx(i + 0.5, j + 0.5, h), cy = sy(i + 0.5, j + 0.5, h);
+        const vx = C * (gi - gj), vy = (C / 2) * (gi + gj);
+        const len = (mag / fieldData.magMax) * ARROW_MAX_LEN;
+        const inv = Math.sqrt(vx * vx + vy * vy);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + vx * (len / inv), cy + vy * (len / inv));
+      }
+    }
+    ctx.stroke();
+  } else {
+    // Unit squares: each tile's Hessian M = [[xx, xy], [xy, yy]] as a linear
+    // map on the unit square; the largest square reaches SQUARE_MAX_LEN px.
+    const SQUARE_MAX_LEN = 16;
+    const s = fieldData.magMax > 1e-9 ? SQUARE_MAX_LEN / (fieldData.magMax * C) : 0;
+    if (s === 0) return;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    for (let j = jMin; j < jMax; j++){
+      for (let i = iMin; i < iMax; i++){
+        const idx = j * N + i;
+        const xx = fieldData.hess.xx[idx], xy = fieldData.hess.xy[idx], yy = fieldData.hess.yy[idx];
+        const h = heightAtF(i + 0.5, j + 0.5);
+        const cx = sx(i + 0.5, j + 0.5, h), cy = sy(i + 0.5, j + 0.5, h);
+        // image of the four unit-square corners (0,0), (1,0), (1,1), (0,1)
+        const c1 = [cx + C * (xx - xy) * s, cy + (C / 2) * (xx + xy) * s];
+        const c2 = [cx + C * (xx - yy) * s, cy + (C / 2) * (xx + 2 * xy + yy) * s];
+        const c3 = [cx + C * (xy - yy) * s, cy + (C / 2) * (xy + yy) * s];
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(c1[0], c1[1]);
+        ctx.lineTo(c2[0], c2[1]);
+        ctx.lineTo(c3[0], c3[1]);
+        ctx.closePath();
+      }
+    }
+    ctx.stroke();
+  }
+}
+
+// Level sets of the scalar potential: for a few levels between the field's
+// min and max, walk the grid of tile centres and connect the edge crossings
+// (marching squares) into contour lines.
+function drawFieldContours(){
+  const phi = fieldData.phi;
+  let mn = Infinity, mx = -Infinity;
+  for (let p = 0; p < phi.length; p++){
+    if (phi[p] < mn) mn = phi[p];
+    if (phi[p] > mx) mx = phi[p];
+  }
+  if (mx - mn < 1e-9) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const { iMin, iMax, jMin, jMax } = visibleTileRange();
+  // screen position of a tile centre (the potential is defined there)
+  const pos = (i, j) => {
+    const h = heightAtF(i + 0.5, j + 0.5);
+    return [((i - j) * C - camX) * scale + W / 2, ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2];
+  };
+  const levels = [mn + 0.25 * (mx - mn), mn + 0.5 * (mx - mn), mn + 0.75 * (mx - mn)];
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(242,230,166,0.8)';
+  for (const L of levels){
+    ctx.beginPath();
+    for (let j = jMin; j < jMax - 1; j++){
+      for (let i = iMin; i < iMax - 1; i++){
+        const v00 = phi[j * N + i], v10 = phi[j * N + i + 1];
+        const v11 = phi[(j + 1) * N + i + 1], v01 = phi[(j + 1) * N + i];
+        const c00 = v00 >= L, c10 = v10 >= L, c11 = v11 >= L, c01 = v01 >= L;
+        const code = (c00 ? 1 : 0) | (c10 ? 2 : 0) | (c11 ? 4 : 0) | (c01 ? 8 : 0);
+        if (code === 0 || code === 15) continue;
+        // screen positions of the cell's four corners
+        const p00 = pos(i, j), p10 = pos(i + 1, j), p11 = pos(i + 1, j + 1), p01 = pos(i, j + 1);
+        // crossing of an edge between two corners on opposite sides of L
+        const cross = (a, b, pa, pb) => {
+          const t = (L - a) / (b - a);
+          return [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t];
+        };
+        const top = (c00 !== c10) ? cross(v00, v10, p00, p10) : null;
+        const right = (c10 !== c11) ? cross(v10, v11, p10, p11) : null;
+        const bottom = (c11 !== c01) ? cross(v11, v01, p11, p01) : null;
+        const left = (c01 !== c00) ? cross(v01, v00, p01, p00) : null;
+        // which edges to connect, per the 14 non-trivial cases (the two
+        // ambiguous saddles, 5 and 10, take the straight-cut choice)
+        const segs = {
+          1: [top, left], 2: [top, right], 3: [left, right], 4: [right, bottom],
+          5: [top, bottom], 6: [top, bottom], 7: [left, bottom], 8: [left, bottom],
+          9: [top, bottom], 10: [left, right], 11: [right, bottom], 12: [left, right],
+          13: [top, right], 14: [top, left],
+        }[code];
+        if (!segs) continue;
+        for (let k = 0; k < 2; k++){
+          if (segs[k]){
+            ctx.moveTo(segs[k][0], segs[k][1]);
+            ctx.lineTo(segs[1 - k][0], segs[1 - k][1]);
+          }
+        }
+      }
+    }
+    ctx.stroke();
+  }
 }
 
 // ---------- heightmap ----------
@@ -1580,6 +1919,237 @@ function deselect(){
   updateDialogBar();
 }
 
+// ---------- fields ----------
+function saveFields(){
+  try {
+    localStorage.setItem(FIELDS_STORE_KEY, JSON.stringify({
+      fields,
+      selected: selectedField ? selectedField.id : null,
+    }));
+  } catch (e) {}
+}
+
+function loadFields(){
+  try {
+    const raw = localStorage.getItem(FIELDS_STORE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    const arr = Array.isArray(parsed.fields) ? parsed.fields : [];
+    fields = arr
+      .filter(f => f && typeof f.rank === 'number' && [0, 1, 2].includes(f.rank) && Array.isArray(f.sources))
+      .map(f => ({
+        id: f.id,
+        name: (typeof f.name === 'string' && f.name) ? f.name : 'field',
+        rank: f.rank,
+        mode: ['arrows', 'squares', 'contours'].includes(f.mode) ? f.mode
+          : (f.rank === 1 ? 'arrows' : f.rank === 2 ? 'squares' : 'arrows'),
+        sources: f.sources
+          .filter(s => s && typeof s.i === 'number' && typeof s.j === 'number' &&
+            typeof s.strength === 'number' && typeof s.range === 'number')
+          .map(s => ({ i: s.i, j: s.j, strength: s.strength, range: s.range })),
+      }));
+    selectedField = (parsed && typeof parsed.selected === 'string') ? fields.find(f => f.id === parsed.selected) : null;
+    selectedSourceIndex = 0;
+  } catch (e) { fields = []; selectedField = null; }
+}
+
+function addField(name, rank, source){
+  const f = {
+    id: 'f' + Date.now().toString(36),
+    name: (name && name.length) ? name : 'field ' + (fields.length + 1),
+    rank: [1, 2].includes(rank) ? rank : 0,
+    mode: rank === 2 ? 'squares' : 'arrows',
+    sources: [],
+  };
+  if (source && typeof source.i === 'number'){
+    f.sources.push({ i: source.i, j: source.j, strength: source.strength, range: source.range });
+  }
+  fields.push(f);
+  selectedField = f; // a fresh field is displayed
+  selectedSourceIndex = 0;
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+  updateFieldsDialog();
+  return f;
+}
+
+function removeField(id){
+  fields = fields.filter(f => f.id !== id);
+  if (selectedField && selectedField.id === id) selectedField = null;
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+  updateFieldsDialog();
+}
+
+function setSelectedField(id){
+  selectedField = id ? (fields.find(f => f.id === id) || null) : null;
+  selectedSourceIndex = 0;
+  refreshFieldData();
+  dirty = true;
+  updateFieldsDialog();
+}
+
+function addSource(i, j, strength, range){
+  if (!selectedField) return null;
+  const s = {
+    i: (typeof i === 'number') ? clamp(Math.floor(i), 0, N - 1) : Math.floor(N / 2),
+    j: (typeof j === 'number') ? clamp(Math.floor(j), 0, N - 1) : Math.floor(N / 2),
+    strength: (typeof strength === 'number') ? strength : 1,
+    range: (typeof range === 'number') ? range : 4,
+  };
+  selectedField.sources.push(s);
+  selectedSourceIndex = selectedField.sources.length - 1;
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+  updateFieldsDialog();
+  return s;
+}
+
+function removeSource(index){
+  if (!selectedField) return;
+  selectedField.sources.splice(index, 1);
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+  updateFieldsDialog();
+}
+
+function updateFieldsDialog(){
+  const fieldSelect = document.getElementById('fieldSelect');
+  fieldSelect.innerHTML = '';
+  for (const f of fields){
+    const opt = document.createElement('option');
+    opt.value = f.id;
+    opt.textContent = f.name;
+    fieldSelect.appendChild(opt);
+  }
+  fieldSelect.value = selectedField ? selectedField.id : '';
+  document.getElementById('fieldNameVal').textContent = selectedField ? selectedField.name : '';
+  document.getElementById('fieldRank').value = selectedField ? String(selectedField.rank) : '0';
+  document.getElementById('fieldRankVal').textContent = selectedField ? selectedField.rank : '0';
+  const modeSel = document.getElementById('fieldMode');
+  if (selectedField && selectedField.rank >= 1){
+    modeSel.style.display = 'block';
+    // a mode that does not fit the rank falls back to the rank default
+    const valid = selectedField.rank === 1 ? ['arrows', 'contours'] : ['squares', 'contours'];
+    if (!valid.includes(selectedField.mode)) selectedField.mode = valid[0];
+    modeSel.value = selectedField.mode;
+    document.getElementById('fieldModeVal').textContent = selectedField.mode;
+  } else {
+    modeSel.style.display = 'none';
+    document.getElementById('fieldModeVal').textContent = '';
+  }
+  const srcSel = document.getElementById('sourceSelect');
+  srcSel.innerHTML = '';
+  const srcs = selectedField ? selectedField.sources : [];
+  srcs.forEach((s, k) => {
+    const opt = document.createElement('option');
+    opt.value = String(k);
+    opt.textContent = `source ${k + 1} (${s.i}, ${s.j}, ${s.strength >= 0 ? '+' : ''}${s.strength.toFixed(2)})`;
+    srcSel.appendChild(opt);
+  });
+  selectedSourceIndex = clamp(selectedSourceIndex, 0, srcs.length - 1);
+  srcSel.value = srcs.length ? String(selectedSourceIndex) : '';
+  const s = srcs[selectedSourceIndex];
+  if (s){
+    document.getElementById('sourceStrength').value = String(s.strength);
+    document.getElementById('sourceStrengthVal').textContent = s.strength.toFixed(2);
+    document.getElementById('sourceRange').value = String(s.range);
+    document.getElementById('sourceRangeVal').textContent = String(s.range);
+    document.getElementById('sourceI').value = String(s.i);
+    document.getElementById('sourceJ').value = String(s.j);
+  } else {
+    document.getElementById('sourceStrengthVal').textContent = '';
+    document.getElementById('sourceRangeVal').textContent = '';
+  }
+}
+
+// fields dialog handlers
+document.getElementById('barFields').addEventListener('click', () =>
+  showDialog('fieldsDialog', !dialogVisible('fieldsDialog')));
+document.getElementById('fieldsClose').addEventListener('click', () => showDialog('fieldsDialog', false));
+document.getElementById('fieldSelect').addEventListener('change', () =>
+  setSelectedField(document.getElementById('fieldSelect').value));
+document.getElementById('fieldAddBtn').addEventListener('click', () => addField());
+document.getElementById('fieldRemoveBtn').addEventListener('click', () =>
+  removeField(selectedField ? selectedField.id : null));
+document.getElementById('fieldRank').addEventListener('change', () => {
+  if (!selectedField) return;
+  selectedField.rank = Number(document.getElementById('fieldRank').value);
+  const valid = selectedField.rank === 1 ? ['arrows', 'contours'] : ['squares', 'contours'];
+  if (!valid.includes(selectedField.mode)) selectedField.mode = valid[0];
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+  updateFieldsDialog();
+});
+document.getElementById('fieldMode').addEventListener('change', () => {
+  if (!selectedField || selectedField.rank < 1) return;
+  selectedField.mode = document.getElementById('fieldMode').value;
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+  updateFieldsDialog();
+});
+document.getElementById('sourceAddBtn').addEventListener('click', () => addSource());
+document.getElementById('sourceRemoveBtn').addEventListener('click', () => removeSource(selectedSourceIndex));
+document.getElementById('sourceSelect').addEventListener('change', () => {
+  if (!selectedField) return;
+  const v = +document.getElementById('sourceSelect').value;
+  if (!Number.isFinite(v)) return;
+  selectedSourceIndex = v;
+  refreshFieldData();
+  dirty = true;
+  updateFieldsDialog();
+});
+document.getElementById('sourceStrength').addEventListener('input', () => {
+  if (!selectedField) return;
+  const s = selectedField.sources[selectedSourceIndex];
+  if (!s) return;
+  s.strength = clamp(+document.getElementById('sourceStrength').value, -2, 2);
+  document.getElementById('sourceStrengthVal').textContent = s.strength.toFixed(2);
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+});
+document.getElementById('sourceRange').addEventListener('input', () => {
+  if (!selectedField) return;
+  const s = selectedField.sources[selectedSourceIndex];
+  if (!s) return;
+  s.range = clamp(+document.getElementById('sourceRange').value, 0, 16);
+  document.getElementById('sourceRangeVal').textContent = String(s.range);
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+});
+document.getElementById('sourceI').addEventListener('input', () => {
+  if (!selectedField) return;
+  const s = selectedField.sources[selectedSourceIndex];
+  if (!s) return;
+  const el = document.getElementById('sourceI');
+  const v = el.value === '' ? s.i : Math.floor(+el.value);
+  s.i = clamp(v, 0, N - 1);
+  el.value = s.i;
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+});
+document.getElementById('sourceJ').addEventListener('input', () => {
+  if (!selectedField) return;
+  const s = selectedField.sources[selectedSourceIndex];
+  if (!s) return;
+  const el = document.getElementById('sourceJ');
+  const v = el.value === '' ? s.j : Math.floor(+el.value);
+  s.j = clamp(v, 0, N - 1);
+  el.value = s.j;
+  refreshFieldData();
+  saveFields();
+  dirty = true;
+});
+
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
   document.getElementById(id).style.display = visible ? 'block' : 'none';
@@ -1605,12 +2175,13 @@ function updateDialogBar(){
   document.getElementById('barEdit').classList.toggle('open', document.getElementById('editDialog').style.display === 'block');
   document.getElementById('barPlop').classList.toggle('open', document.getElementById('plopDialog').style.display === 'block');
   document.getElementById('barRender').classList.toggle('open', document.getElementById('renderDialog').style.display === 'block');
+  document.getElementById('barFields').classList.toggle('open', document.getElementById('fieldsDialog').style.display === 'block');
 }
 
 // ---------- movable dialogs: drag by the card head ----------
 // The card head of each dialog is the drag handle. Positions are remembered
 // in localStorage ('terrain.dialogs') so they survive a reload.
-const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'generateDialog', 'editDialog', 'plopDialog', 'renderDialog'];
+const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'generateDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog'];
 let dialogPos = {};
 try {
   const saved = JSON.parse(localStorage.getItem('terrain.dialogs'));
@@ -2475,6 +3046,20 @@ window.__terrain = {
   get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
   get ambient(){ return { level: ambient.level, color: ambient.color.slice() }; },
   get pointLights(){ return computePointLights(); },
+  get fields(){ return fields.map(f => ({ id: f.id, name: f.name, rank: f.rank, mode: f.mode, sources: f.sources.map(s => ({ i: s.i, j: s.j, strength: s.strength, range: s.range })) })); },
+  get selectedField(){ return selectedField ? { id: selectedField.id, name: selectedField.name, rank: selectedField.rank, mode: selectedField.mode, sources: selectedField.sources.length } : null; },
+  get fieldData(){ return fieldData; },
+  fieldPotential,
+  fieldGradient,
+  fieldHessian,
+  fieldMagnitude,
+  fieldTintColour,
+  refreshFieldData,
+  addField,
+  removeField,
+  setSelectedField,
+  addSource,
+  removeSource,
   toHex,
   get dayCycle(){ return dayCycle; },
   get dayLengthMs(){ return dayLengthMs; },
@@ -2503,8 +3088,11 @@ resize();
 makeDemo();
 resetView();
 loadObjects();
+loadFields();
+refreshFieldData();
 setTool('cube');
 updateLightSelect();
+updateFieldsDialog();
 requestAnimationFrame(frame);
 
 function frame(){
