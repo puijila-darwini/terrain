@@ -239,6 +239,15 @@
       <label>range <span class="val" id="objFieldRangeVal">4</span></label>
       <input type="range" id="objFieldRange" min="0" max="16" step="0.5" value="4" title="distance in tiles the field reaches">
     </div>
+    <div class="row walker-ctl field-source-settings" style="display:none">
+      <label>falloff <span class="val" id="objFieldFalloffVal">inverse</span></label>
+      <select id="objFieldFalloff" title="how the potential falls off with distance">
+        <option value="constant">constant</option>
+        <option value="linear">linear</option>
+        <option value="inverse" selected>inverse</option>
+        <option value="inverse-square">inverse square</option>
+      </select>
+    </div>
   </div>
   <div class="btnrow">
     <button id="objMove" type="button">move</button>
@@ -524,11 +533,27 @@ function computePointLights(){
 }
 
 // ---------- fields ----------
+// The potential of one source at distance d (in tiles) from its centre.
+// The falloff decides how it decays with distance; every falloff is cut off
+// at the range (d < range), so the field never extends past it:
+//   constant       — flat at strength out to the range
+//   linear         — strength * (1 - d/range) (the original triangle)
+//   inverse        — strength * (0.5 / d)^1
+//   inverse-square — strength * (0.5 / d)^2
+// The power-law falloffs are normalised so the potential equals the
+// strength at the source's own tile (d = 0, clamped to 0.5).
+function sourcePotential(strength, range, falloff, d){
+  if (falloff === 'constant') return strength;
+  if (falloff === 'linear') return strength * (1 - d / range);
+  const de = Math.max(d, 0.5);
+  return falloff === 'inverse' ? strength * (0.5 / de)
+    : strength * Math.pow(0.5 / de, 2); // inverse-square (default)
+}
 // Scalar potential of a field at every tile centre (i + 0.5, j + 0.5): the
 // static superposition of every object coupled to the field as a
 // source/sink. An object's source sits at the centre of its footprint
 // (o.i + o.size/2, o.j + o.size/2) — the same point its point light uses —
-// and contributes strength * (1 - d / range) while inside its range (d is
+// and contributes its falloff-shaped potential while inside its range (d is
 // the distance in tiles, signed strength so sinks subtract). Moving an
 // object moves its source with it; erasing it removes it. Returns a
 // Float32Array of length N * N (index j * N + i).
@@ -537,7 +562,7 @@ function fieldPotential(field){
   for (const o of objects){
     const fs = o.fieldSource;
     if (!fs || fs.fieldId !== field.id || fs.range <= 0) continue;
-    const strength = fs.strength, range = fs.range;
+    const strength = fs.strength, range = fs.range, falloff = fs.falloff;
     const si = o.i + o.size / 2, sj = o.j + o.size / 2;
     for (let j = 0; j < N; j++){
       const dy = j + 0.5 - sj;
@@ -545,7 +570,7 @@ function fieldPotential(field){
       for (let i = 0; i < N; i++){
         const dx = i + 0.5 - si;
         const d = Math.sqrt(dx * dx + dy * dy);
-        if (d < range) phi[row + i] += strength * (1 - d / range);
+        if (d < range) phi[row + i] += sourcePotential(strength, range, falloff, d);
       }
     }
   }
@@ -1708,6 +1733,16 @@ document.getElementById('objFieldRange').addEventListener('input', () => {
     dirty = true;
   }
 });
+document.getElementById('objFieldFalloff').addEventListener('change', () => {
+  const o = selectedObject;
+  if (o && o.fieldSource && o.fieldSource.fieldId){
+    o.fieldSource.falloff = document.getElementById('objFieldFalloff').value;
+    document.getElementById('objFieldFalloffVal').textContent = o.fieldSource.falloff;
+    saveObjects();
+    refreshFieldData();
+    dirty = true;
+  }
+});
 
 function setResolution(n){
   N = clamp(n, 32, 256);
@@ -1954,6 +1989,8 @@ function updateDialog(){
     document.getElementById('objFieldStrengthVal').textContent = fs.strength.toFixed(2);
     document.getElementById('objFieldRange').value = String(fs.range);
     document.getElementById('objFieldRangeVal').textContent = String(fs.range);
+    document.getElementById('objFieldFalloff').value = fs.falloff;
+    document.getElementById('objFieldFalloffVal').textContent = fs.falloff;
   }
 }
 
@@ -2409,15 +2446,18 @@ function ensureLightDefaults(o){
   if (typeof o.light.range !== 'number') o.light.range = 4;
 }
 // Every plop-able object can carry a field source (which field it feeds,
-// signed strength, range). Older saves have no fieldSource; a default (not
-// coupled to any field) keeps existing objects unchanged.
+// signed strength, range, falloff). Older saves have no fieldSource; a
+// default (not coupled to any field) keeps existing objects unchanged.
+// The default falloff is inverse — the original linear triangle is kept as
+// an option for older saves' look.
 function ensureFieldSourceDefaults(o){
   if (!o.fieldSource){
-    o.fieldSource = { fieldId: null, strength: 1, range: 4 };
+    o.fieldSource = { fieldId: null, strength: 1, range: 4, falloff: 'inverse' };
     return;
   }
   if (typeof o.fieldSource.strength !== 'number') o.fieldSource.strength = 1;
   if (typeof o.fieldSource.range !== 'number') o.fieldSource.range = 4;
+  if (!['constant', 'linear', 'inverse', 'inverse-square'].includes(o.fieldSource.falloff)) o.fieldSource.falloff = 'inverse';
 }
 
 // is tile (i, j) submerged at the current water datum? (average of the four
@@ -3022,6 +3062,7 @@ window.__terrain = {
   get selectedField(){ return selectedField ? { id: selectedField.id, name: selectedField.name, rank: selectedField.rank, mode: selectedField.mode } : null; },
   get fieldData(){ return fieldData; },
   fieldPotential,
+  sourcePotential,
   fieldGradient,
   fieldHessian,
   fieldMagnitude,

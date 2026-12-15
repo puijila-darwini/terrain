@@ -75,9 +75,10 @@ with the object.
 **Field sources**: each plop-able object (cube, marker, walker) can be coupled
 to a field as a signed source or sink — pick the field in the object dialog
 (— none — or the field list), then set the strength (−2 to 2, positive =
-source, negative = sink) and the range (0 to 16 tiles) in the rows that appear
-while it is coupled. The source position is the object's footprint centre, so
-the source moves with the object and is removed when the object is erased; the
+source, negative = sink), the range (0 to 16 tiles) and the falloff
+(constant / linear / inverse / inverse square) in the rows that appear while
+it is coupled. The source position is the object's footprint centre, so the
+source moves with the object and is removed when the object is erased; the
 fields dialog decides what a field does, never where its sources are. The
 coupling persists with the object.
 
@@ -87,12 +88,19 @@ A field is a per-cell tensor built from signed **sources** and **sinks**
 (modeling flow / aura / air / mana). Each field has a rank:
 
 - **rank 0 — scalar (potential)**: every cell gets the superposition of its
-  sources' contributions, `Σ strength × (1 − d/range)` with a strict
-  `d < range` cutoff (d = Euclidean distance in tiles from the source centre,
-  linear falloff). Positive strength is a source, negative is a sink. Rendered
-  as a per-cell tint over the band colour: warm (`[0.95, 0.35, 0.35]`) for
-  positive values, cool (`[0.3, 0.45, 0.95]`) for negative, strength scaled
-  by the field's maximum absolute value.
+  sources' contributions, each `strength` shaped by the source's falloff and
+  cut off at the strict `d < range` bound (d = Euclidean distance in tiles
+  from the source centre):
+  - `constant` — flat at `strength` out to the range
+  - `linear` — `strength × (1 − d/range)` (the original triangle)
+  - `inverse` — `strength × (0.5 / d)`, normalised to `strength` at the
+    source's own tile (d clamped to 0.5)
+  - `inverse-square` — `strength × (0.5 / d)²`, the same normalisation
+  - `inverse` is the default (the linear triangle is kept for the old look).
+  Positive strength is a source, negative is a sink. Rendered as a per-cell
+  tint over the band colour: warm (`[0.95, 0.35, 0.35]`) for positive values,
+  cool (`[0.3, 0.45, 0.95]`) for negative, strength scaled by the field's
+  maximum absolute value.
 - **rank 1 — vector (gradient)**: the central-difference gradient of the
   potential. Rendered as arrows (the gradient projected to the same isometric
   transform as the terrain, length auto-scaled so the strongest arrow is 14
@@ -665,23 +673,26 @@ tile brighter than farther), lights a tile within range, and leaves a tile
 outside the range unlit (its render is unchanged). It also asserts no
 unexpected page/console errors.
 
-`fields-e2e.js` verifies the field primitive: the rank-0 potential (superposition,
-linear falloff `strength × (1 − d/range)`, strict `d < range` cutoff,
-symmetry, signed sources, superposition of source + sink); the rank-1 gradient
-(central differences, magnitude at the source, `magMax`); the rank-2 Hessian
-(matching independent central-difference values, and the −0.5 cusp at the
-source where the potential peaks); the rank-0 tint by pixel (warm source tile,
-cool sink tile, falloff with distance, out-of-range tiles untouched); the rank-1
-arrows (white overlay pixels appear in arrows mode, and contours are drawn as
-straw pixels after switching the dialog's mode select to *contours*); the
-rank-2 squares (white overlay pixels in squares mode); the object coupling
-(the fields dialog has no source controls — the object dialog's field-source
-select/strength/range write to the object, the block is hidden for trees,
-deselecting uncouples, removing a field decouples); a real move drags the
-source with the object and an erase removes it; and persistence across a
-reload (fields, the object's fieldSource and the selected field restored — a
-legacy save with phantom sources loads with the sources dropped). It also
-asserts no unexpected page/console errors.
+`fields-e2e.js` verifies the field primitive: the rank-0 potential
+(superposition, strict `d < range` cutoff, symmetry, signed sources,
+superposition of source + sink, and every falloff — inverse (the default,
+`0.5/d` normalised to the strength at the source tile), linear, constant,
+inverse-square — each driven through the real object-dialog select); the
+rank-1 gradient (central differences, magnitude at the source, `magMax`);
+the rank-2 Hessian (matching independent central-difference values, and the
+cusp at the source where the potential peaks); the rank-0 tint by pixel
+(warm source tile, cool sink tile, falloff with distance, out-of-range tiles
+untouched); the rank-1 arrows (white overlay pixels appear in arrows mode,
+and contours are drawn as straw pixels after switching the dialog's mode
+select to *contours*); the rank-2 squares (white overlay pixels in squares
+mode); the object coupling (the fields dialog has no source controls — the
+object dialog's field-source select/strength/range/falloff write to the
+object, the block is hidden for trees, deselecting uncouples, removing a
+field decouples); a real move drags the source with the object and an erase
+removes it; and persistence across a reload (fields, the object's fieldSource
+including its falloff and the selected field restored — a legacy save with
+phantom sources loads with the sources dropped). It also asserts no unexpected
+page/console errors.
 
 ## Test hooks
 
@@ -703,7 +714,8 @@ asserts no unexpected page/console errors.
 `setSeasonAlt`, `setSeasonAz`, `setDayLength`, `setDayPhase`, `toggleDayCycle`,
 `sunPosition`, `lightDir`, `shade`, `pointLights`, `toHex`, `timeOfDay`,
 `formatDayTime`, `fields`, `selectedField`, `fieldData`, `fieldPotential`,
-`fieldGradient`, `fieldHessian`, `fieldMagnitude`, `fieldTintColour`,
+`sourcePotential`, `fieldGradient`, `fieldHessian`, `fieldMagnitude`,
+`fieldTintColour`,
 `refreshFieldData`, `addField`, `removeField`, `setSelectedField`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
