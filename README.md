@@ -72,6 +72,15 @@ directional lights. It lights land and bathymetric water, but not the flat
 water surface (which stays one colour). Lights are off by default and persist
 with the object.
 
+**Field sources**: each plop-able object (cube, marker, walker) can be coupled
+to a field as a signed source or sink — pick the field in the object dialog
+(— none — or the field list), then set the strength (−2 to 2, positive =
+source, negative = sink) and the range (0 to 16 tiles) in the rows that appear
+while it is coupled. The source position is the object's footprint centre, so
+the source moves with the object and is removed when the object is erased; the
+fields dialog decides what a field does, never where its sources are. The
+coupling persists with the object.
+
 ## Fields
 
 A field is a per-cell tensor built from signed **sources** and **sinks**
@@ -96,10 +105,11 @@ A field is a per-cell tensor built from signed **sources** and **sinks**
 One set of sources feeds all three ranks. The field overlay is drawn after
 the terrain fill and before objects; the default render (no field selected)
 is unchanged. The **fields** dialog (opened from the bottom menu bar) lists
-the fields, sets the rank and the render mode, and edits each source
-(strength −2 to 2, range 0 to 16, tile coordinates). Fields and the
-selected field persist in `localStorage` (`terrain-fields-v1`) and are
-restored on load.
+the fields and sets the rank and the render mode — it does not hold the
+sources: each plop-able object carries its own source (see
+[Objects](#objects)), so a field's sources are exactly the objects coupled to
+it. Fields and the selected field persist in `localStorage`
+(`terrain-fields-v1`) and are restored on load.
 
 ## Terrain manipulation
 
@@ -390,9 +400,9 @@ dialog:
   (invisible), and the **water opacity** slider, 0 (bathymetry visible:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
   surface over all water; the default).
-- **fields** — the fields panel (see [Fields](#fields)): the field list, the
-  rank and render-mode selects, and the source editor (strength, range, tile
-  coordinates).
+- **fields** — the fields panel (see [Fields](#fields)): the field list and
+  the rank and render-mode selects. Sources are attached to objects (see
+  [Objects](#objects)), not edited here.
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -478,7 +488,7 @@ node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
-node fields-e2e.js        # 49/49 assertions; exit 0 on pass
+node fields-e2e.js        # 68/68 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -664,10 +674,13 @@ source where the potential peaks); the rank-0 tint by pixel (warm source tile,
 cool sink tile, falloff with distance, out-of-range tiles untouched); the rank-1
 arrows (white overlay pixels appear in arrows mode, and contours are drawn as
 straw pixels after switching the dialog's mode select to *contours*); the
-rank-2 squares (white overlay pixels in squares mode); the dialog wiring (add/
-remove fields, add/remove sources, strength/range/I inputs, rank change and its
-default mode, mode select visibility); and persistence across a reload (fields,
-sources and the selected field restored from `terrain-fields-v1`). It also
+rank-2 squares (white overlay pixels in squares mode); the object coupling
+(the fields dialog has no source controls — the object dialog's field-source
+select/strength/range write to the object, the block is hidden for trees,
+deselecting uncouples, removing a field decouples); a real move drags the
+source with the object and an erase removes it; and persistence across a
+reload (fields, the object's fieldSource and the selected field restored — a
+legacy save with phantom sources loads with the sources dropped). It also
 asserts no unexpected page/console errors.
 
 ## Test hooks
@@ -691,8 +704,7 @@ asserts no unexpected page/console errors.
 `sunPosition`, `lightDir`, `shade`, `pointLights`, `toHex`, `timeOfDay`,
 `formatDayTime`, `fields`, `selectedField`, `fieldData`, `fieldPotential`,
 `fieldGradient`, `fieldHessian`, `fieldMagnitude`, `fieldTintColour`,
-`refreshFieldData`, `addField`, `removeField`, `setSelectedField`, `addSource`,
-`removeSource`, `state` for
+`refreshFieldData`, `addField`, `removeField`, `setSelectedField`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
 `lightDir(azimuth, altitude)` returns the unit direction toward a light;

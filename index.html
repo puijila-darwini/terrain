@@ -115,6 +115,7 @@
   #timeDialog .btnrow{display:flex;gap:6px;margin-top:10px}
   #timeDialog .btnrow button{flex:1}
   #timeDialog .note{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4}
+  #fieldsDialog .note{font-size:10px;color:var(--muted);margin-top:8px;line-height:1.4}
   #timeDialog input[type=range]:disabled{opacity:0.4;cursor:default}
   #lightDialog{top:160px;right:14px;left:auto;bottom:auto}
   #lightDialog .row{margin-top:8px}
@@ -221,6 +222,22 @@
     <div class="row walker-ctl light-settings">
       <label>range <span class="val" id="objLightRangeVal">4</span></label>
       <input type="range" id="objLightRange" min="0" max="8" step="0.5" value="4" title="distance in tiles the light reaches">
+    </div>
+  </div>
+  <div id="fieldSourceProps" style="display:none">
+    <div class="row walker-ctl">
+      <label>field source</label>
+      <select id="objFieldSource">
+        <option value="">— none —</option>
+      </select>
+    </div>
+    <div class="row walker-ctl field-source-settings" style="display:none">
+      <label>strength <span class="val" id="objFieldStrengthVal">1.00</span></label>
+      <input type="range" id="objFieldStrength" min="-2" max="2" step="0.05" value="1" title="positive = source, negative = sink">
+    </div>
+    <div class="row walker-ctl field-source-settings" style="display:none">
+      <label>range <span class="val" id="objFieldRangeVal">4</span></label>
+      <input type="range" id="objFieldRange" min="0" max="16" step="0.5" value="4" title="distance in tiles the field reaches">
     </div>
   </div>
   <div class="btnrow">
@@ -423,29 +440,7 @@
       <option value="contours">level sets</option>
     </select>
   </div>
-  <div class="row">
-    <label>source</label>
-    <div class="light-sources">
-      <select id="sourceSelect"></select>
-      <button id="sourceAddBtn" type="button" title="add a source / sink">+</button>
-      <button id="sourceRemoveBtn" type="button" title="remove the selected source">−</button>
-    </div>
-  </div>
-  <div class="row">
-    <label>strength <span class="val" id="sourceStrengthVal">1.00</span></label>
-    <input type="range" id="sourceStrength" min="-2" max="2" step="0.05" value="1" title="positive = source, negative = sink">
-  </div>
-  <div class="row">
-    <label>range <span class="val" id="sourceRangeVal">4</span></label>
-    <input type="range" id="sourceRange" min="0" max="16" step="0.5" value="4" title="distance in tiles the source reaches">
-  </div>
-  <div class="row">
-    <label>position</label>
-    <div class="target-inputs">
-      <span>X <input type="number" id="sourceI" min="0" step="1"></span>
-      <span>Y <input type="number" id="sourceJ" min="0" step="1"></span>
-    </div>
-  </div>
+  <div class="note">sources/sinks come from plop-able objects — select one in the object dialog and couple it to this field; the object's position is the source position, and moving or erasing the object moves or removes the source</div>
 </div>
 
 <div id="dialogBar">
@@ -530,21 +525,27 @@ function computePointLights(){
 
 // ---------- fields ----------
 // Scalar potential of a field at every tile centre (i + 0.5, j + 0.5): the
-// static superposition of its sources/sinks, each contributing
-// strength * (1 - d / range) while inside its range (d is the distance in
-// tiles, signed strength so sinks subtract). Returns a Float32Array of
-// length N * N (index j * N + i).
+// static superposition of every object coupled to the field as a
+// source/sink. An object's source sits at the centre of its footprint
+// (o.i + o.size/2, o.j + o.size/2) — the same point its point light uses —
+// and contributes strength * (1 - d / range) while inside its range (d is
+// the distance in tiles, signed strength so sinks subtract). Moving an
+// object moves its source with it; erasing it removes it. Returns a
+// Float32Array of length N * N (index j * N + i).
 function fieldPotential(field){
   const phi = new Float32Array(N * N);
-  for (const s of field.sources){
-    const si = s.i + 0.5, sj = s.j + 0.5;
+  for (const o of objects){
+    const fs = o.fieldSource;
+    if (!fs || fs.fieldId !== field.id || fs.range <= 0) continue;
+    const strength = fs.strength, range = fs.range;
+    const si = o.i + o.size / 2, sj = o.j + o.size / 2;
     for (let j = 0; j < N; j++){
       const dy = j + 0.5 - sj;
       const row = j * N;
       for (let i = 0; i < N; i++){
         const dx = i + 0.5 - si;
         const d = Math.sqrt(dx * dx + dy * dy);
-        if (d < s.range) phi[row + i] += s.strength * (1 - d / s.range);
+        if (d < range) phi[row + i] += strength * (1 - d / range);
       }
     }
   }
@@ -652,9 +653,8 @@ const UNDO_MAX = 20;
 //   rank 1: its gradient (vector — arrows, or level sets of the potential)
 //   rank 2: its Hessian (2x2 tensor — the unit square under the linear
 //           map, or level sets of the potential)
-let fields = [];           // [{ id, name, rank, mode, sources: [{ i, j, strength, range }] }]
+let fields = [];           // [{ id, name, rank, mode }] — sources live on the objects that feed the field
 let selectedField = null;  // the field currently displayed (one at a time)
-let selectedSourceIndex = 0; // index into the selected field's sources (the one being edited)
 let fieldData = null;      // { field, phi, grad, hess, magMax } for the selected field, or null
 const FIELDS_STORE_KEY = 'terrain-fields-v1';
 
@@ -1676,6 +1676,38 @@ document.getElementById('objLightRange').addEventListener('input', () => {
     dirty = true;
   }
 });
+// field-source controls: the object's position is the source position, so
+// coupling/uncoupling and the strength/range write to the object's fieldSource
+document.getElementById('objFieldSource').addEventListener('change', () => {
+  const o = selectedObject;
+  if (!o || !o.fieldSource) return;
+  o.fieldSource.fieldId = document.getElementById('objFieldSource').value || null;
+  document.querySelectorAll('#fieldSourceProps .field-source-settings').forEach(el =>
+    el.style.display = o.fieldSource.fieldId ? 'block' : 'none');
+  saveObjects();
+  refreshFieldData();
+  dirty = true;
+});
+document.getElementById('objFieldStrength').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.fieldSource && o.fieldSource.fieldId){
+    o.fieldSource.strength = clamp(+document.getElementById('objFieldStrength').value, -2, 2);
+    document.getElementById('objFieldStrengthVal').textContent = o.fieldSource.strength.toFixed(2);
+    saveObjects();
+    refreshFieldData();
+    dirty = true;
+  }
+});
+document.getElementById('objFieldRange').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.fieldSource && o.fieldSource.fieldId){
+    o.fieldSource.range = clamp(+document.getElementById('objFieldRange').value, 0, 16);
+    document.getElementById('objFieldRangeVal').textContent = String(o.fieldSource.range);
+    saveObjects();
+    refreshFieldData();
+    dirty = true;
+  }
+});
 
 function setResolution(n){
   N = clamp(n, 32, 256);
@@ -1724,14 +1756,18 @@ function loadObjects(){
       .filter(o =>
         o && typeof o.i === 'number' && typeof o.j === 'number' &&
         ['tree', 'cube', 'marker', 'walker'].includes(o.type))
-      // v1 entries have no size; default to 1 so old objects load unchanged
-      .map(o => ({ i: o.i, j: o.j, type: o.type, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
+      // v1 entries have no size; default to 1 so old objects load unchanged.
+      // the full record is kept (light, fieldSource, walker props) so object
+      // settings survive a reload; the ensure*Defaults passes below fill in
+      // what old saves lack
+      .map(o => ({ ...o, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
       : [];
     // give every object its light defaults (older saves may predate them)
     // and keep walkers live: a first step time on load plus default
     // locomotion properties
     for (const o of objects){
       ensureLightDefaults(o);
+      ensureFieldSourceDefaults(o);
       if (o.type === 'walker'){
         ensureWalkerDefaults(o);
         o.next = simTime + baseStepInterval(o);
@@ -1765,6 +1801,7 @@ function placeObject(i, j, type, size){
     else objects.push({ i: i0, j: j0, type, size });
     const o = k >= 0 ? objects[k] : objects[objects.length - 1];
     ensureLightDefaults(o); // a fresh (or re-typed) object gets its light defaults
+    ensureFieldSourceDefaults(o); // ... and its field-source defaults
     if (type === 'walker'){
       // a freshly placed (or re-typed) walker gets its own wander clock
       ensureWalkerDefaults(o); // re-typed objects may lack them
@@ -1774,6 +1811,7 @@ function placeObject(i, j, type, size){
   // if the selected object was erased, drop the selection
   if (selectedObject && !objects.includes(selectedObject)) deselect();
   saveObjects();
+  refreshFieldData(); // a placed/erased/re-typed object may feed a field
   dirty = true;
   updateStatus();
   updateTileDialog();
@@ -1794,6 +1832,7 @@ function moveObjectToCursor(x, y){
   if (i0 !== o.i || j0 !== o.j){
     o.i = i0; o.j = j0;
     dirty = true;
+    refreshFieldData(); // the object's field source (if any) moves with it
     if (selectedObject === o) updateDialog();
   }
 }
@@ -1816,6 +1855,7 @@ function cancelMove(){
   if (o && moveFrom){
     o.i = moveFrom.i; o.j = moveFrom.j;
     dirty = true;
+    refreshFieldData(); // restore the field source's position
   }
   saveObjects();
   updateStatus();
@@ -1890,6 +1930,31 @@ function updateDialog(){
     document.getElementById('objLightRange').value = o.light.range;
     document.getElementById('objLightRangeVal').textContent = o.light.range;
   }
+  // field-source block: every plop-able object can be a source/sink of a
+  // field (the object's position is the source position, so it moves with
+  // the object); the tree is not plop-able so it never gets one
+  const fieldSourceProps = document.getElementById('fieldSourceProps');
+  fieldSourceProps.style.display = plopType ? 'block' : 'none';
+  if (plopType){
+    ensureFieldSourceDefaults(o);
+    const fs = o.fieldSource;
+    const sel = document.getElementById('objFieldSource');
+    sel.innerHTML = '<option value="">— none —</option>';
+    for (const f of fields){
+      const opt = document.createElement('option');
+      opt.value = f.id;
+      opt.textContent = f.name;
+      sel.appendChild(opt);
+    }
+    sel.value = fs.fieldId || '';
+    const on = !!fs.fieldId;
+    document.querySelectorAll('#fieldSourceProps .field-source-settings').forEach(el =>
+      el.style.display = on ? 'block' : 'none');
+    document.getElementById('objFieldStrength').value = String(fs.strength);
+    document.getElementById('objFieldStrengthVal').textContent = fs.strength.toFixed(2);
+    document.getElementById('objFieldRange').value = String(fs.range);
+    document.getElementById('objFieldRangeVal').textContent = String(fs.range);
+  }
 }
 
 function selectObject(o){
@@ -1936,37 +2001,31 @@ function loadFields(){
     const parsed = JSON.parse(raw);
     const arr = Array.isArray(parsed.fields) ? parsed.fields : [];
     fields = arr
-      .filter(f => f && typeof f.rank === 'number' && [0, 1, 2].includes(f.rank) && Array.isArray(f.sources))
+      .filter(f => f && typeof f.rank === 'number' && [0, 1, 2].includes(f.rank))
       .map(f => ({
         id: f.id,
         name: (typeof f.name === 'string' && f.name) ? f.name : 'field',
         rank: f.rank,
+        // a mode that does not fit the rank falls back to the rank default
         mode: ['arrows', 'squares', 'contours'].includes(f.mode) ? f.mode
           : (f.rank === 1 ? 'arrows' : f.rank === 2 ? 'squares' : 'arrows'),
-        sources: f.sources
-          .filter(s => s && typeof s.i === 'number' && typeof s.j === 'number' &&
-            typeof s.strength === 'number' && typeof s.range === 'number')
-          .map(s => ({ i: s.i, j: s.j, strength: s.strength, range: s.range })),
+        // sources/sinks no longer live on the field — they are the
+        // fieldSource of the objects that feed it (older saves carried
+        // phantom sources here; they are dropped on load)
       }));
     selectedField = (parsed && typeof parsed.selected === 'string') ? fields.find(f => f.id === parsed.selected) : null;
-    selectedSourceIndex = 0;
   } catch (e) { fields = []; selectedField = null; }
 }
 
-function addField(name, rank, source){
+function addField(name, rank){
   const f = {
     id: 'f' + Date.now().toString(36),
     name: (name && name.length) ? name : 'field ' + (fields.length + 1),
     rank: [1, 2].includes(rank) ? rank : 0,
     mode: rank === 2 ? 'squares' : 'arrows',
-    sources: [],
   };
-  if (source && typeof source.i === 'number'){
-    f.sources.push({ i: source.i, j: source.j, strength: source.strength, range: source.range });
-  }
   fields.push(f);
   selectedField = f; // a fresh field is displayed
-  selectedSourceIndex = 0;
   refreshFieldData();
   saveFields();
   dirty = true;
@@ -1977,42 +2036,22 @@ function addField(name, rank, source){
 function removeField(id){
   fields = fields.filter(f => f.id !== id);
   if (selectedField && selectedField.id === id) selectedField = null;
+  // objects coupled to the removed field lose their coupling (the source
+  // is the object itself, so it simply stops feeding the field)
+  for (const o of objects){
+    if (o.fieldSource && o.fieldSource.fieldId === id) o.fieldSource.fieldId = null;
+  }
   refreshFieldData();
   saveFields();
+  saveObjects();
   dirty = true;
   updateFieldsDialog();
+  if (selectedObject) updateDialog();
 }
 
 function setSelectedField(id){
   selectedField = id ? (fields.find(f => f.id === id) || null) : null;
-  selectedSourceIndex = 0;
   refreshFieldData();
-  dirty = true;
-  updateFieldsDialog();
-}
-
-function addSource(i, j, strength, range){
-  if (!selectedField) return null;
-  const s = {
-    i: (typeof i === 'number') ? clamp(Math.floor(i), 0, N - 1) : Math.floor(N / 2),
-    j: (typeof j === 'number') ? clamp(Math.floor(j), 0, N - 1) : Math.floor(N / 2),
-    strength: (typeof strength === 'number') ? strength : 1,
-    range: (typeof range === 'number') ? range : 4,
-  };
-  selectedField.sources.push(s);
-  selectedSourceIndex = selectedField.sources.length - 1;
-  refreshFieldData();
-  saveFields();
-  dirty = true;
-  updateFieldsDialog();
-  return s;
-}
-
-function removeSource(index){
-  if (!selectedField) return;
-  selectedField.sources.splice(index, 1);
-  refreshFieldData();
-  saveFields();
   dirty = true;
   updateFieldsDialog();
 }
@@ -2041,29 +2080,6 @@ function updateFieldsDialog(){
   } else {
     modeSel.style.display = 'none';
     document.getElementById('fieldModeVal').textContent = '';
-  }
-  const srcSel = document.getElementById('sourceSelect');
-  srcSel.innerHTML = '';
-  const srcs = selectedField ? selectedField.sources : [];
-  srcs.forEach((s, k) => {
-    const opt = document.createElement('option');
-    opt.value = String(k);
-    opt.textContent = `source ${k + 1} (${s.i}, ${s.j}, ${s.strength >= 0 ? '+' : ''}${s.strength.toFixed(2)})`;
-    srcSel.appendChild(opt);
-  });
-  selectedSourceIndex = clamp(selectedSourceIndex, 0, srcs.length - 1);
-  srcSel.value = srcs.length ? String(selectedSourceIndex) : '';
-  const s = srcs[selectedSourceIndex];
-  if (s){
-    document.getElementById('sourceStrength').value = String(s.strength);
-    document.getElementById('sourceStrengthVal').textContent = s.strength.toFixed(2);
-    document.getElementById('sourceRange').value = String(s.range);
-    document.getElementById('sourceRangeVal').textContent = String(s.range);
-    document.getElementById('sourceI').value = String(s.i);
-    document.getElementById('sourceJ').value = String(s.j);
-  } else {
-    document.getElementById('sourceStrengthVal').textContent = '';
-    document.getElementById('sourceRangeVal').textContent = '';
   }
 }
 
@@ -2094,62 +2110,6 @@ document.getElementById('fieldMode').addEventListener('change', () => {
   dirty = true;
   updateFieldsDialog();
 });
-document.getElementById('sourceAddBtn').addEventListener('click', () => addSource());
-document.getElementById('sourceRemoveBtn').addEventListener('click', () => removeSource(selectedSourceIndex));
-document.getElementById('sourceSelect').addEventListener('change', () => {
-  if (!selectedField) return;
-  const v = +document.getElementById('sourceSelect').value;
-  if (!Number.isFinite(v)) return;
-  selectedSourceIndex = v;
-  refreshFieldData();
-  dirty = true;
-  updateFieldsDialog();
-});
-document.getElementById('sourceStrength').addEventListener('input', () => {
-  if (!selectedField) return;
-  const s = selectedField.sources[selectedSourceIndex];
-  if (!s) return;
-  s.strength = clamp(+document.getElementById('sourceStrength').value, -2, 2);
-  document.getElementById('sourceStrengthVal').textContent = s.strength.toFixed(2);
-  refreshFieldData();
-  saveFields();
-  dirty = true;
-});
-document.getElementById('sourceRange').addEventListener('input', () => {
-  if (!selectedField) return;
-  const s = selectedField.sources[selectedSourceIndex];
-  if (!s) return;
-  s.range = clamp(+document.getElementById('sourceRange').value, 0, 16);
-  document.getElementById('sourceRangeVal').textContent = String(s.range);
-  refreshFieldData();
-  saveFields();
-  dirty = true;
-});
-document.getElementById('sourceI').addEventListener('input', () => {
-  if (!selectedField) return;
-  const s = selectedField.sources[selectedSourceIndex];
-  if (!s) return;
-  const el = document.getElementById('sourceI');
-  const v = el.value === '' ? s.i : Math.floor(+el.value);
-  s.i = clamp(v, 0, N - 1);
-  el.value = s.i;
-  refreshFieldData();
-  saveFields();
-  dirty = true;
-});
-document.getElementById('sourceJ').addEventListener('input', () => {
-  if (!selectedField) return;
-  const s = selectedField.sources[selectedSourceIndex];
-  if (!s) return;
-  const el = document.getElementById('sourceJ');
-  const v = el.value === '' ? s.j : Math.floor(+el.value);
-  s.j = clamp(v, 0, N - 1);
-  el.value = s.j;
-  refreshFieldData();
-  saveFields();
-  dirty = true;
-});
-
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
   document.getElementById(id).style.display = visible ? 'block' : 'none';
@@ -2412,6 +2372,7 @@ function stepWalkers(now){
   if (moved){
     dirty = true;
     saveObjects();
+    refreshFieldData(); // a walker's field source (if any) moved with it
     // keep the dialog in sync if the selected object is a moving walker
     if (selectedObject && selectedObject.type === 'walker') updateDialog();
     // keep the tile dialog in sync if a tile is selected (incoming positions change)
@@ -2446,6 +2407,17 @@ function ensureLightDefaults(o){
   if (!Array.isArray(o.light.color)) o.light.color = [1, 0.945, 0.839];
   if (typeof o.light.intensity !== 'number') o.light.intensity = 1;
   if (typeof o.light.range !== 'number') o.light.range = 4;
+}
+// Every plop-able object can carry a field source (which field it feeds,
+// signed strength, range). Older saves have no fieldSource; a default (not
+// coupled to any field) keeps existing objects unchanged.
+function ensureFieldSourceDefaults(o){
+  if (!o.fieldSource){
+    o.fieldSource = { fieldId: null, strength: 1, range: 4 };
+    return;
+  }
+  if (typeof o.fieldSource.strength !== 'number') o.fieldSource.strength = 1;
+  if (typeof o.fieldSource.range !== 'number') o.fieldSource.range = 4;
 }
 
 // is tile (i, j) submerged at the current water datum? (average of the four
@@ -3046,8 +3018,8 @@ window.__terrain = {
   get lights(){ return lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })); },
   get ambient(){ return { level: ambient.level, color: ambient.color.slice() }; },
   get pointLights(){ return computePointLights(); },
-  get fields(){ return fields.map(f => ({ id: f.id, name: f.name, rank: f.rank, mode: f.mode, sources: f.sources.map(s => ({ i: s.i, j: s.j, strength: s.strength, range: s.range })) })); },
-  get selectedField(){ return selectedField ? { id: selectedField.id, name: selectedField.name, rank: selectedField.rank, mode: selectedField.mode, sources: selectedField.sources.length } : null; },
+  get fields(){ return fields.map(f => ({ id: f.id, name: f.name, rank: f.rank, mode: f.mode })); },
+  get selectedField(){ return selectedField ? { id: selectedField.id, name: selectedField.name, rank: selectedField.rank, mode: selectedField.mode } : null; },
   get fieldData(){ return fieldData; },
   fieldPotential,
   fieldGradient,
@@ -3058,8 +3030,6 @@ window.__terrain = {
   addField,
   removeField,
   setSelectedField,
-  addSource,
-  removeSource,
   toHex,
   get dayCycle(){ return dayCycle; },
   get dayLengthMs(){ return dayLengthMs; },
