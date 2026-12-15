@@ -496,7 +496,7 @@ node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
-node fields-e2e.js        # 68/68 assertions; exit 0 on pass
+node fields-e2e.js        # 74/74 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
