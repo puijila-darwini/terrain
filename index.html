@@ -376,6 +376,22 @@
   </div>
 </div>
 
+<div id="textureDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>texture</h3>
+    <button id="textureClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>type <span class="val" id="textureTypeVal"></span></label>
+    <select id="textureSelect"></select>
+  </div>
+  <div class="tools">
+    <button type="button" data-tool="texture">paint</button>
+    <button type="button" data-tool="texture-clear">clear</button>
+  </div>
+  <div class="note">lasso a region to paint the selected texture; clear removes it from a region</div>
+</div>
+
 <div id="plopDialog" class="objdialog" style="display:none">
   <div class="cardhead">
     <h3>plop</h3>
@@ -453,6 +469,7 @@
   <button id="barLight" type="button" title="show / hide the light dialog">light</button>
   <button id="barRender" type="button" title="show / hide the render dialog">render</button>
   <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
+  <button id="barTexture" type="button" title="show / hide the texture dialog">texture</button>
 </div>
 
 <div id="dropzone"><div class="box">drop an image here</div></div>
@@ -482,6 +499,8 @@ let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in normalised height (0..1); below = wet
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
+let textures = null;    // per-tile texture type id (string) or null, index j * N + i
+let selectedTextureType = null; // the texture type selected for painting
 let waterOpacity = 1;     // water surface opacity (0 = bathymetry visible, 1 = flat single-colour surface)
 // ---------- lighting ----------
 // Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
@@ -944,7 +963,14 @@ function render(){
       ];
       for (const tri of [tri1, tri2]){
         const { above, below } = clipTri(tri);
-        if (above.length >= 3) fillPoly(above, landStr);
+        if (above.length >= 3){
+          fillPoly(above, landStr);
+          const t = textures ? textures[j * N + i] : null;
+          if (t){
+            const tex = textureCanvas(textureTypeById(t), i, j);
+            if (tex) drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex);
+          }
+        }
         if (below.length >= 3) fillPoly(below, waterStr);
       }
 
@@ -1131,6 +1157,203 @@ function drawFieldContours(){
   }
 }
 
+// ---------- texture types ----------
+// A texture type is self-describing. Two kinds:
+//   bitmap — a bitmap drawn over each tile:
+//     { id, name, bitmap } where `bitmap` is a <Canvas> or (i, j) => <Canvas>
+//   wang   — a set of square tiles, each selected by the four edge labels of
+//     the tile it covers. The labels come from the states of the tile and its
+//     neighbours via the type's `edge` rule (symmetric, so the two sides of a
+//     shared edge agree and the texture is seamless):
+//     { id, name, state, edge, tiles }
+//     state: (i, j, avgH) => int   (default: the tile's height band)
+//     edge:  (sA, sB) => int       (label of the boundary between state sA and sB)
+//     tiles: [{ edges: [n, e, s, w], bitmap: <Canvas> }, ...]
+// Textures are optional and per-tile: `textures` holds the type id (string) or
+// null for each tile (index j * N + i).
+const TEXTURE_ALPHA = 0.85; // texture drawn over the shaded fill (1 = fully opaque)
+
+// --- bitmap generators ---
+function makeSpeckle(seed, base){
+  const S = 64;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const x = c.getContext('2d');
+  x.fillStyle = base;
+  x.fillRect(0, 0, S, S);
+  const rand = mulberry32(seed);
+  for (let p = 0; p < 400; p++){
+    const px = rand() * S, py = rand() * S;
+    x.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.11)';
+    x.beginPath();
+    x.arc(px, py, 0.5 + rand() * 1.4, 0, Math.PI * 2);
+    x.fill();
+  }
+  return c;
+}
+// A pool of speckle variants so adjacent tiles don't look identically tiled.
+const SPECKLE_POOL = [
+  makeSpeckle(11, '#3a5f46'),
+  makeSpeckle(23, '#41604c'),
+  makeSpeckle(37, '#37523f'),
+  makeSpeckle(41, '#4a6b54'),
+];
+function makeWangTile(edges, seed){
+  const S = 64, border = 9;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const x = c.getContext('2d');
+  x.fillStyle = '#3a5f46';
+  x.fillRect(0, 0, S, S);
+  const rand = mulberry32(seed);
+  for (let p = 0; p < 260; p++){
+    x.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)';
+    x.fillRect(rand() * S, rand() * S, 1.5, 1.5);
+  }
+  const edgeCol = ['#27402e', '#5d8a5f', '#7fae84']; // edge labels 0 / 1 / 2
+  if (edges[0] != null){ x.fillStyle = edgeCol[edges[0]]; x.fillRect(0, 0, S, border); }       // north
+  if (edges[1] != null){ x.fillStyle = edgeCol[edges[1]]; x.fillRect(S - border, 0, border, S); } // east
+  if (edges[2] != null){ x.fillStyle = edgeCol[edges[2]]; x.fillRect(0, S - border, S, border); } // south
+  if (edges[3] != null){ x.fillStyle = edgeCol[edges[3]]; x.fillRect(0, 0, border, S); }       // west
+  return c;
+}
+// Build the concrete texture type registry. Adding an entry here is all that is
+// needed to make a type available (the dialog select and the renderer pick it up).
+const textureTypes = [
+  {
+    id: 'speckle', name: 'speckle',
+    bitmap: (i, j) => SPECKLE_POOL[(Math.abs(i * 73856093 + j * 19349663) % SPECKLE_POOL.length)],
+  },
+  {
+    id: 'forest', name: 'forest',
+    state: (i, j, avgH) => (avgH < 0.5 ? 0 : 1),
+    edge: (a, b) => (a === b ? (a ? 2 : 0) : 1),
+    tiles: (function(){
+      const tiles = [];
+      for (let n = 0; n < 3; n++)
+        for (let e = 0; e < 3; e++)
+          for (let s = 0; s < 3; s++)
+            for (let w = 0; w < 3; w++)
+              tiles.push({ edges: [n, e, s, w], bitmap: makeWangTile([n, e, s, w], n * 1000003 + e * 1009 + s * 17 + w + 1) });
+      return tiles;
+    })(),
+  },
+];
+// O(1) lookup of a Wang tile's bitmap by its four edge labels.
+function buildWangLookup(tiles){
+  const m = new Map();
+  for (const t of tiles) m.set(t.edges[0] + ',' + t.edges[1] + ',' + t.edges[2] + ',' + t.edges[3], t.bitmap);
+  return m;
+}
+textureTypes.forEach(t => { if (t.tiles) t.tileMap = buildWangLookup(t.tiles); });
+function textureTypeById(id){
+  return textureTypes.find(t => t.id === id) || null;
+}
+// Average height of quad (i, j) (the mean of its four corner vertices).
+function tileAvg(i, j){
+  if (!H) return 0;
+  const Wd = N + 1;
+  return (H[j * Wd + i] + H[j * Wd + i + 1] + H[(j + 1) * Wd + i + 1] + H[(j + 1) * Wd + i]) / 4;
+}
+// Default tile state: the height band (0..B-1).
+function defaultState(i, j, avgH){
+  return Math.min(B - 1, Math.floor(avgH * B));
+}
+// The texture canvas to draw over tile (i, j): the bitmap for bitmap types, or
+// the Wang tile chosen by the tile's four edge labels for Wang types.
+function textureCanvas(type, i, j){
+  if (!type) return null;
+  if (type.bitmap) return typeof type.bitmap === 'function' ? type.bitmap(i, j) : type.bitmap;
+  const state = type.state || defaultState;
+  const edge = type.edge;
+  const s = state(i, j, tileAvg(i, j));
+  const labN = j > 0 ? edge(s, state(i, j - 1, tileAvg(i, j - 1))) : edge(s, s);
+  const labE = i < N - 1 ? edge(s, state(i + 1, j, tileAvg(i + 1, j))) : edge(s, s);
+  const labS = j < N - 1 ? edge(s, state(i, j + 1, tileAvg(i, j + 1))) : edge(s, s);
+  const labW = i > 0 ? edge(s, state(i - 1, j, tileAvg(i - 1, j))) : edge(s, s);
+  return type.tileMap.get(labN + ',' + labE + ',' + labS + ',' + labW);
+}
+// Draw a texture canvas over a polygon (the land part of a quad), mapping the
+// canvas's unit square onto the quad's parallelogram so the texture aligns with
+// the tile grid (adjacent tiles' edges match).
+function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex){
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(poly[0].x, poly[0].y);
+  for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
+  ctx.closePath();
+  ctx.clip();
+  // Map the texture (unit square) onto the quad's parallelogram, keeping the
+  // device-pixel-ratio scale that resize() established.
+  ctx.setTransform(
+    (x10 - x00) * dpr, (y10 - y00) * dpr,
+    (x01 - x00) * dpr, (y01 - y00) * dpr,
+    x00 * dpr, y00 * dpr);
+  ctx.globalAlpha = TEXTURE_ALPHA;
+  ctx.drawImage(tex, 0, 0, 1, 1);
+  ctx.restore();
+}
+// Apply the selected texture type to the lassoed vertices.
+function applyTexture(verts, typeId){
+  if (!verts.length || !typeId || !textures) return;
+  for (const { i, j } of verts){
+    if (i < 0 || i >= N || j < 0 || j >= N) continue;
+    textures[j * N + i] = typeId;
+  }
+  dirty = true;
+  saveTextures();
+}
+// Clear the texture from the lassoed vertices.
+function applyTextureClear(verts){
+  if (!verts.length || !textures) return;
+  for (const { i, j } of verts){
+    if (i < 0 || i >= N || j < 0 || j >= N) continue;
+    textures[j * N + i] = null;
+  }
+  dirty = true;
+  saveTextures();
+}
+// Set the texture on a single tile (used by tests and future tools).
+function setTextureType(i, j, typeId){
+  if (!textures) return;
+  if (i < 0 || i >= N || j < 0 || j >= N) return;
+  textures[j * N + i] = typeId;
+  dirty = true;
+  saveTextures();
+}
+const TEXTURES_STORE_KEY = 'terrain-textures-v1';
+function saveTextures(){
+  try { localStorage.setItem(TEXTURES_STORE_KEY, JSON.stringify(textures)); } catch (e) {}
+}
+function loadTextures(){
+  textures = new Array(N * N).fill(null);
+  try {
+    const raw = localStorage.getItem(TEXTURES_STORE_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)){
+      for (let p = 0; p < textures.length; p++){
+        const v = arr[p];
+        if (v && textureTypeById(v)) textures[p] = v;
+      }
+    }
+  } catch (e) {}
+}
+// Populate the texture type select in the dialog.
+function updateTextureSelect(){
+  const sel = document.getElementById('textureSelect');
+  sel.innerHTML = '';
+  for (const t of textureTypes){
+    const o = document.createElement('option');
+    o.value = t.id;
+    o.textContent = t.name;
+    sel.appendChild(o);
+  }
+  selectedTextureType = sel.value;
+  document.getElementById('textureTypeVal').textContent = sel.value;
+}
+
 // ---------- heightmap ----------
 function normalize(){
   let min = 1, max = 0;
@@ -1157,6 +1380,7 @@ function resample(){
     // Rec. 709 luminosity
     H[p] = (0.2126 * data[p * 4] + 0.7152 * data[p * 4 + 1] + 0.0722 * data[p * 4 + 2]) / 255;
   }
+  textures = new Array(N * N).fill(null);
   normalize();
   dirty = true;
   updateStatus();
@@ -1174,6 +1398,7 @@ function makeDemo(){
   imageSrc = null;
   dims = null;
   label = 'demo terrain';
+  textures = new Array(N * N).fill(null);
   normalize();
   dirty = true;
   updateStatus();
@@ -1275,11 +1500,11 @@ canvas.addEventListener('pointerdown', e => {
     lastX = e.clientX; lastY = e.clientY;
     pinch = null;
     downX = e.clientX; downY = e.clientY;
-    if (isTerrainTool(tool) && e.button === 0 && !moveObject && !moveToSelect){
+    if (isLassoTool(tool) && e.button === 0 && !moveObject && !moveToSelect){
       const pos = gridPos(e.clientX, e.clientY);
-      flattenTarget = heightAtF(pos.i, pos.j);
+      if (isTerrainTool(tool)) flattenTarget = heightAtF(pos.i, pos.j);
       lassoPath = [pos];
-      pushUndo();
+      if (isTerrainTool(tool)) pushUndo();
       dirty = true;
     }
   }
@@ -1369,7 +1594,7 @@ canvas.addEventListener('pointerup', e => {
     return;
   }
   // commit the lasso: apply the active terrain tool over the enclosed region
-  if (isTerrainTool(tool) && e.button === 0 && lasso && lasso.length >= 3){
+  if (isLassoTool(tool) && e.button === 0 && lasso && lasso.length >= 3){
     const verts = lassoVertices(lasso);
     if (verts.length) applyLasso(verts, flattenTarget);
   }
@@ -1405,7 +1630,7 @@ canvas.addEventListener('pointerup', e => {
       }
       return;
     }
-    if (isTerrainTool(tool)) return; // terrain tools are lasso-driven, not click
+    if (isLassoTool(tool)) return; // lasso tools are region-driven, not click
     const k = findObjectAt(t.i, t.j);
     if (k >= 0){
       // clicking an existing object selects it (or erases it with the erase tool)
@@ -1515,6 +1740,12 @@ document.getElementById('barGenerate').addEventListener('click', () => showDialo
 document.getElementById('barEdit').addEventListener('click', () => showDialog('editDialog', !dialogVisible('editDialog')));
 document.getElementById('barPlop').addEventListener('click', () => showDialog('plopDialog', !dialogVisible('plopDialog')));
 document.getElementById('barRender').addEventListener('click', () => showDialog('renderDialog', !dialogVisible('renderDialog')));
+document.getElementById('barTexture').addEventListener('click', () => showDialog('textureDialog', !dialogVisible('textureDialog')));
+document.getElementById('textureClose').addEventListener('click', () => showDialog('textureDialog', false));
+document.getElementById('textureSelect').addEventListener('change', e => {
+  selectedTextureType = e.target.value;
+  document.getElementById('textureTypeVal').textContent = e.target.value;
+});
 updateDialogBar();
 function hexToRgb(hex){
   return [
@@ -2155,6 +2386,7 @@ function updateDialogBar(){
   document.getElementById('barPlop').classList.toggle('open', document.getElementById('plopDialog').style.display === 'block');
   document.getElementById('barRender').classList.toggle('open', document.getElementById('renderDialog').style.display === 'block');
   document.getElementById('barFields').classList.toggle('open', document.getElementById('fieldsDialog').style.display === 'block');
+  document.getElementById('barTexture').classList.toggle('open', document.getElementById('textureDialog').style.display === 'block');
 }
 
 // ---------- movable dialogs: drag by the card head ----------
@@ -2701,6 +2933,8 @@ function gridPos(mx, my){
 // terrain tools that act on the lassoed region (no brush radius)
 const TERRAIN_TOOLS = new Set(['flatten', 'raise', 'lower', 'smooth']);
 function isTerrainTool(t){ return TERRAIN_TOOLS.has(t); }
+const TEXTURE_TOOLS = new Set(['texture', 'texture-clear']);
+function isLassoTool(t){ return TERRAIN_TOOLS.has(t) || TEXTURE_TOOLS.has(t); }
 
 // ray-cast point-in-polygon: is grid vertex (i, j) inside the closed lasso
 // polygon? Boundary vertices resolve to outside (deterministic): a vertex that
@@ -2757,6 +2991,14 @@ function lassoVertices(lasso){
 // so every vertex reads its pre-smooth neighbours.
 function applyLasso(verts, target){
   if (!verts.length) return;
+  if (tool === 'texture'){
+    applyTexture(verts, selectedTextureType);
+    return;
+  }
+  if (tool === 'texture-clear'){
+    applyTextureClear(verts);
+    return;
+  }
   const Wd = N + 1;
   if (tool === 'smooth'){
     const snap = H.slice();
@@ -2994,6 +3236,19 @@ window.__terrain = {
   pointInPolygon,
   lassoVertices,
   applyLasso,
+  textureTypes,
+  textureCanvas,
+  tileAvg,
+  defaultState,
+  textureTypeById,
+  applyTexture,
+  applyTextureClear,
+  setTextureType,
+  saveTextures,
+  loadTextures,
+  updateTextureSelect,
+  get textures(){ return textures; },
+  get selectedTextureType(){ return selectedTextureType; },
   setObjSize,
   pushUndo,
   undo,
@@ -3073,6 +3328,8 @@ makeDemo();
 resetView();
 loadObjects();
 loadFields();
+loadTextures();
+updateTextureSelect();
 refreshFieldData();
 setTool('cube');
 updateLightSelect();

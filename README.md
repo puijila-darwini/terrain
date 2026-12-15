@@ -20,6 +20,8 @@ Image pipeline:
   (submerged bands take a depth-graded blue), boundary stroked straw
 - lighting: per-quad normals × a superposition of the ambient and every light
   (see **Lighting**)
+- optional per-tile bitmap textures drawn over the shaded fill (see
+  **Textures**)
 
 ## Interaction
 
@@ -162,6 +164,50 @@ teal), blended toward a single flat surface colour by the water opacity
 slider (1 = flat, the default). The outer boundary is stroked the same way —
 straw where it's land, teal where it's submerged. Moving the slider only
 re-renders: it changes no heights and pushes no undo entry.
+
+## Textures
+
+Per-tile bitmap textures: pick a texture type, lasso a region, and apply it to
+every tile inside. Textures are drawn over the shaded fill at 85% opacity
+(`TEXTURE_ALPHA`), land only — the water clip is applied first, so submerged
+tiles show water, not texture.
+
+The texture registry (`textureTypes` in `index.html`) supports an arbitrary
+number of types. Each type is self-describing in one of two shapes:
+
+- **bitmap** — `{ id, name, bitmap }`, where `bitmap` is a `<Canvas>` or a
+  function `(i, j) => <Canvas>` (the function form lets a type vary per tile,
+  e.g. a pool of variants selected by tile position).
+- **wang** — `{ id, name, state, edge, tiles }`. Each tile is rendered from a
+  square Wang tile chosen by its four edge labels. Each label is computed by
+  the type's `edge` rule from the states of the tile and its neighbour across
+  that edge (`state: (i, j, avgH) => int`, `edge: (sA, sB) => int`). The edge
+  rule must be symmetric — both sides of a shared edge agree — so the texture
+  is seamless across tile boundaries. Out-of-bounds neighbours use the tile's
+  own state (`edge(s, s)`). `tiles` is the full set of edge-label combinations,
+  each with a 64×64 bitmap; an O(1) `tileMap` lookup is built at startup.
+
+Two types ship:
+
+- **speckle** — bitmap type: a 64×64 speckled pattern, from a 4-variant pool
+  selected by tile position (`(i*73856093 + j*19349663) % 4`) so adjacent tiles
+  don't look identically tiled.
+- **forest** — Wang type: two states (low height `< 0.5`, high `≥ 0.5`), three
+  edge labels (same-state low, mixed, same-state high), all 3⁴ = 81 tiles
+  prebuilt as 64×64 canvases with 9px edge strips so the state boundary reads
+  as a colour step across the tile.
+
+The **texture** dialog (opened by the **texture** button in the bottom bar)
+lists the registry in a select and offers **paint** and **clear** tools. Paint
+lassos a region and sets the selected type on every tile inside (it uses the
+same region machinery as the terrain tools, but pushes no undo entry and
+changes no heights — texture assignments are not undoable in v1). Clear
+removes the texture from the region. Texture assignments persist across reload
+under the `'terrain-textures-v1'` localStorage key and are reset to nulls when
+the source image or resolution changes.
+
+Adding a new type is a matter of adding one entry to `textureTypes` — the
+dialog select, the renderer, and the persistence layer all pick it up.
 
 ## Known issues
 
@@ -488,7 +534,7 @@ node lasso-e2e.js       # 7/7 assertions; exit 0 on pass
 node water-e2e.js       # 12/12 assertions; exit 0 on pass
 node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
-node walker-props-e2e.js  # 39/39 assertions; exit 0 on pass
+node walker-props-e2e.js  # 38/38 assertions; exit 0 on pass
 node move-e2e.js        # 30/30 assertions; exit 0 on pass
 node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
@@ -497,6 +543,7 @@ node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
+node texture-e2e.js       # 29/29 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -693,6 +740,18 @@ removes it; and persistence across a reload (fields, the object's fieldSource
 including its falloff and the selected field restored — a legacy save with
 phantom sources loads with the sources dropped). It also asserts no unexpected
 page/console errors.
+
+`texture-e2e.js` verifies per-tile textures: the registry contract (bitmap
+types carry a `bitmap`, Wang types carry `state` + a symmetric `edge` + the
+full 3⁴ tile set with a complete O(1) `tileMap`), the texture dialog (hidden
+by default, opened from the bar, lists both types, paint/clear tools), the
+lasso paint (painted tiles all carry the selected type, the region is centred
+on the canvas, heights are untouched), the render (painted tiles show the
+Wang texture's edge strips, an isolated unpainted flat tile shows none,
+submerged painted tiles render as water while keeping their texture in the
+data), the bitmap pool (speckle varies by tile position), and persistence
+across reload (the painted tiles and only those non-null). It also asserts no
+unexpected page/console errors.
 
 ## Test hooks
 
