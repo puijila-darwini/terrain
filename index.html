@@ -72,16 +72,6 @@
   .tools button{flex:1;padding:4px 4px;font-size:11px}
   .tools button.active{border-color:var(--straw);background:rgba(242,230,166,0.18)}
 
-  #hints{
-    position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10;
-    font-size:11px;color:var(--muted);letter-spacing:0.5px;
-    background:rgba(8,17,14,0.7);border:1px solid var(--phthalo-border);
-    padding:4px 14px;border-radius:999px;pointer-events:none;white-space:nowrap;
-  }
-
-  #legend{position:fixed;top:14px;right:14px;z-index:10;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;color:var(--muted)}
-  #legend .bar{width:10px;height:110px;border:1px solid var(--phthalo-border);background:linear-gradient(to top, rgb(53,99,76), rgb(231,221,160))}
-
   #dropzone{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(7,19,16,0.72);cursor:pointer}
   #dropzone .box{border:2px dashed var(--straw-gold);padding:30px 50px;font-size:15px;color:var(--straw);text-align:center;border-radius:4px;letter-spacing:0.5px}
 
@@ -463,14 +453,6 @@
   <button id="barLight" type="button" title="show / hide the light dialog">light</button>
   <button id="barRender" type="button" title="show / hide the render dialog">render</button>
   <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
-</div>
-
-<div id="hints">click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere</div>
-
-<div id="legend">
-  <span>high</span>
-  <div class="bar"></div>
-  <span>low</span>
 </div>
 
 <div id="dropzone"><div class="box">drop an image here</div></div>
@@ -2491,15 +2473,6 @@ function setTool(type){
   tool = type;
   document.querySelectorAll('[data-tool]').forEach(b =>
     b.classList.toggle('active', b.dataset.tool === type));
-  const hints = document.getElementById('hints');
-  const lassoHint = { flatten: 'lasso to flatten', raise: 'lasso to raise', lower: 'lasso to lower', smooth: 'lasso to smooth' }[type];
-  if (lassoHint){
-    hints.textContent = lassoHint + ' · right-click to erase · scroll to zoom · drop an image anywhere';
-  } else if (type === 'inspect'){
-    hints.textContent = 'inspect: click a tile to select its object, or the tile itself (click again) · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
-  } else {
-    hints.textContent = 'click to place · click object to inspect · right-click to erase · drag to pan · scroll to zoom · drop an image anywhere';
-  }
 }
 
 // nearest tile whose top-face centre is under the cursor (screen px)
