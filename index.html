@@ -961,14 +961,15 @@ function render(){
         { x: x11, y: y11, h: h11 },
         { x: x01, y: y01, h: h01 },
       ];
-      for (const tri of [tri1, tri2]){
-        const { above, below } = clipTri(tri);
+      const tris = [tri1, tri2];
+      for (let k = 0; k < 2; k++){
+        const { above, below } = clipTri(tris[k]);
         if (above.length >= 3){
           fillPoly(above, landStr);
           const t = textures ? textures[j * N + i] : null;
           if (t){
             const tex = textureCanvas(textureTypeById(t), i, j);
-            if (tex) drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex);
+            if (tex) drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, k);
           }
         }
         if (below.length >= 3) fillPoly(below, waterStr);
@@ -1274,9 +1275,15 @@ function textureCanvas(type, i, j){
   return type.tileMap.get(labN + ',' + labE + ',' + labS + ',' + labW);
 }
 // Draw a texture canvas over a polygon (the land part of a quad), mapping the
-// canvas's unit square onto the quad's parallelogram so the texture aligns with
-// the tile grid (adjacent tiles' edges match).
-function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex){
+// canvas's unit square onto the quad so the texture aligns with the tile grid
+// (adjacent tiles' edges match). The quad is only a parallelogram when the
+// corner heights are equal — on a steep hill it is not — so the texture is
+// mapped bilinearly: the quad is split into two triangles and each is
+// affine-mapped with the texture corners (0,0)/(1,0)/(1,1) for tri 0 and
+// (0,0)/(1,1)/(0,1) for tri 1, which is exactly the bilinear map on the quad
+// (both triangles agree on the v00–v11 diagonal) and lands the texture's
+// corners on the fill's true corners.
+function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, tri){
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   ctx.save();
   ctx.beginPath();
@@ -1284,12 +1291,19 @@ function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex){
   for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
   ctx.closePath();
   ctx.clip();
-  // Map the texture (unit square) onto the quad's parallelogram, keeping the
-  // device-pixel-ratio scale that resize() established.
-  ctx.setTransform(
-    (x10 - x00) * dpr, (y10 - y00) * dpr,
-    (x01 - x00) * dpr, (y01 - y00) * dpr,
-    x00 * dpr, y00 * dpr);
+  if (tri === 0){
+    // (1,0) -> v10, (1,1) -> v11
+    ctx.setTransform(
+      (x10 - x00) * dpr, (y10 - y00) * dpr,
+      (x11 - x10) * dpr, (y11 - y10) * dpr,
+      x00 * dpr, y00 * dpr);
+  } else {
+    // (0,1) -> v01, (1,1) -> v11
+    ctx.setTransform(
+      (x11 - x01) * dpr, (y11 - y01) * dpr,
+      (x01 - x00) * dpr, (y01 - y00) * dpr,
+      x00 * dpr, y00 * dpr);
+  }
   ctx.globalAlpha = TEXTURE_ALPHA;
   ctx.drawImage(tex, 0, 0, 1, 1);
   ctx.restore();
@@ -3194,6 +3208,13 @@ function heightAt(i, j){
   return H[j * (N + 1) + i];
 }
 
+// set a single vertex height (for the harness: build non-planar quads)
+function setVertexHeight(i, j, h){
+  if (!H) return;
+  H[j * (N + 1) + i] = h;
+  dirty = true;
+}
+
 // the four projected corner positions of quad (i, j) — for the harness to
 // sample exactly inside a quad (e.g. to verify the waterline cuts across it)
 function tileCorners(i, j){
@@ -3220,6 +3241,7 @@ window.__terrain = {
   setResolution,
   setHeight,
   heightAt,
+  setVertexHeight,
   heightAtF,
   tileCorners,
   placeObject,

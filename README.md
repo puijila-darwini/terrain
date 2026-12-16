@@ -543,7 +543,7 @@ node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
-node texture-e2e.js       # 29/29 assertions; exit 0 on pass
+node texture-e2e.js       # 30/30 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -749,14 +749,22 @@ lasso paint (painted tiles all carry the selected type, the region is centred
 on the canvas, heights are untouched), the render (painted tiles show the
 Wang texture's edge strips, an isolated unpainted flat tile shows none,
 submerged painted tiles render as water while keeping their texture in the
-data), the bitmap pool (speckle varies by tile position), and persistence
-across reload (the painted tiles and only those non-null). It also asserts no
-unexpected page/console errors.
+data), the bitmap pool (speckle varies by tile position), persistence
+across reload (the painted tiles and only those non-null), and steep-tile
+alignment: a convex non-parallelogram quad (four corner heights differ, so
+the old parallelogram mapping drifts the texture by
+(h10 + h01 - h00 - h11) × 60 px = 24 px here) is painted with a
+quartered-colour bitmap and its visual centre must read the texture's
+top-left (red) quadrant — the bilinear per-triangle mapping lands the
+texture corners on the fill's true corners, while the old mapping reads
+the bottom-right (yellow) quadrant there. It also asserts no unexpected
+page/console errors.
 
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
-`resetView`, `setResolution`, `setHeight`, `heightAt`, `heightAtF`,
+`resetView`, `setResolution`, `setHeight`, `heightAt`, `setVertexHeight`,
+`heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
 `gridPos`, `tileScreenPos`, `tileCorners`, `flattenRect`, `setAmount`, `setWater`,
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
