@@ -148,6 +148,7 @@
   #objectDialog .target-inputs input{width:60px;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #objectDialog input[type=range]{width:100%;margin-top:4px;accent-color:var(--straw)}
   #objectDialog button:disabled{opacity:0.5;cursor:default}
+  #objectDialog .swatch{display:inline-block;width:10px;height:10px;border:1px solid var(--royal-soft);vertical-align:-1px;margin-right:5px}
 </style>
 </head>
 <body>
@@ -168,6 +169,11 @@
   <div class="row"><label>position <span class="val" id="objPosVal"></span></label></div>
   <div class="row"><label>size <span class="val" id="objSizeVal"></span></label></div>
   <div class="row"><label>height <span class="val" id="objHeightVal"></span></label></div>
+  <div class="row"><label>water <span class="val" id="objWaterVal"></span></label></div>
+  <div class="row"><label>texture <span class="val" id="objTextureVal"></span></label></div>
+  <div class="row"><label>field <span class="val" id="objFieldVal"></span></label></div>
+  <div class="row"><label>illumination <span class="val"><span class="swatch" id="objLightSwatch"></span><span id="objLightVal"></span></span></label></div>
+  <div class="row"><label>age <span class="val" id="objAgeVal"></span></label></div>
   <div id="walkerProps" style="display:none">
     <div class="row walker-ctl">
       <label>locomotion <select id="objLoco">
@@ -2060,7 +2066,7 @@ function placeObject(i, j, type, size){
       flattenRect(i0, j0, size, size, target);
     }
     if (k >= 0) objects[k].type = type;
-    else objects.push({ i: i0, j: j0, type, size });
+    else objects.push({ i: i0, j: j0, type, size, placedAt: Date.now() });
     const o = k >= 0 ? objects[k] : objects[objects.length - 1];
     ensureLightDefaults(o); // a fresh (or re-typed) object gets its light defaults
     ensureFieldSourceDefaults(o); // ... and its field-source defaults
@@ -2136,6 +2142,92 @@ function clearObjects(){
 // find the index of the object whose footprint contains tile (i, j), or -1
 function findObjectAt(i, j){
   return objects.findIndex(o => i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
+}
+
+// Potential of `field` at the centre of tile (i, j): the superposition of every
+// object coupled to the field as a source/sink. Single-point (O(#sources))
+// instead of the full grid, for the object dialog.
+function fieldValueAt(field, i, j){
+  const cx = i + 0.5, cy = j + 0.5;
+  let phi = 0;
+  for (const o of objects){
+    const fs = o.fieldSource;
+    if (!fs || fs.fieldId !== field.id || fs.range <= 0) continue;
+    const si = o.i + o.size / 2, sj = o.j + o.size / 2;
+    const d = Math.sqrt((cx - si) * (cx - si) + (cy - sj) * (cy - sj));
+    if (d < fs.range) phi += sourcePotential(fs.strength, fs.range, fs.falloff, d);
+  }
+  return phi;
+}
+
+// Distinct texture-type names across an object's size×size footprint (top-left
+// tile (i, j)); empty when the footprint carries no texture.
+function textureNamesAt(i, j, size){
+  const names = [];
+  for (let jj = j; jj < j + size; jj++){
+    for (let ii = i; ii < i + size; ii++){
+      const t = textures ? textures[jj * N + ii] : null;
+      if (t){
+        const type = textureTypeById(t);
+        const name = type ? type.name : t;
+        if (!names.includes(name)) names.push(name);
+      }
+    }
+  }
+  return names;
+}
+
+// Land colour (rgb 0..255) tile (i, j) renders at right now, computed exactly
+// as the render loop does: band from the mean height, up-facing normal, and the
+// ambient + lights + point-light superposition. This is the illumination falling
+// on the tile (field tint excluded).
+function tileLandColour(i, j){
+  const Wd = N + 1;
+  const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
+  const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
+  const avg = (h00 + h10 + h11 + h01) / 4;
+  const b = Math.min(B - 1, Math.floor(avg * B));
+  const dhI = h00 - h10, dhJ = h00 - h01;
+  const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
+  const lightDirs = lights.map(L => {
+    const d = lightDir(L.azimuth, L.altitude);
+    return [d[0], d[1], d[2], L.intensity, L.color[0], L.color[1], L.color[2]];
+  });
+  return shade(bandColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs, computePointLights(), i + 0.5, j + 0.5, avg);
+}
+
+// Human-readable age for a millisecond elapsed time (e.g. "30s", "2m", "1h 5m", "2d").
+function formatAge(ms){
+  if (ms < 0) return '—';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return s + 's';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + 'm';
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  if (h < 24) return h + 'h' + (rem ? ' ' + rem + 'm' : '');
+  const d = Math.floor(h / 24);
+  const remH = h % 24;
+  return d + 'd' + (remH ? ' ' + remH + 'h' : '');
+}
+
+// Refresh the object dialog's tile-context rows (water, texture, field,
+// illumination, age) from live state. Only read-only value spans are touched,
+// so it is safe to call every frame while an object is selected.
+function refreshObjectTileContext(o){
+  const i = o.i, j = o.j, size = o.size;
+  setVal('objWaterVal', isWaterTile(i, j) ? 'wet' : 'land');
+  const texNames = textureNamesAt(i, j, size);
+  setVal('objTextureVal', texNames.length ? texNames.join(', ') : '—');
+  setVal('objFieldVal', fields.length
+    ? fields.map(f => f.name + ': ' + fieldValueAt(f, i, j).toFixed(2)).join(', ')
+    : '—');
+  const light = tileLandColour(i, j);
+  const hex = '#' + light.map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+  setVal('objLightVal', hex);
+  const swatch = document.getElementById('objLightSwatch');
+  if (swatch.style.background !== hex) swatch.style.background = hex;
+  setVal('objAgeVal', o.placedAt ? formatAge(Date.now() - o.placedAt) : '—');
 }
 
 // properties dialog: fill it from the selected object (or hide it if the
@@ -2219,6 +2311,9 @@ function updateDialog(){
     document.getElementById('objFieldFalloff').value = fs.falloff;
     document.getElementById('objFieldFalloffVal').textContent = fs.falloff;
   }
+  // tile-context rows (water, texture, field, illumination, age) — read off
+  // the tile(s), so they reflect the current terrain
+  refreshObjectTileContext(o);
 }
 
 function selectObject(o){
@@ -3376,6 +3471,7 @@ function frame(){
   }
   updateTimeDialog();
   if (dirty){ render(); dirty = false; }
+  if (selectedObject) refreshObjectTileContext(selectedObject); // keep the tile-context rows live
   if (dayCycle) updateLightDialog(); // keep the sun readout live while the cycle runs
   requestAnimationFrame(frame);
 }

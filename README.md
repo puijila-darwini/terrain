@@ -84,6 +84,16 @@ source moves with the object and is removed when the object is erased; the
 fields dialog decides what a field does, never where its sources are. The
 coupling persists with the object.
 
+**Tile context**: the object dialog also reports the tile the object sits in,
+read off the tile(s) — water status (wet/land against the water datum), the
+texture class(es) across the footprint (or — if none), the field value at the
+object's position for each field (or — if there are no fields), the land
+colour the anchor tile currently renders, shown as its illumination (a hex
+colour and a matching swatch), and the age since it was placed (a `placedAt`
+timestamp that persists with the object). Each row is refreshed every frame
+while the object is selected, so the dialog stays in step with the terrain as
+it changes.
+
 ## Fields
 
 A field is a per-cell tensor built from signed **sources** and **sinks**
@@ -544,6 +554,7 @@ node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
 node texture-e2e.js       # 30/30 assertions; exit 0 on pass
+node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -570,6 +581,19 @@ clicking the marker switches the selection, that clicking an empty tile
 deselects and places a new object, that the dialog's erase button removes the
 selected object, and that a selected walker's position updates live in the
 dialog over a ~3.2 s sampling window.
+
+`object-context-e2e.js` verifies the object dialog's tile-context rows:
+water, texture, field, illumination, and age. It places a cube at (60, 60)
+and selects it, then asserts each row is populated and correct — the water
+status is `wet`/`land`, the texture is `—` before anything is painted, the
+field is `—` before a field exists, the illumination is a `#rrggbb` hex whose
+swatch matches it, and the age is a short duration. It then drives each row
+live: painting the tile's texture makes the texture row show `speckle`,
+coupling the object to a fresh field (strength 1, inverse) makes the field row
+read `testfield: 1.00` (the inverse falloff at the object's own source
+position equals the strength), raising the global light intensity changes the
+illumination hex, and moving the water datum above/below the tile's height
+flips the water row between `wet` and `land`.
 
 `walker-props-e2e.js` verifies the walker properties: placement defaults
 (locomotion random, habitat terrestrial, speed 1, target (0, 0)), that a
