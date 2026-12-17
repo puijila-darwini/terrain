@@ -430,6 +430,10 @@
     <label>water opacity <span class="val" id="waterOpacityVal">1.00</span></label>
     <input type="range" id="waterOpacitySlider" min="0" max="1" step="0.01" value="1" title="water opacity — 0 = bathymetry visible, 1 = flat single-colour surface">
   </div>
+  <div class="row">
+    <label>sub-tile grid <span class="val" id="subgridVal">off</span></label>
+    <input type="checkbox" id="subgridCheck" title="show the 3×3 sub-tile grid inside each tile (object placement resolution)">
+  </div>
 </div>
 
 <div id="fieldsDialog" class="objdialog" style="display:none">
@@ -508,6 +512,7 @@ let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisi
 let textures = null;    // per-tile texture type id (string) or null, index j * N + i
 let selectedTextureType = null; // the texture type selected for painting
 let waterOpacity = 1;     // water surface opacity (0 = bathymetry visible, 1 = flat single-colour surface)
+let showSubgrid = false;  // show the 3×3 sub-tile grid inside each tile (object placement resolution)
 // ---------- lighting ----------
 // Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
 // A scene is lit by the superposition of the global ambient plus every light:
@@ -521,6 +526,15 @@ let dayCycle = false;     // when true, the sun (lights[0]) follows the simulati
 // object sits — like a lamp on top of the object, so it reaches surrounding
 // tiles instead of being buried in its own.
 const LIGHT_LIFT = 0.3;
+// An object's draw position: the footprint centre offset to the sub-tile
+// (si, sj) it was placed on (0..2, default 1 = the footprint centre itself).
+// For size 1 that is exactly the centre of the sub-tile of the anchor tile.
+// The footprint itself stays grid-aligned, so only the position within it
+// moves.
+function objectPos(o){
+  return { i: o.i + o.size / 2 + (o.si - 1) / 3, j: o.j + o.size / 2 + (o.sj - 1) / 3 };
+}
+
 // Point lights emitted by objects that have light.on: one flat entry per
 // light [x, y, z, range, intensity, r, g, b] in world coords (x=i, y=j, z=up).
 // Empty when nothing is emitting; computed fresh each frame so a walker's
@@ -533,7 +547,8 @@ function computePointLights(){
     const h00 = H[o.j * Wd + o.i], h10 = H[o.j * Wd + o.i + o.size];
     const h11 = H[(o.j + o.size) * Wd + o.i + o.size], h01 = H[(o.j + o.size) * Wd + o.i];
     const havg = (h00 + h10 + h11 + h01) / 4;
-    out.push([o.i + o.size / 2, o.j + o.size / 2, havg + LIGHT_LIFT,
+    const p = objectPos(o);
+    out.push([p.i, p.j, havg + LIGHT_LIFT,
       o.light.range, o.light.intensity, o.light.color[0], o.light.color[1], o.light.color[2]]);
   }
   return out;
@@ -558,11 +573,11 @@ function sourcePotential(strength, range, falloff, d){
 }
 // Scalar potential of a field at every tile centre (i + 0.5, j + 0.5): the
 // static superposition of every object coupled to the field as a
-// source/sink. An object's source sits at the centre of its footprint
-// (o.i + o.size/2, o.j + o.size/2) — the same point its point light uses —
-// and contributes its falloff-shaped potential while inside its range (d is
-// the distance in tiles, signed strength so sinks subtract). Moving an
-// object moves its source with it; erasing it removes it. Returns a
+// source/sink. An object's source sits at its position — the footprint
+// centre offset to its sub-tile (o.si, o.sj) — the same point its point
+// light uses — and contributes its falloff-shaped potential while inside its
+// range (d is the distance in tiles, signed strength so sinks subtract).
+// Moving an object moves its source with it; erasing it removes it. Returns a
 // Float32Array of length N * N (index j * N + i).
 function fieldPotential(field){
   const phi = new Float32Array(N * N);
@@ -570,7 +585,8 @@ function fieldPotential(field){
     const fs = o.fieldSource;
     if (!fs || fs.fieldId !== field.id || fs.range <= 0) continue;
     const strength = fs.strength, range = fs.range, falloff = fs.falloff;
-    const si = o.i + o.size / 2, sj = o.j + o.size / 2;
+    const p = objectPos(o);
+    const si = p.i, sj = p.j;
     for (let j = 0; j < N; j++){
       const dy = j + 0.5 - sj;
       const row = j * N;
@@ -1006,10 +1022,40 @@ function render(){
   ctx.lineWidth = 2;
   ctx.stroke(boundaryWater);
 
+  drawSubgrid();
   drawLasso();
   drawField();
   drawObjects();
   drawSelectedTile();
+}
+
+// the optional 3×3 sub-tile grid: faint lines at the 1/3 and 2/3 positions
+// inside each tile (height-aware, like the wireframe edges). The sub-tile is
+// the object placement resolution, so this shows where objects can be
+// centred. Off by default.
+function drawSubgrid(){
+  if (!showSubgrid) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const { iMin, iMax, jMin, jMax } = visibleTileRange();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(242,230,166,0.3)';
+  ctx.beginPath();
+  for (let j = jMin; j < jMax; j++){
+    for (let i = iMin; i < iMax; i++){
+      for (let k = 1; k < 3; k++){
+        const f = k / 3;
+        const hA = heightAtF(i + f, j), hB = heightAtF(i + f, j + 1);
+        ctx.moveTo(sx(i + f, j, hA), sy(i + f, j, hA));
+        ctx.lineTo(sx(i + f, j + 1, hB), sy(i + f, j + 1, hB));
+        const hC = heightAtF(i, j + f), hD = heightAtF(i + 1, j + f);
+        ctx.moveTo(sx(i, j + f, hC), sy(i, j + f, hC));
+        ctx.lineTo(sx(i + 1, j + f, hD), sy(i + 1, j + f, hD));
+      }
+    }
+  }
+  ctx.stroke();
 }
 
 // draw the in-progress lasso: closed outline projected over the terrain
@@ -1621,7 +1667,7 @@ canvas.addEventListener('pointerup', e => {
   // a click (no drag) places an object with the active tool
   if (wasSingle && pinch === null && e.button === 0 &&
       Math.hypot(e.clientX - downX, e.clientY - downY) < 6){
-    const t = pickTile(e.clientX, e.clientY);
+    const t = pickSubTile(e.clientX, e.clientY);
     if (!t) return;
     if (moveToSelect){
       // "move to..." mode: the clicked tile becomes the walker's target
@@ -1657,7 +1703,7 @@ canvas.addEventListener('pointerup', e => {
       if (tool === 'erase') removeObject(t.i, t.j);
       else selectObject(objects[k]);
     } else {
-      placeObject(t.i, t.j, tool, objSize);
+      placeObject(t.i, t.j, tool, objSize, t.si, t.sj);
       if (selectedObject) deselect(); // a click off an object clears the object selection (a selected tile is left alone so its dialog can show the new object)
     }
   }
@@ -1730,6 +1776,11 @@ document.getElementById('waterOpacitySlider').addEventListener('input', e => {
   waterOpacity = clamp(+e.target.value, 0, 1);
   document.getElementById('waterOpacityVal').textContent = waterOpacity.toFixed(2);
   dirty = true; // water opacity changes the render
+});
+document.getElementById('subgridCheck').addEventListener('change', e => {
+  showSubgrid = e.target.checked;
+  document.getElementById('subgridVal').textContent = showSubgrid ? 'on' : 'off';
+  dirty = true; // the sub-tile grid changes the render
 });
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -1828,7 +1879,7 @@ document.getElementById('objMove').addEventListener('click', () => {
   if (!o || moveObject) return;
   exitMoveToSelect(); // entering move mode cancels a pending tile pick
   moveObject = o;
-  moveFrom = { i: o.i, j: o.j };
+  moveFrom = { i: o.i, j: o.j, si: o.si, sj: o.sj };
   canvas.classList.add('moving');
   updateStatus();
 });
@@ -2025,10 +2076,15 @@ function loadObjects(){
         o && typeof o.i === 'number' && typeof o.j === 'number' &&
         ['tree', 'cube', 'marker', 'walker'].includes(o.type))
       // v1 entries have no size; default to 1 so old objects load unchanged.
+      // v2 entries have no sub-tile; default to 1 (the footprint centre) so
+      // old objects keep their exact previous position.
       // the full record is kept (light, fieldSource, walker props) so object
       // settings survive a reload; the ensure*Defaults passes below fill in
       // what old saves lack
-      .map(o => ({ ...o, size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1 }))
+      .map(o => ({ ...o,
+        size: (typeof o.size === 'number' && o.size > 0) ? o.size : 1,
+        si: (typeof o.si === 'number' && o.si >= 0 && o.si <= 2) ? o.si : 1,
+        sj: (typeof o.sj === 'number' && o.sj >= 0 && o.sj <= 2) ? o.sj : 1 }))
       : [];
     // give every object its light defaults (older saves may predate them)
     // and keep walkers live: a first step time on load plus default
@@ -2044,7 +2100,7 @@ function loadObjects(){
   } catch (e) { objects = []; }
 }
 
-function placeObject(i, j, type, size){
+function placeObject(i, j, type, size, si, sj){
   if (i < 0 || i >= N || j < 0 || j >= N) return;
   if (!size) size = 1;
   size = clamp(size, 1, N);
@@ -2066,7 +2122,10 @@ function placeObject(i, j, type, size){
       flattenRect(i0, j0, size, size, target);
     }
     if (k >= 0) objects[k].type = type;
-    else objects.push({ i: i0, j: j0, type, size, placedAt: Date.now() });
+    else objects.push({ i: i0, j: j0, type, size,
+      si: (typeof si === 'number' && si >= 0 && si <= 2) ? si : 1,
+      sj: (typeof sj === 'number' && sj >= 0 && sj <= 2) ? sj : 1,
+      placedAt: Date.now() });
     const o = k >= 0 ? objects[k] : objects[objects.length - 1];
     ensureLightDefaults(o); // a fresh (or re-typed) object gets its light defaults
     ensureFieldSourceDefaults(o); // ... and its field-source defaults
@@ -2091,14 +2150,15 @@ function removeObject(i, j){ placeObject(i, j, 'erase'); }
 // cancelled (Esc / pointercancel). The position is committed live so the
 // object rides the terrain; the pre-pick position is kept for cancel.
 function moveObjectToCursor(x, y){
-  const t = pickTile(x, y);
+  const t = pickSubTile(x, y);
   if (!t) return;
   const o = moveObject;
-  // same centreing as placeObject: the footprint stays centred on the cursor
+  // same centreing as placeObject: the footprint stays centred on the cursor,
+  // and the sub-tile under the cursor sets the position within the footprint
   const i0 = clamp(t.i - Math.floor((o.size - 1) / 2), 0, N - o.size);
   const j0 = clamp(t.j - Math.floor((o.size - 1) / 2), 0, N - o.size);
-  if (i0 !== o.i || j0 !== o.j){
-    o.i = i0; o.j = j0;
+  if (i0 !== o.i || j0 !== o.j || t.si !== o.si || t.sj !== o.sj){
+    o.i = i0; o.j = j0; o.si = t.si; o.sj = t.sj;
     dirty = true;
     refreshFieldData(); // the object's field source (if any) moves with it
     if (selectedObject === o) updateDialog();
@@ -2121,7 +2181,7 @@ function cancelMove(){
   moveObject = null;
   canvas.classList.remove('moving');
   if (o && moveFrom){
-    o.i = moveFrom.i; o.j = moveFrom.j;
+    o.i = moveFrom.i; o.j = moveFrom.j; o.si = moveFrom.si; o.sj = moveFrom.sj;
     dirty = true;
     refreshFieldData(); // restore the field source's position
   }
@@ -2847,6 +2907,23 @@ function pickTile(mx, my){
   return best;
 }
 
+// the tile under the cursor plus which of its 3×3 sub-tiles the cursor is
+// over (si, sj ∈ 0..2) — the placement resolution for objects. The tile and
+// sub-tile are derived from the height-aware inverse projection (gridPos),
+// the same one the lasso uses, so a click on a sub-tile's centre picks that
+// sub-tile. pickTile is only the off-terrain guard: on sloped terrain the
+// nearest-centre Voronoi pick can land in the neighbouring tile (the height
+// offset shifts the projected point across the tile boundary), so it must
+// not be used to pick the tile itself.
+function pickSubTile(mx, my){
+  if (!pickTile(mx, my)) return null;
+  const g = gridPos(mx, my);
+  const i = Math.floor(g.i), j = Math.floor(g.j);
+  if (i < 0 || i >= N || j < 0 || j >= N) return null;
+  const u = g.i - i, v = g.j - j;
+  return { i, j, si: clamp(Math.floor(u * 3), 0, 2), sj: clamp(Math.floor(v * 3), 0, 2) };
+}
+
 // screen (client) coords of the top-face centre of tile (i, j) — the inverse
 // of pickTile, useful for placing/selecting objects at known tiles
 function tileScreenPos(i, j){
@@ -2858,6 +2935,16 @@ function tileScreenPos(i, j){
   return {
     x: ((i - j) * C - camX) * scale + W / 2,
     y: ((i + j + 1) * C / 2 - havg * hs - camY) * scale + Hh / 2,
+  };
+}
+
+// screen (client) coords of a (possibly fractional) grid point (i, j) at
+// height h — the raw projection, useful for sub-tile positions
+function gridScreenPos(i, j, h){
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  return {
+    x: ((i - j) * C - camX) * scale + W / 2,
+    y: ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2,
   };
 }
 
@@ -2877,8 +2964,10 @@ function drawObjects(){
     const h00 = H[j * Wd + i], h10 = H[j * Wd + i + size];
     const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
     const havg = (h00 + h10 + h11 + h01) / 4;
-    const cx = sx(i + size / 2, j + size / 2, havg);
-    const cy = sy(i + size / 2, j + size / 2, havg);
+    // draw at the object's position (footprint centre offset to its sub-tile)
+    const pos = objectPos(o);
+    const cx = sx(pos.i, pos.j, havg);
+    const cy = sy(pos.i, pos.j, havg);
     // a walker heading towards a target is drawn in a brighter purple; a
     // walker out of its element is drawn in muted grey
     const color = (type === 'walker' && isOutOfElement(o))
@@ -2913,8 +3002,10 @@ function drawObjects(){
     const h00 = H[j * Wd + i], h10 = H[j * Wd + i + size];
     const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
     const havg = (h00 + h10 + h11 + h01) / 4;
-    const cx = sx(i + size / 2, j + size / 2, havg);
-    const cy = sy(i + size / 2, j + size / 2, havg);
+    // centred on the object's position so the indicator always surrounds it
+    const pos = objectPos(o);
+    const cx = sx(pos.i, pos.j, havg);
+    const cy = sy(pos.i, pos.j, havg);
     const hw = size * C * scale;      // half the horizontal diagonal
     const hh = size * C * scale / 2;  // half the vertical diagonal
     ctx.beginPath();
@@ -3344,8 +3435,11 @@ window.__terrain = {
   clearObjects,
   setTool,
   pickTile,
+  pickSubTile,
   gridPos,
   tileScreenPos,
+  gridScreenPos,
+  objectPos,
   flattenRect,
   setAmount,
   setWater,
@@ -3397,6 +3491,7 @@ window.__terrain = {
   get water(){ return water; },
   get gridTransparency(){ return gridTransparency; },
   get waterOpacity(){ return waterOpacity; },
+  get showSubgrid(){ return showSubgrid; },
   get lassoPath(){ return lassoPath; },
   get moveToSelect(){ return moveToSelect; },
   get objSize(){ return objSize; },

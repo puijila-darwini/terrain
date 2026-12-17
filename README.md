@@ -64,6 +64,19 @@ footprint contains the clicked tile. Objects persist in `localStorage`
 (`terrain-objects-v1`); the plop dialog's **clear all** button (or
 `clearObjects()`) removes them all. Old saved objects (no size) load as size 1.
 
+**Sub-tile placement**: each tile is divided into a 3×3 subgrid, and plop-able
+objects can be centred on any of the 9 sub-tiles. The footprint stays a
+grid-aligned size×size block with top-left `(i, j)`, but the position within
+the footprint is offset by `(si−1)/3`, `(sj−1)/3` tiles, where `si`, `sj` ∈
+{0,1,2} are stored on the object (default 1, the centre sub-tile — old saves
+load unchanged). A click places the object on the sub-tile under the cursor,
+picked via the height-aware inverse projection (`gridPos`), so a click on a
+sub-tile's centre picks that sub-tile even on sloped ground; in move mode the
+object follows the cursor at sub-tile resolution, and cancelling restores the
+pre-pick `si`/`sj`. The subgrid lines are not drawn by default — the render
+dialog's **show subgrid** checkbox toggles them (faint straw lines at the 1/3
+and 2/3 positions of each tile, height-aware).
+
 **Point lights**: each plop-able object (cube, marker, walker) can emit a point
 light — toggle it in the object dialog with the **emit light** checkbox, then
 set its colour, luminosity (0–2) and range (0–8 tiles) in the rows that appear
@@ -461,9 +474,11 @@ dialog:
 - **light** (top-right) — the lighting.
 - **render** (top-right, above the light dialog) — the render-look panel: the
   **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
-  (invisible), and the **water opacity** slider, 0 (bathymetry visible:
+  (invisible), the **water opacity** slider, 0 (bathymetry visible:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
-  surface over all water; the default).
+  surface over all water; the default), and the **show subgrid** checkbox,
+  which toggles the faint 3×3 subgrid lines over the terrain (see
+  [Objects](#objects)); off by default.
 - **fields** — the fields panel (see [Fields](#fields)): the field list and
   the rank and render-mode selects. Sources are attached to objects (see
   [Objects](#objects)), not edited here.
@@ -555,6 +570,7 @@ node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
 node texture-e2e.js       # 30/30 assertions; exit 0 on pass
 node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
+node object-subtile-e2e.js  # 44/44 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
@@ -594,6 +610,21 @@ read `testfield: 1.00` (the inverse falloff at the object's own source
 position equals the strength), raising the global light intensity changes the
 illumination hex, and moving the water datum above/below the tile's height
 flips the water row between `wet` and `land`.
+
+`object-subtile-e2e.js` verifies sub-tile placement: that `placeObject` stores
+`si`/`sj` and positions the object at the sub-tile centre (`i + (si+0.5)/3`,
+`j + (sj+0.5)/3`) for all nine sub-tiles of tile (62, 62); that the default
+placement is the centre sub-tile (si=1, sj=1); that the marker is actually
+drawn at the sub-tile position (pixel count over the marker's extent, and 0 at
+the opposite sub-tile); that `pickSubTile` returns the correct (i, j, si, sj)
+at each sub-tile's centre — including the two whose centres project into the
+neighbouring tile's Voronoi cell on this sloped terrain; that a mouse click on
+a sub-tile centre places the object there; that move mode follows the cursor at
+sub-tile resolution and Escape restores i, j, si, sj; that the sub-tile
+position survives a reload; that an old save without si/sj loads at the
+footprint centre; that the point light follows the sub-tile position; and that
+the render dialog's **show subgrid** checkbox toggles `showSubgrid` and
+visibly changes the canvas (pixel diff).
 
 `walker-props-e2e.js` verifies the walker properties: placement defaults
 (locomotion random, habitat terrestrial, speed 1, target (0, 0)), that a
