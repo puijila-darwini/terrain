@@ -164,10 +164,12 @@ region is deterministic).
   vertices (neighbours only, no self term), softening the region.
 
 The **amount** slider (0.05–1, step 0.05, default 0.2) controls raise/lower.
-The lasso centre is height-aware: `gridPos` solves the projection by fixed
-point, because the vertical lift (`h * hs`) shifts the `(i+j)` coordinate by up
-to `hs/(C*scale)` tiles, so the outline lands on the tiles actually under the
-cursor (on flat ground the two coincide). Each committed lasso pushes one undo
+The lasso centre is height-aware: `gridPos` solves the projection by a damped
+fixed point with backoff, because the vertical lift (`h * hs`) shifts the
+`(i+j)` coordinate by up to `hs/(C*scale)` tiles, and the map slope
+`k*dh/ds` can exceed 1 on steep terrain (a plain fixed point then diverges and
+undershoots, landing above the cursor). So the outline lands on the tiles
+actually under the cursor (on flat ground the two coincide). Each committed lasso pushes one undo
 entry; the **undo** button restores the height map (stack of up to 20
 snapshots, cleared when the source image or resolution changes). Multi-tile
 plops use a rectangular flatten (`flattenRect`): placing a size-`n` object

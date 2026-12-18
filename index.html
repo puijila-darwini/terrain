@@ -3112,20 +3112,36 @@ function heightAtF(i, j){
 }
 
 // screen px -> grid (i, j) float, height-aware: the terrain point under the
-// cursor. Solves s = a0 + k*height((s+b)/2, (s-b)/2) for s = i+j by fixed point
-// (8 iters), because the vertical lift (h*hs) shifts the (i+j) coordinate by
-// up to hs/(C*scale) tiles.
+// cursor. Solves s = a0 + k*height((s+b)/2, (s-b)/2) for s = i+j. The vertical
+// lift (h*hs) shifts the (i+j) coordinate by up to k = hs/(C*scale) tiles, so
+// the flat-terrain estimate (a0) is off by that much and must be iterated.
+// The map's slope k*dh/ds can exceed 1 on steep terrain (the plain fixed point
+// then diverges — an 8-iter run undershoots and lands systematically above the
+// cursor), so the step is damped (lambda) and backed off (lambda halved)
+// whenever it fails to shrink the residual.
 function gridPos(mx, my){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   const b = (mx - W / 2) / (C * scale) + camX / C;
   const a0 = (my - Hh / 2) / ((C / 2) * scale) + camY / (C / 2);
   const k = hs / ((C / 2) * scale);
-  let s = a0;
-  for (let iter = 0; iter < 8; iter++){
+  const g = (s) => {
     const i = (s + b) / 2, j = (s - b) / 2;
-    const sNew = a0 + k * heightAtF(i, j);
-    if (Math.abs(sNew - s) < 1e-4) { s = sNew; break; }
-    s = sNew;
+    return a0 + k * heightAtF(i, j);
+  };
+  let s = a0;
+  let lambda = 1;
+  let prevRes = Math.abs(g(s) - s);
+  for (let iter = 0; iter < 100; iter++){
+    const sNew = s + lambda * (g(s) - s);
+    const resNew = Math.abs(g(sNew) - sNew);
+    if (resNew < 1e-5) { s = sNew; break; }
+    if (resNew < prevRes) {
+      s = sNew;
+      prevRes = resNew;
+    } else {
+      lambda *= 0.5;
+      if (lambda < 0.02) { s = sNew; prevRes = resNew; break; }
+    }
   }
   return { i: (s + b) / 2, j: (s - b) / 2 };
 }
