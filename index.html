@@ -180,8 +180,12 @@
         <option value="random">random</option>
         <option value="stationary">stationary</option>
         <option value="toward">toward</option>
+        <option value="wasdControl">wasd-control</option>
         <option value="outOfElement">out of element</option>
       </select></label>
+    </div>
+    <div class="row walker-ctl" id="objWasdRow" style="display:none">
+      <label>press W/A/S/D to move (hold to keep moving)</label>
     </div>
     <div class="row walker-ctl" id="objTargetRow" style="display:none">
       <label>target</label>
@@ -1735,6 +1739,37 @@ canvas.addEventListener('wheel', e => {
   updateStatus();
 }, { passive: false });
 
+// WASD directions for wasd-control walkers, in (di, dj) grid coords. The
+// i-axis is A/D (left/right) and the j-axis is W/S (up/down); in the
+// isometric projection that renders as W = j-1 (up-right), S = j+1
+// (down-left), A = i-1 (up-left), D = i+1 (down-right).
+const WASD_DIRS = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0] };
+// the direction key currently held (for wasd-control walkers), or null
+let wasdDir = null;
+
+// true when the event target is an element the user is typing into — WASD
+// must not move walkers while a dialog input has focus
+function wasdIsTyping(e){
+  const t = e.target;
+  return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+}
+
+// step every wasd-control walker one sub-tile in dir (bounds + habitat via
+// canEnter); called immediately on key press so a tap always moves, while the
+// held direction keeps stepping at the step-clock rate in stepWalkers
+function wasdStepWalkers(dir){
+  let moved = false;
+  for (const o of objects){
+    if (o.type !== 'walker') continue;
+    if (o === moveObject) continue; // a walker in move mode is being carried
+    if (o.locomotion !== 'wasdControl') continue;
+    if (isOutOfElement(o)) continue; // out of element: holds position
+    if (stepWalkerOne(o, dir[0], dir[1])) moved = true;
+    o.next = simTime + baseStepInterval(o);
+  }
+  if (moved) commitWalkerMoves();
+}
+
 window.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown'){
     e.preventDefault();
@@ -1752,6 +1787,19 @@ window.addEventListener('keydown', e => {
     else if (moveObject) cancelMove();
     else deselect();
   }
+  // wasd-control: a key press steps the wasd-control walker(s) immediately;
+  // holding the key sets wasdDir so stepWalkers keeps stepping each tick
+  const k = e.key.toLowerCase();
+  const dir = WASD_DIRS[k];
+  if (dir && !wasdIsTyping(e) && !e.repeat){
+    wasdDir = dir;
+    wasdStepWalkers(dir);
+  }
+});
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  const dir = WASD_DIRS[k];
+  if (dir && wasdDir && wasdDir[0] === dir[0] && wasdDir[1] === dir[1]) wasdDir = null;
 });
 
 // ---------- wiring ----------
@@ -2317,6 +2365,8 @@ function updateDialog(){
     document.getElementById('objHabitat').value = o.habitat;
     document.getElementById('objTargetRow').style.display =
       o.locomotion === 'toward' ? 'block' : 'none';
+    document.getElementById('objWasdRow').style.display =
+      o.locomotion === 'wasdControl' ? 'block' : 'none';
     document.getElementById('objTargetI').value = o.targetI;
     document.getElementById('objTargetJ').value = o.targetJ;
     document.getElementById('objTargetI').max = N - 1;
@@ -2766,7 +2816,11 @@ function stepWalkers(now){
       o.next = now + baseStepInterval(o);
       continue; // stationary: never moves
     }
-    if (o.locomotion === 'toward'){
+    if (o.locomotion === 'wasdControl'){
+      // hold-key control: step in the held direction only while the user
+      // holds w/a/s/d; otherwise hold position (empty dirs → no step)
+      dirs = wasdDir ? [wasdDir] : [];
+    } else if (o.locomotion === 'toward'){
       // the target is the centre sub-tile (si/sj = 1) of (targetI, targetJ),
       // where the target marker is drawn; compare in linear sub-grid coords
       const x = o.i * 3 + o.si, y = o.j * 3 + o.sj;
@@ -2798,15 +2852,19 @@ function stepWalkers(now){
     }
     o.next = now + baseStepInterval(o); // step interval scaled by speed
   }
-  if (moved){
-    dirty = true;
-    saveObjects();
-    refreshFieldData(); // a walker's field source (if any) moved with it
-    // keep the dialog in sync if the selected object is a moving walker
-    if (selectedObject && selectedObject.type === 'walker') updateDialog();
-    // keep the tile dialog in sync if a tile is selected (incoming positions change)
-    if (selectedTile) updateTileDialog();
-  }
+  if (moved) commitWalkerMoves();
+}
+
+// shared side-effects when one or more walkers have stepped (the step clock
+// and the wasd-control key-press path both land here)
+function commitWalkerMoves(){
+  dirty = true;
+  saveObjects();
+  refreshFieldData(); // a walker's field source (if any) moved with it
+  // keep the dialog in sync if the selected object is a moving walker
+  if (selectedObject && selectedObject.type === 'walker') updateDialog();
+  // keep the tile dialog in sync if a tile is selected (incoming positions change)
+  if (selectedTile) updateTileDialog();
 }
 
 // base step interval (ms) for a walker, scaled by its speed multiplier.
@@ -2862,6 +2920,21 @@ function isWaterTile(i, j){
   const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
   const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
   return (h00 + h10 + h11 + h01) / 4 < water;
+}
+
+// step the walker one sub-tile in direction [di, dj], wrapping to the
+// neighbour tile when the sub-grid boundary is crossed. Respects bounds and
+// habitat; returns true only if the walker actually moved.
+function stepWalkerOne(o, di, dj){
+  const siRaw = o.si + di, sjRaw = o.sj + dj;
+  const si = (siRaw + 3) % 3, sj = (sjRaw + 3) % 3; // normalise to 0..2
+  const ni = o.i + (siRaw === 3 ? 1 : siRaw === -1 ? -1 : 0);
+  const nj = o.j + (sjRaw === 3 ? 1 : sjRaw === -1 ? -1 : 0);
+  if (ni < 0 || ni >= N || nj < 0 || nj >= N) return false;
+  if (!canEnter(o, ni, nj)) return false;
+  o.i = ni; o.j = nj; o.si = si; o.sj = sj;
+  totalSteps++;
+  return true;
 }
 
 // can the walker enter tile (i, j) given its habitat?

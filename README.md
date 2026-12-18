@@ -270,7 +270,13 @@ second) is unchanged while the motion is smoother.
   neighbour sub-tile;
 - **toward** — steps one sub-tile per clock tick towards the target tile
   `(X, Y)` (typed in the dialog), holding its position once it reaches the
-  target's centre sub-tile.
+  target's centre sub-tile;
+- **wasd-control** — holds position until the user presses W/A/S/D, then
+  steps one sub-tile in the pressed direction, and keeps stepping one
+  sub-tile per clock tick while the key is held (a single tap is one
+  sub-tile). The mapping is W/S on the j-axis (W = up-right, S = down-left)
+  and A/D on the i-axis (A = up-left, D = down-right), and habitat rules
+  apply as in every other state — an out-of-element walker holds position.
 
 The step clocks all live on the global simulation clock (see **Time**): pause
 freezes every walker in place and the global speed scales the whole world at
@@ -424,12 +430,14 @@ A selected walker's position is refreshed live in the dialog as it steps
 (`updateDialog` runs whenever a selected walker moves).
 
 For walkers the dialog carries a properties block (see the Walkers section for
-the full semantics): a **locomotion** select (stationary / random / toward,
-plus *out of element* — shown when the walker is out of its habitat, and
-choosing it stores stationary), a **habitat** select (terrestrial / aquatic /
-amphibian), and a **speed** slider (0.25–4× with a readout). The **target X /
-target Y** numeric inputs are visible only while locomotion is toward, and
-write back clamped to the map bounds (0…127).
+the full semantics): a **locomotion** select (stationary / random / toward /
+wasd-control, plus *out of element* — shown when the walker is out of its
+habitat, and choosing it stores stationary), a **habitat** select (terrestrial /
+aquatic / amphibian), and a **speed** slider (0.25–4× with a readout). A hint
+row ("press W/A/S/D to move") is visible only while locomotion is wasd-control.
+The **target X / target Y** numeric inputs are visible only while locomotion is
+toward, and write back clamped to the map bounds (0…127). WASD keys are ignored
+while a dialog input has focus.
 
 ## Tile selection & tile dialog
 
@@ -580,6 +588,7 @@ node texture-e2e.js       # 30/30 assertions; exit 0 on pass
 node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
+node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -656,6 +665,19 @@ object, the target row visible only in toward mode, and inputs writing back
 clamped to the map bounds. It also checks the render colours by pixel count:
 a toward walker in bright purple (#A67BDC), a random walker in base purple
 (#6B3FA0), and an out-of-element walker in muted grey (#7E8888).
+
+`wasd-e2e.js` verifies the wasd-control locomotion state: that the walker is
+stationary with no key held (the clock ticking does not move it), that a
+single press of each of W/A/S/D steps exactly one sub-tile in the mapped
+direction (W = j−1, A = i−1, S = j+1, D = i+1), that holding a key keeps
+stepping at the step-clock rate (a tick before due is skipped, one at/after
+due fires), and that releasing the key stops it. Habitat is checked twice:
+an amphibian wasd-control walker moves on water, and a terrestrial walker is
+held — both while out of element (standing on water) and when a press would
+step it from a land tile into a wet one. It also checks the dialog: the
+locomotion select offers wasd-control and stores it, the wasd hint row is
+visible only in wasd-control mode (and the target row hidden), and switching
+to toward swaps them back.
 
 `move-e2e.js` verifies move mode and dialog erase: it places a size-1 cube,
 selects it, and confirms the dialog shows the move button; it starts move mode
