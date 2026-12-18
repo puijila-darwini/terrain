@@ -260,12 +260,17 @@ dialog select, the renderer, and the persistence layer all pick it up.
 The **walker** is a fourth object type (after tree/cube/marker): a single-tile
 wireframe cube that moves on its own. Click to place one (the size slider is
 ignored — a walker is always size 1). Each walker carries its own step clock
-(600–1500 ms interval) and a locomotion state machine:
+and a locomotion state machine. It steps **sub-tile-wise**: each step advances
+it one sub-tile (1/3 of a tile) in a cardinal direction, and the clock runs
+three times faster than the old tile-step rate, so the overall speed (tiles per
+second) is unchanged while the motion is smoother.
 
 - **stationary** — never moves;
-- **random** — steps to a random in-bounds neighbour tile;
-- **toward** — steps one tile per clock tick towards the target tile `(X, Y)`
-  (typed in the dialog), holding its position once it arrives.
+- **random** — steps one sub-tile to a random in-bounds, habitat-legal
+  neighbour sub-tile;
+- **toward** — steps one sub-tile per clock tick towards the target tile
+  `(X, Y)` (typed in the dialog), holding its position once it reaches the
+  target's centre sub-tile.
 
 The step clocks all live on the global simulation clock (see **Time**): pause
 freezes every walker in place and the global speed scales the whole world at
@@ -286,8 +291,8 @@ locomotion select stores **stationary** (the derived state cannot be stored).
 Out-of-element walkers are drawn in muted grey (`#7E8888`), which takes
 priority over the toward purple.
 
-**Speed** is a multiplier on the step interval (1 = baseline 600–1500 ms;
-slider 0.25–4, step 0.25).
+**Speed** is a multiplier on the step interval (1 = baseline 200–500 ms per
+sub-tile; slider 0.25–4, step 0.25).
 
 Walkers persist in localStorage like the other objects — on reload each keeps
 its position, locomotion, habitat, speed and target, and resumes with a fresh
@@ -306,10 +311,10 @@ walker's step clock (`o.next`) lives on `simTime`:
   catch-up on resume;
 - **speed** — a global multiplier (0.25–4, the same range as the per-walker
   speed slider) scaling how fast the simulation runs;
-- **step** — advances the clock by one deterministic tick (600 ms, the minimum
-  walker step interval) and steps every walker whose clock is due;
+- **step** — advances the clock by one deterministic tick (600 ms) and steps
+  every walker whose clock is due;
 - **clock** — the elapsed simulation time as `mm:ss.cc` (e.g. `00:03.84`);
-- **steps** — the total number of tile moves made by all walkers.
+- **steps** — the total number of sub-tile moves made by all walkers.
 
 Walkers placed, moved or reloaded get their first step scheduled on `simTime`,
 so pause/resume and speed affect the whole world at once.
@@ -562,7 +567,7 @@ node lasso-e2e.js       # 7/7 assertions; exit 0 on pass
 node water-e2e.js       # 12/12 assertions; exit 0 on pass
 node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
-node walker-props-e2e.js  # 38/38 assertions; exit 0 on pass
+node walker-props-e2e.js  # 39/39 assertions; exit 0 on pass
 node move-e2e.js        # 30/30 assertions; exit 0 on pass
 node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
@@ -631,9 +636,10 @@ visibly changes the canvas (pixel diff).
 
 `walker-props-e2e.js` verifies the walker properties: placement defaults
 (locomotion random, habitat terrestrial, speed 1, target (0, 0)), that a
-stationary walker never moves, that a random walker steps to a neighbour on a
-forced `stepWalkers`, that a toward walker steps one tile per forced step
-towards (X, Y), holds position on arrival, and gets a straw cross drawn at
+stationary walker never moves, that a random walker steps one sub-tile to a
+neighbour on a forced `stepWalkers`, that a toward walker steps one sub-tile
+per forced step towards (X, Y), holds position on arrival, and gets a straw
+cross drawn at
 the target tile (pixel count after an explicit `render()`), that habitat
 gates movement against the water datum (aquatic walks on water, terrestrial
 is blocked by water, amphibian walks on both), that a terrestrial walker on
@@ -643,7 +649,8 @@ keeping their stored locomotion, resumes when the water datum changes, and
 amphibians are never out of element), that the dialog shows the effective
 locomotion ("out of element") and that choosing it stores stationary, that
 "move to..." is disabled for non-walkers, that speed scales the step clock
-(a 4× walker skips a step at +100 ms but steps at +400 ms), and that the
+(a 4× walker's sub-tile interval is 50–125 ms, and a step is skipped before
+its due time and fires at/after it), and that the
 dialog shows the properties for walkers only with values reflecting the
 object, the target row visible only in toward mode, and inputs writing back
 clamped to the map bounds. It also checks the render colours by pixel count:

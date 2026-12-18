@@ -2303,7 +2303,7 @@ function updateDialog(){
   const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
   const havg = (h00 + h10 + h11 + h01) / 4;
   document.getElementById('objTypeLabel').textContent = o.type;
-  document.getElementById('objPosVal').textContent = `(${i}, ${j})`;
+  document.getElementById('objPosVal').textContent = `(${i}, ${j}) (${o.si}, ${o.sj})`;
   document.getElementById('objSizeVal').textContent = size + '×' + size;
   document.getElementById('objHeightVal').textContent = havg.toFixed(2);
   // walker-only locomotion controls
@@ -2767,23 +2767,32 @@ function stepWalkers(now){
       continue; // stationary: never moves
     }
     if (o.locomotion === 'toward'){
-      const di = o.targetI - o.i, dj = o.targetJ - o.j;
-      if (di === 0 && dj === 0){
+      // the target is the centre sub-tile (si/sj = 1) of (targetI, targetJ),
+      // where the target marker is drawn; compare in linear sub-grid coords
+      const x = o.i * 3 + o.si, y = o.j * 3 + o.sj;
+      const tx = o.targetI * 3 + 1, ty = o.targetJ * 3 + 1;
+      if (x === tx && y === ty){
         o.next = now + baseStepInterval(o); // arrived: hold position
         continue;
       }
       dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([ddi, ddj]) =>
-        (ddi > 0 && di > 0) || (ddi < 0 && di < 0) ||
-        (ddj > 0 && dj > 0) || (ddj < 0 && dj < 0));
+        (ddi > 0 && x < tx) || (ddi < 0 && x > tx) ||
+        (ddj > 0 && y < ty) || (ddj < 0 && y > ty));
     } else { // 'random'
       dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     }
-    // only in-bounds neighbours the habitat allows
-    const options = dirs.map(([di, dj]) => [o.i + di, o.j + dj])
-      .filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N && canEnter(o, i, j));
+    // one step advances exactly one sub-tile in the chosen direction,
+    // wrapping to the neighbour tile when the sub-grid boundary is crossed
+    const options = dirs.map(([di, dj]) => {
+      const siRaw = o.si + di, sjRaw = o.sj + dj;
+      const si = (siRaw + 3) % 3, sj = (sjRaw + 3) % 3; // normalise to 0..2
+      return { ni: o.i + (siRaw === 3 ? 1 : siRaw === -1 ? -1 : 0),
+               nj: o.j + (sjRaw === 3 ? 1 : sjRaw === -1 ? -1 : 0), si, sj };
+    })
+      .filter(({ ni, nj }) => ni >= 0 && ni < N && nj >= 0 && nj < N && canEnter(o, ni, nj));
     if (options.length){
-      const [ni, nj] = options[(Math.random() * options.length) | 0];
-      o.i = ni; o.j = nj;
+      const { ni, nj, si, sj } = options[(Math.random() * options.length) | 0];
+      o.i = ni; o.j = nj; o.si = si; o.sj = sj;
       moved = true;
       totalSteps++;
     }
@@ -2803,7 +2812,9 @@ function stepWalkers(now){
 // base step interval (ms) for a walker, scaled by its speed multiplier.
 function baseStepInterval(o){
   const s = (typeof o.speed === 'number' && o.speed > 0) ? o.speed : 1;
-  return (600 + Math.random() * 900) / s;
+  // a step is one sub-tile (1/3 tile), so the clock runs three times faster
+  // than the old tile-step rate to keep the overall (tiles/s) speed the same
+  return (600 + Math.random() * 900) / (s * 3);
 }
 
 // fill in walker locomotion properties an object may be missing (older saves)
