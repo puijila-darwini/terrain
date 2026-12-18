@@ -3113,8 +3113,10 @@ function heightAtF(i, j){
 
 // screen px -> grid (i, j) float, height-aware: the terrain point under the
 // cursor. Solves s = a0 + k*height((s+b)/2, (s-b)/2) for s = i+j. The vertical
-// lift (h*hs) shifts the (i+j) coordinate by up to k = hs/(C*scale) tiles, so
-// the flat-terrain estimate (a0) is off by that much and must be iterated.
+// lift (h*hs) shifts the (i+j) coordinate by k = hs/(C/2) tiles — independent
+// of scale, since the screen offset h*hs*scale is divided by (C/2)*scale in
+// the inverse (the scale cancels) — so the flat-terrain estimate (a0) is off
+// by that much and must be iterated.
 // The map's slope k*dh/ds can exceed 1 on steep terrain (the plain fixed point
 // then diverges — an 8-iter run undershoots and lands systematically above the
 // cursor), so the step is damped (lambda) and backed off (lambda halved)
@@ -3123,7 +3125,7 @@ function gridPos(mx, my){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   const b = (mx - W / 2) / (C * scale) + camX / C;
   const a0 = (my - Hh / 2) / ((C / 2) * scale) + camY / (C / 2);
-  const k = hs / ((C / 2) * scale);
+  const k = hs / (C / 2);
   const g = (s) => {
     const i = (s + b) / 2, j = (s - b) / 2;
     return a0 + k * heightAtF(i, j);

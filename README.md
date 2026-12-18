@@ -166,10 +166,11 @@ region is deterministic).
 The **amount** slider (0.05–1, step 0.05, default 0.2) controls raise/lower.
 The lasso centre is height-aware: `gridPos` solves the projection by a damped
 fixed point with backoff, because the vertical lift (`h * hs`) shifts the
-`(i+j)` coordinate by up to `hs/(C*scale)` tiles, and the map slope
-`k*dh/ds` can exceed 1 on steep terrain (a plain fixed point then diverges and
-undershoots, landing above the cursor). So the outline lands on the tiles
-actually under the cursor (on flat ground the two coincide). Each committed lasso pushes one undo
+`(i+j)` coordinate by up to `hs/(C/2)` tiles — independent of zoom, since the
+screen offset `h * hs * scale` is divided by `(C/2) * scale` in the inverse —
+and the map slope `k*dh/ds` can exceed 1 on steep terrain (a plain fixed point
+then diverges and undershoots, landing above the cursor). So the outline lands
+on the tiles actually under the cursor (on flat ground the two coincide). Each committed lasso pushes one undo
 entry; the **undo** button restores the height map (stack of up to 20
 snapshots, cleared when the source image or resolution changes). Multi-tile
 plops use a rectangular flatten (`flattenRect`): placing a size-`n` object
@@ -572,7 +573,7 @@ node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
 node texture-e2e.js       # 30/30 assertions; exit 0 on pass
 node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
-node object-subtile-e2e.js  # 44/44 assertions; exit 0 on pass
+node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 ```
 
