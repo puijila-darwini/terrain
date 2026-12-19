@@ -525,6 +525,10 @@ let lights = [
   { azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 }, // the sun (warm)
 ];
 let ambient = { level: 0.15, color: [0.478, 0.51, 0.722] }; // dim blue fill for night
+// Fraction of a wall's unshaded band colour to blend into a face that is in
+// shadow (facing away from every light), so it reads as the same rock
+// instead of a black void.
+const WALL_FILL = 0.5;
 let dayCycle = false;     // when true, the sun (lights[0]) follows the simulation clock
 // Height (in height units) above the terrain at which a light emitted by an
 // object sits — like a lamp on top of the object, so it reaches surrounding
@@ -1038,14 +1042,32 @@ function render(){
     const avg = (h0 + h1) / 2;
     const b = Math.min(B - 1, Math.floor(avg * B));
     const rock = shade(bandColorNum(b), nx, ny, 0, lightDirs, pointLights, (i0 + i1) / 2, (j0 + j1) / 2, avg);
-    const rockStr = `rgb(${Math.round(rock[0])},${Math.round(rock[1])},${Math.round(rock[2])})`;
+    // A wall facing away from every light gets only ambient and renders
+    // nearly black; lift it toward the terrain's band colour so a shadowed
+    // face still reads as the same rock instead of a black void.
+    let wallRock = rock;
+    let illum = 0;
+    for (let li = 0; li < lightDirs.length; li++){
+      const L = lightDirs[li];
+      const i = nx * L[0] + ny * L[1];
+      if (i > 0) illum += L[3] * i;
+    }
+    if (illum <= 0){
+      const band = bandColorNum(b);
+      wallRock = [
+        rock[0] + (band[0] * 255 - rock[0]) * WALL_FILL,
+        rock[1] + (band[1] * 255 - rock[1]) * WALL_FILL,
+        rock[2] + (band[2] * 255 - rock[2]) * WALL_FILL,
+      ];
+    }
+    const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
     if (above.length >= 3) fillPoly(above, rockStr);
     if (below.length >= 3){
       // below the waterline: blend the rock toward the flat water surface by
       // waterOpacity (at opacity 1 the underwater wall is the water colour,
       // at opacity 0 it stays rock, i.e. visible through clear water)
       const wStr = flatWater
-        ? `rgb(${Math.round(rock[0] + (flatWater[0] - rock[0]) * waterOpacity)},${Math.round(rock[1] + (flatWater[1] - rock[1]) * waterOpacity)},${Math.round(rock[2] + (flatWater[2] - rock[2]) * waterOpacity)})`
+        ? `rgb(${Math.round(wallRock[0] + (flatWater[0] - wallRock[0]) * waterOpacity)},${Math.round(wallRock[1] + (flatWater[1] - wallRock[1]) * waterOpacity)},${Math.round(wallRock[2] + (flatWater[2] - wallRock[2]) * waterOpacity)})`
         : rockStr;
       fillPoly(below, wStr);
     }

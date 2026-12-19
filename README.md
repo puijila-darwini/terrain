@@ -198,12 +198,14 @@ re-renders: it changes no heights and pushes no undo entry.
 The cliff walls are clipped against the same plane: above the waterline they
 render as rock in the terrain's band colour, shaded with the wall's outward
 normal (the i = N wall faces the default light, the j = N wall sits in
-shadow); below it they render as rock blended toward the flat water surface by
-the water opacity slider — so at the default opacity the underwater wall is
-exactly the flat water colour (51,108,116) and the wall meets the water
-surface with no seam. The base is flat: every wall terminates at the global
-minimum height (`hBase = min(H)`), so the block has one flat bottom in the
-usual isometric style.
+shadow); a face in shadow — one facing away from every light — is blended
+toward its unshaded band colour by `WALL_FILL` (0.5) so it reads as the same
+rock rather than a black void; below the waterline they render as rock
+blended toward the flat water surface by the water opacity slider — so at the
+default opacity the underwater wall is exactly the flat water colour
+(51,108,116) and the wall meets the water surface with no seam. The base is
+flat: every wall terminates at the global minimum height (`hBase = min(H)`),
+so the block has one flat bottom in the usual isometric style.
 
 ## Textures
 
