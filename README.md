@@ -18,6 +18,10 @@ Image pipeline:
   viewport culling in grid space
 - 8 height colour bands (dark teal → straw); quads filled in the band colour
   (submerged bands take a depth-graded blue), boundary stroked straw
+- the map is a solid isometric block: the two near edges (i = N, j = N) render
+  as cliff walls dropping from the surface to a flat bedrock base at the
+  lowest terrain level (the far edges face away and are occluded, not drawn);
+  the walls are clipped against the water plane (see **Water**)
 - lighting: per-quad normals × a superposition of the ambient and every light
   (see **Lighting**)
 - optional per-tile bitmap textures drawn over the shaded fill (see
@@ -190,6 +194,16 @@ teal), blended toward a single flat surface colour by the water opacity
 slider (1 = flat, the default). The outer boundary is stroked the same way —
 straw where it's land, teal where it's submerged. Moving the slider only
 re-renders: it changes no heights and pushes no undo entry.
+
+The cliff walls are clipped against the same plane: above the waterline they
+render as rock in the terrain's band colour, shaded with the wall's outward
+normal (the i = N wall faces the default light, the j = N wall sits in
+shadow); below it they render as rock blended toward the flat water surface by
+the water opacity slider — so at the default opacity the underwater wall is
+exactly the flat water colour (51,108,116) and the wall meets the water
+surface with no seam. The base is flat: every wall terminates at the global
+minimum height (`hBase = min(H)`), so the block has one flat bottom in the
+usual isometric style.
 
 ## Textures
 

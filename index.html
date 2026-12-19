@@ -1009,6 +1009,58 @@ function render(){
     }
   }
 
+  // Side walls (cliffs) on the two near edges of the block (i = N and j = N),
+  // dropping from the terrain surface down to a flat bedrock base at the
+  // lowest terrain level. This gives the map depth in the usual isometric
+  // style instead of a jagged open edge: the boundary is no longer a torn
+  // silhouette but a solid cliff face that terminates at one flat level. The
+  // far edges (i = 0, j = 0) face away from the viewer and are occluded by
+  // the block, so they are not drawn. Each wall segment is clipped against
+  // the flat water plane: above the waterline it renders as rock (the
+  // terrain's band colour shaded with the wall's outward normal), below it as
+  // water-tinted rock so it blends with the flat water surface.
+  let hBase = 1;
+  for (let p = 0; p < H.length; p++) if (H[p] < hBase) hBase = H[p];
+  const drawWallSegment = (i0, j0, h0, i1, j1, h1, nx, ny) => {
+    const x0 = sx(i0, j0, h0), y0 = sy(i0, j0, h0);
+    const x1 = sx(i1, j1, h1), y1 = sy(i1, j1, h1);
+    const xb = sx(i0, j0, hBase), yb = sy(i0, j0, hBase);
+    const xc = sx(i1, j1, hBase), yc = sy(i1, j1, hBase);
+    // wall quad: top edge (0 -> 1) at terrain height, bottom edge (3 -> 2)
+    // at the flat bedrock base
+    const wallVerts = [
+      { x: x0, y: y0, h: h0 },
+      { x: x1, y: y1, h: h1 },
+      { x: xc, y: yc, h: hBase },
+      { x: xb, y: yb, h: hBase },
+    ];
+    const { above, below } = clipTri(wallVerts);
+    const avg = (h0 + h1) / 2;
+    const b = Math.min(B - 1, Math.floor(avg * B));
+    const rock = shade(bandColorNum(b), nx, ny, 0, lightDirs, pointLights, (i0 + i1) / 2, (j0 + j1) / 2, avg);
+    const rockStr = `rgb(${Math.round(rock[0])},${Math.round(rock[1])},${Math.round(rock[2])})`;
+    if (above.length >= 3) fillPoly(above, rockStr);
+    if (below.length >= 3){
+      // below the waterline: blend the rock toward the flat water surface by
+      // waterOpacity (at opacity 1 the underwater wall is the water colour,
+      // at opacity 0 it stays rock, i.e. visible through clear water)
+      const wStr = flatWater
+        ? `rgb(${Math.round(rock[0] + (flatWater[0] - rock[0]) * waterOpacity)},${Math.round(rock[1] + (flatWater[1] - rock[1]) * waterOpacity)},${Math.round(rock[2] + (flatWater[2] - rock[2]) * waterOpacity)})`
+        : rockStr;
+      fillPoly(below, wStr);
+    }
+  };
+  // i = N edge (right / lower-right): vertices (N, j) -> (N, j + 1), outward
+  // normal +i (facing the viewer)
+  for (let j = 0; j < N; j++){
+    drawWallSegment(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N], 1, 0);
+  }
+  // j = N edge (bottom / lower-left): vertices (i, N) -> (i + 1, N), outward
+  // normal +j (facing the viewer)
+  for (let i = 0; i < N; i++){
+    drawWallSegment(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1], 0, 1);
+  }
+
   for (let k = 0; k < B; k++){
     ctx.strokeStyle = bandColor(k);
     ctx.lineWidth = 1;
