@@ -119,6 +119,12 @@
   #textureDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #textureDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
   #textureDialog button:disabled{opacity:0.5;cursor:default}
+  #zonesDialog{right:14px;left:auto}
+  #zonesDialog .row{margin-top:8px}
+  #zonesDialog .light-sources{display:flex;gap:6px}
+  #zonesDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #zonesDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #zonesDialog .note{font-size:10px;color:var(--muted);margin-top:8px;line-height:1.4}
   #generateDialog .seedrow{display:flex;gap:4px}
   #generateDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #generateDialog .seedrow button{flex:0 0 auto}
@@ -432,6 +438,29 @@
   <div class="note">lasso a region to paint the selected texture; clear removes it from a region; add creates a flat-colour texture; delete removes a user-defined texture and clears the tiles painted with it</div>
 </div>
 
+<div id="zonesDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>zones</h3>
+    <button id="zonesClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>zone <span class="val" id="zoneNameVal"></span></label>
+    <div class="light-sources">
+      <select id="zoneSelect"></select>
+      <button id="zoneAddBtn" type="button" title="add a new zone (with the name typed below)">+</button>
+      <button id="zoneRemoveBtn" type="button" title="remove the selected zone">−</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>name <span class="val" id="zoneTilesVal"></span></label>
+    <input type="text" id="zoneNameInput" placeholder="name of the zone to add">
+  </div>
+  <div class="tools">
+    <button type="button" data-tool="zone">lasso add to zone</button>
+  </div>
+  <div class="note">a zone is a set of tiles (not necessarily contiguous). with the lasso-add tool, draw a closed outline over the tiles you want in the selected zone; a tile may belong to several zones at once; the selected zone is drawn as a purple overlay</div>
+</div>
+
 <div id="plopDialog" class="objdialog" style="display:none">
   <div class="cardhead">
     <h3>plop</h3>
@@ -522,6 +551,7 @@
   <button id="barRender" type="button" title="show / hide the render dialog">render</button>
   <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
   <button id="barTexture" type="button" title="show / hide the texture dialog">texture</button>
+  <button id="barZones" type="button" title="show / hide the zones dialog">zones</button>
 </div>
 
 <div id="dropzone"><div class="box">drop an image here</div></div>
@@ -547,7 +577,7 @@ let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
 let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
-let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' ('tree' still loads from old saves)
+let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
 let genSeed = 1337;     // random seed for the demo noise field
@@ -559,6 +589,8 @@ let selectedTextureType = null; // the texture type selected for painting
 let waterOpacity = 1;     // water surface opacity (0 = bathymetry visible, 1 = flat single-colour surface)
 let showGrid = true;      // show the tile wireframe gridlines (0 = off regardless of transparency)
 let showSubgrid = false;  // show the 3×3 sub-tile grid inside each tile (object placement resolution)
+let zones = [];           // [{id, name, tiles: [[i, j], ...]}] — a zone is a set of tiles, not necessarily contiguous
+let selectedZoneId = null; // the zone the lasso-add tool adds to (and the one drawn on the map)
 // ---------- lighting ----------
 // Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
 // A scene is lit by the superposition of the global ambient plus every light:
@@ -1178,6 +1210,7 @@ function render(){
   drawSubgrid();
   drawLasso();
   drawField();
+  drawZones();
   drawObjects();
   drawSelectedTile();
 }
@@ -1229,6 +1262,31 @@ function drawLasso(){
   ctx.strokeStyle = 'rgba(242,230,166,0.6)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
+}
+
+// Draw the selected zone as a semi-transparent overlay over each of its tiles
+// (a zone is a set of tiles, not necessarily contiguous). Drawn over the
+// terrain, grid and field tint, under the objects. Tiles outside the current
+// resolution are simply not drawn.
+function drawZones(){
+  const z = selectedZone();
+  if (!z || !z.tiles.length) return;
+  const W = canvas.clientWidth, Hh = canvas.clientHeight;
+  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
+  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const { iMin, iMax, jMin, jMax } = visibleTileRange();
+  const Wd = N + 1;
+  ctx.fillStyle = 'rgba(107,63,160,0.35)';
+  ctx.beginPath();
+  for (const [i, j] of z.tiles){
+    if (i < iMin || i >= iMax || j < jMin || j >= jMax) continue;
+    ctx.moveTo(sx(i, j, H[j * Wd + i]), sy(i, j, H[j * Wd + i]));
+    ctx.lineTo(sx(i + 1, j, H[j * Wd + i + 1]), sy(i + 1, j, H[j * Wd + i + 1]));
+    ctx.lineTo(sx(i + 1, j + 1, H[(j + 1) * Wd + i + 1]), sy(i + 1, j + 1, H[(j + 1) * Wd + i + 1]));
+    ctx.lineTo(sx(i, j + 1, H[(j + 1) * Wd + i]), sy(i, j + 1, H[(j + 1) * Wd + i]));
+    ctx.closePath();
+  }
+  ctx.fill();
 }
 
 // Draw the selected field's overlay (rank 0 is tint-only, so a no-op here).
@@ -2894,6 +2952,116 @@ document.getElementById('fieldMode').addEventListener('change', () => {
   dirty = true;
   updateFieldsDialog();
 });
+
+// ---------- zones ----------
+// A zone is a named set of tiles (not necessarily contiguous). Zones live in
+// localStorage ('terrain-zones-v1') so they survive reloads. A tile may belong
+// to several zones at once; the selected zone is the one the lasso-add tool
+// adds tiles to, and the one drawn on the map.
+const ZONES_STORE_KEY = 'terrain-zones-v1';
+function saveZones(){
+  try { localStorage.setItem(ZONES_STORE_KEY, JSON.stringify({ zones, selected: selectedZoneId })); } catch (e) {}
+}
+function loadZones(){
+  zones = [];
+  selectedZoneId = null;
+  try {
+    const raw = localStorage.getItem(ZONES_STORE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    const arr = parsed && Array.isArray(parsed.zones) ? parsed.zones : [];
+    for (const z of arr){
+      if (!z || typeof z.id !== 'string' || typeof z.name !== 'string' || !z.name) continue;
+      const tiles = [];
+      if (Array.isArray(z.tiles)){
+        for (const t of z.tiles){
+          if (Array.isArray(t) && t.length === 2 && Number.isInteger(t[0]) && Number.isInteger(t[1]) &&
+              t[0] >= 0 && t[0] < N && t[1] >= 0 && t[1] < N) tiles.push([t[0], t[1]]);
+        }
+      }
+      zones.push({ id: z.id, name: z.name, tiles });
+    }
+    selectedZoneId = (parsed && typeof parsed.selected === 'string') ? (zones.find(z => z.id === parsed.selected) ? parsed.selected : null) : null;
+  } catch (e) {}
+}
+function selectedZone(){
+  return zones.find(z => z.id === selectedZoneId) || null;
+}
+function addZone(name){
+  const z = {
+    id: 'z' + Date.now().toString(36),
+    name: (name && name.length) ? name : 'zone ' + (zones.length + 1),
+    tiles: [],
+  };
+  zones.push(z);
+  selectedZoneId = z.id; // a fresh zone is selected
+  document.getElementById('zoneNameInput').value = ''; // clear so the next + gets a default name
+  saveZones();
+  dirty = true;
+  updateZonesDialog();
+  return z;
+}
+function removeZone(id){
+  if (!id) return;
+  zones = zones.filter(z => z.id !== id);
+  if (selectedZoneId === id) selectedZoneId = null;
+  saveZones();
+  dirty = true;
+  updateZonesDialog();
+}
+function setSelectedZone(id){
+  selectedZoneId = (id && zones.some(z => z.id === id)) ? id : null;
+  dirty = true;
+  updateZonesDialog();
+}
+// Add the lassoed tiles to the selected zone (set semantics: adding a tile
+// that is already in the zone is a no-op). A no-op when no zone is selected.
+function addZoneTiles(verts){
+  const z = selectedZone();
+  if (!z) return;
+  const existing = new Set(z.tiles.map(t => t[0] * N + t[1]));
+  let added = 0;
+  for (const { i, j } of verts){
+    if (i < 0 || i >= N || j < 0 || j >= N) continue;
+    const k = i * N + j;
+    if (!existing.has(k)){
+      existing.add(k);
+      z.tiles.push([i, j]);
+      added++;
+    }
+  }
+  if (added){
+    saveZones();
+    dirty = true;
+    updateZonesDialog();
+  }
+}
+function updateZonesDialog(){
+  const sel = document.getElementById('zoneSelect');
+  sel.innerHTML = '';
+  for (const z of zones){
+    const o = document.createElement('option');
+    o.value = z.id;
+    o.textContent = z.name + ' (' + z.tiles.length + ')';
+    sel.appendChild(o);
+  }
+  sel.value = selectedZoneId;
+  const z = selectedZone();
+  document.getElementById('zoneNameVal').textContent = z ? z.name : '';
+  document.getElementById('zoneTilesVal').textContent = z ? z.tiles.length + ' tiles' : '';
+}
+
+// zones dialog handlers
+document.getElementById('barZones').addEventListener('click', () =>
+  showDialog('zonesDialog', !dialogVisible('zonesDialog')));
+document.getElementById('zonesClose').addEventListener('click', () => showDialog('zonesDialog', false));
+document.getElementById('zoneSelect').addEventListener('change', () =>
+  setSelectedZone(document.getElementById('zoneSelect').value));
+document.getElementById('zoneAddBtn').addEventListener('click', () =>
+  addZone(document.getElementById('zoneNameInput').value));
+document.getElementById('zoneRemoveBtn').addEventListener('click', () =>
+  removeZone(selectedZoneId));
+
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
   document.getElementById(id).style.display = visible ? 'block' : 'none';
@@ -2921,12 +3089,13 @@ function updateDialogBar(){
   document.getElementById('barRender').classList.toggle('open', document.getElementById('renderDialog').style.display === 'block');
   document.getElementById('barFields').classList.toggle('open', document.getElementById('fieldsDialog').style.display === 'block');
   document.getElementById('barTexture').classList.toggle('open', document.getElementById('textureDialog').style.display === 'block');
+  document.getElementById('barZones').classList.toggle('open', document.getElementById('zonesDialog').style.display === 'block');
 }
 
 // ---------- movable dialogs: drag by the card head ----------
 // The card head of each dialog is the drag handle. Positions are remembered
 // in localStorage ('terrain.dialogs') so they survive a reload.
-const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'generateDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog'];
+const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'generateDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog', 'zonesDialog'];
 let dialogPos = {};
 try {
   const saved = JSON.parse(localStorage.getItem('terrain.dialogs'));
@@ -3551,7 +3720,8 @@ function gridPos(mx, my){
 const TERRAIN_TOOLS = new Set(['flatten', 'raise', 'lower', 'smooth']);
 function isTerrainTool(t){ return TERRAIN_TOOLS.has(t); }
 const TEXTURE_TOOLS = new Set(['texture', 'texture-clear']);
-function isLassoTool(t){ return TERRAIN_TOOLS.has(t) || TEXTURE_TOOLS.has(t); }
+const ZONE_TOOLS = new Set(['zone']);
+function isLassoTool(t){ return TERRAIN_TOOLS.has(t) || TEXTURE_TOOLS.has(t) || ZONE_TOOLS.has(t); }
 
 // ray-cast point-in-polygon: is grid vertex (i, j) inside the closed lasso
 // polygon? Boundary vertices resolve to outside (deterministic): a vertex that
@@ -3608,6 +3778,10 @@ function lassoVertices(lasso){
 // so every vertex reads its pre-smooth neighbours.
 function applyLasso(verts, target){
   if (!verts.length) return;
+  if (tool === 'zone'){
+    addZoneTiles(verts);
+    return;
+  }
   if (tool === 'texture'){
     applyTexture(verts, selectedTextureType);
     return;
@@ -3883,6 +4057,16 @@ window.__terrain = {
   deleteCustomTexture,
   get textures(){ return textures; },
   get selectedTextureType(){ return selectedTextureType; },
+  addZone,
+  removeZone,
+  setSelectedZone,
+  addZoneTiles,
+  saveZones,
+  loadZones,
+  updateZonesDialog,
+  selectedZone,
+  get zones(){ return zones; },
+  get selectedZoneId(){ return selectedZoneId; },
   setObjSize,
   pushUndo,
   undo,
@@ -3959,7 +4143,7 @@ window.__terrain = {
   sunPosition,
   lightDir,
   shade,
-  get state(){ return { N, hs, heightScale, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water }; },
+  get state(){ return { N, hs, heightScale, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water, zones: zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()) })), selectedZoneId }; },
 };
 
 // ---------- init ----------
@@ -3970,11 +4154,13 @@ loadObjects();
 loadFields();
 loadCustomTextures();
 loadTextures();
+loadZones();
 updateTextureSelect();
 refreshFieldData();
 setTool('cube');
 updateLightSelect();
 updateFieldsDialog();
+updateZonesDialog();
 requestAnimationFrame(frame);
 
 function frame(){

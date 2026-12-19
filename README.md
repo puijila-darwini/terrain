@@ -281,6 +281,28 @@ texture after a reload.
 Adding a built-in type is a matter of adding one entry to `textureTypes` — the
 dialog select, the renderer, and the persistence layer all pick it up.
 
+## Zones
+
+A **zone** is a named set of tiles, not necessarily contiguous. The **zones**
+dialog (opened from the bottom menu bar) manages them: a select of all zones
+with **add** (+) and **delete** (−) buttons, a name field (an empty name gets a
+default, e.g. *zone 2*), and the selected zone's name and tile count. A fresh
+zone is selected on creation, and deleting the selected zone clears the
+selection rather than re-assigning it.
+
+The **lasso add to zone** tool uses the same lasso machinery as the terrain
+tools: draw a closed outline, and every tile strictly inside it is added to the
+selected zone. A tile may belong to several zones at once, and re-adding a tile
+is a no-op (set semantics). Zone changes push no undo entry and change no
+heights — zones are not undoable in v1. The selected zone is drawn as a
+translucent purple overlay over its tiles (after the terrain fill and water,
+before objects), so a zone reads on the map even when it contains water.
+
+Zones persist across reloads under the `'terrain-zones-v1'` localStorage key
+(together with the selected zone); the coordinates are tile indices, so a
+resolution change never remaps them — tiles outside the new grid are skipped on
+load and on render.
+
 ## Known issues
 
 - **Waterline seam (TODO, 2026-12-13).** After the flat waterline clipping was
@@ -550,6 +572,8 @@ dialog:
 - **fields** — the fields panel (see [Fields](#fields)): the field list and
   the rank and render-mode selects. Sources are attached to objects (see
   [Objects](#objects)), not edited here.
+- **zones** — the zones panel (see [Zones](#zones)): the zone list (select
+  with add/delete) and the lasso-add tool.
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -558,15 +582,15 @@ closable (see below). The time dialog is open by default; the rest are closed.
 
 ## Movable dialogs & the bottom menu bar
 
-All nine dialogs (object, tile, time, light, generate, edit, plop, render,
-fields) are **movable**: their card head (the title + × button) is the drag
-handle — press and drag with the left button and the dialog follows the
+All ten dialogs (object, tile, time, light, generate, edit, plop, render,
+fields, zones) are **movable**: their card head (the title + × button) is the
+drag handle — press and drag with the left button and the dialog follows the
 pointer, clamped to the viewport (a 4 px margin). A grabbed head shows a grab
 cursor; the × button itself never starts a drag. The position is saved to
 `localStorage` under the `terrain.dialogs` key and restored on load, so a
 dragged dialog stays where you left it across a reload.
 
-All nine are **closable** with their × button (and Escape for the object/tile
+All ten are **closable** with their × button (and Escape for the object/tile
 dialogs), and a **bottom menu bar** (`#dialogBar`) carries one button per
 dialog to open and close them:
 
@@ -575,8 +599,8 @@ dialog to open and close them:
   when nothing is selected. Selecting an object or a tile opens its dialog
   again.
 - **time** / **light** / **generate** / **edit** / **plop** / **render** /
-  **fields** — plain visibility toggles (the time dialog is open by default,
-  the others closed).
+  **fields** / **texture** / **zones** — plain visibility toggles (the time
+  dialog is open by default, the others closed).
 
 The bar mirrors the open/close state with a straw highlight on the open
 buttons, and keeps itself in sync on every selection change. The dialog cards
@@ -643,6 +667,7 @@ node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
+node zones-e2e.js       # 34/34 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -783,7 +808,8 @@ dialog (mutual exclusion); and that Escape and the close button both hide it. It
 also confirms the outline draws with zero objects.
 
 `dialog-e2e.js` verifies the dialog system: that the bottom menu bar exists
-with its seven buttons (generate, edit, plop, object, tile, time, light), that
+with its eleven buttons (generate, edit, plop, object, tile, time, light,
+render, fields, texture, zones), that
 the time dialog is open and the light/generate/edit/plop dialogs are closed by
 default (the bar reflects all of it), that the object/tile buttons are disabled
 with no selection, that the bar toggles the time, light, generate, edit and
@@ -928,6 +954,20 @@ scale; and that the render **height** slider now lives in the render dialog
 (not the generate one) and still drives the render scale. It also asserts no
 unexpected page/console errors.
 
+`zones-e2e.js` verifies the zone primitive: the dialog is closed by default
+and the bar opens/closes it; **add** creates a named zone (an empty name gets
+the default *zone 2*), the fresh zone is selected, the name input is cleared
+after adding, and the dialog shows the name and tile count; selecting a zone
+in the select updates the selection; **delete** removes the selected zone and
+clears the selection; the lasso-add tool sets the zone tool, a lasso adds the
+enclosed tiles to the selected zone (including the map-centre tile), a
+second lasso over the same region adds no duplicates (set semantics), and the
+heightmap is untouched by zone edits; a second zone receives the same lasso
+tiles (multi-membership); the overlay tints a zone tile with the purple
+blend (pixel check against the pre-add colour) and leaves non-zone tiles
+untouched; and zones, tile counts and the selection survive a reload. It
+also asserts no unexpected page/console errors.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
@@ -952,7 +992,10 @@ unexpected page/console errors.
 `formatDayTime`, `fields`, `selectedField`, `fieldData`, `fieldPotential`,
 `sourcePotential`, `fieldGradient`, `fieldHessian`, `fieldMagnitude`,
 `fieldTintColour`,
-`refreshFieldData`, `addField`, `removeField`, `setSelectedField`, `state` for
+`refreshFieldData`, `addField`, `removeField`, `setSelectedField`,
+`zones`, `selectedZoneId`, `selectedZone`, `addZone`, `removeZone`,
+`setSelectedZone`, `addZoneTiles`, `saveZones`, `loadZones`,
+`updateZonesDialog`, `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
 `lightDir(azimuth, altitude)` returns the unit direction toward a light;
