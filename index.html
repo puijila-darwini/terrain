@@ -115,6 +115,10 @@
   #lightDialog select{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #lightDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
   #lightDialog input[type=range]:disabled{opacity:0.4;cursor:default}
+  #textureDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #textureDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #textureDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
+  #textureDialog button:disabled{opacity:0.5;cursor:default}
   #editDialog{right:14px;left:auto}
   #plopDialog{top:165px;left:14px;bottom:auto}
   #renderDialog{top:14px;right:14px;left:auto;bottom:auto}
@@ -395,11 +399,21 @@
     <label>type <span class="val" id="textureTypeVal"></span></label>
     <select id="textureSelect"></select>
   </div>
+  <div class="row">
+    <label>new texture name</label>
+    <input type="text" id="textureName" placeholder="name (required)">
+  </div>
+  <div class="row">
+    <label>colour</label>
+    <input type="color" id="textureColor" value="#9a9a9a">
+  </div>
   <div class="tools">
+    <button type="button" id="textureAdd" title="add a new flat-colour texture from the name and colour above">add</button>
+    <button type="button" id="textureDelete" title="delete the selected texture (user-defined only)">delete</button>
     <button type="button" data-tool="texture">paint</button>
     <button type="button" data-tool="texture-clear">clear</button>
   </div>
-  <div class="note">lasso a region to paint the selected texture; clear removes it from a region</div>
+  <div class="note">lasso a region to paint the selected texture; clear removes it from a region; add creates a flat-colour texture; delete removes a user-defined texture and clears the tiles painted with it</div>
 </div>
 
 <div id="plopDialog" class="objdialog" style="display:none">
@@ -1555,6 +1569,88 @@ function updateTextureSelect(){
   }
   selectedTextureType = sel.value;
   document.getElementById('textureTypeVal').textContent = sel.value;
+  updateTextureDeleteButton();
+}
+// Keep the delete button in sync with the selected type (disabled for built-ins).
+function updateTextureDeleteButton(){
+  const t = textureTypeById(selectedTextureType);
+  document.getElementById('textureDelete').disabled = !t || !t.custom;
+}
+
+// ---------- user-defined texture types ----------
+// A user-defined texture is a flat colour: { id, name, color, custom, bitmap },
+// where `bitmap` is a 64×64 canvas filled with the chosen colour. They live in
+// localStorage ('terrain-texture-types-v1') so they survive reloads; painted
+// tiles reference them by id and are validated against the full registry
+// (built-ins + user-defined) by loadTextures().
+const CUSTOM_TEXTURES_STORE_KEY = 'terrain-texture-types-v1';
+function makeFlatBitmap(color){
+  const S = 64;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const x = c.getContext('2d');
+  x.fillStyle = color;
+  x.fillRect(0, 0, S, S);
+  return c;
+}
+function textureSlug(name){
+  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'texture';
+}
+function saveCustomTextures(){
+  try {
+    localStorage.setItem(CUSTOM_TEXTURES_STORE_KEY, JSON.stringify(
+      textureTypes.filter(t => t.custom).map(t => ({ id: t.id, name: t.name, color: t.color }))));
+  } catch (e) {}
+}
+function loadCustomTextures(){
+  try {
+    const raw = localStorage.getItem(CUSTOM_TEXTURES_STORE_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return;
+    for (const t of arr){
+      if (!t.id || !t.name || !t.color || typeof t.color !== 'string') continue;
+      if (textureTypeById(t.id)) continue;
+      textureTypes.push({ id: t.id, name: t.name, color: t.color, custom: true, bitmap: makeFlatBitmap(t.color) });
+    }
+  } catch (e) {}
+}
+// Add a new flat-colour texture from the name + colour in the dialog. Returns
+// the new type, or null if the name is blank. The new type is auto-selected so
+// it can be painted immediately.
+function addCustomTexture(name, color){
+  const n = name.trim();
+  if (!n) return null;
+  const base = 'custom-' + textureSlug(n);
+  let id = base, k = 2;
+  while (textureTypeById(id)) id = base + '-' + k++;
+  const type = { id, name: n, color, custom: true, bitmap: makeFlatBitmap(color) };
+  textureTypes.push(type);
+  saveCustomTextures();
+  updateTextureSelect();
+  const sel = document.getElementById('textureSelect');
+  sel.value = id;
+  selectedTextureType = id;
+  document.getElementById('textureTypeVal').textContent = id;
+  updateTextureDeleteButton();
+  return type;
+}
+// Delete a user-defined texture: remove it from the registry, clear the tiles
+// painted with it, and persist both. Built-ins are never deleted.
+function deleteCustomTexture(id){
+  const idx = textureTypes.findIndex(t => t.id === id);
+  if (idx < 0) return;
+  const t = textureTypes[idx];
+  if (!t.custom) return;
+  textureTypes.splice(idx, 1);
+  if (textures){
+    for (let p = 0; p < textures.length; p++)
+      if (textures[p] === id) textures[p] = null;
+    dirty = true;
+    saveTextures();
+  }
+  saveCustomTextures();
+  updateTextureSelect();
 }
 
 // ---------- heightmap ----------
@@ -2002,6 +2098,15 @@ document.getElementById('textureClose').addEventListener('click', () => showDial
 document.getElementById('textureSelect').addEventListener('change', e => {
   selectedTextureType = e.target.value;
   document.getElementById('textureTypeVal').textContent = e.target.value;
+  updateTextureDeleteButton();
+});
+document.getElementById('textureAdd').addEventListener('click', () => {
+  const name = document.getElementById('textureName').value;
+  const color = document.getElementById('textureColor').value;
+  if (addCustomTexture(name, color)) document.getElementById('textureName').value = '';
+});
+document.getElementById('textureDelete').addEventListener('click', () => {
+  deleteCustomTexture(selectedTextureType);
 });
 updateDialogBar();
 function hexToRgb(hex){
@@ -3698,6 +3803,8 @@ window.__terrain = {
   saveTextures,
   loadTextures,
   updateTextureSelect,
+  addCustomTexture,
+  deleteCustomTexture,
   get textures(){ return textures; },
   get selectedTextureType(){ return selectedTextureType; },
   setObjSize,
@@ -3781,6 +3888,7 @@ makeDemo();
 resetView();
 loadObjects();
 loadFields();
+loadCustomTextures();
 loadTextures();
 updateTextureSelect();
 refreshFieldData();

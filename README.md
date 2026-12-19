@@ -266,7 +266,19 @@ removes the texture from the region. Texture assignments persist across reload
 under the `'terrain-textures-v1'` localStorage key and are reset to nulls when
 the source image or resolution changes.
 
-Adding a new type is a matter of adding one entry to `textureTypes` — the
+User-defined textures: the dialog also has a **name** field (required), a
+**colour** picker, and **add** / **delete** buttons. **add** creates a new
+flat-colour texture (a 64×64 canvas filled with the chosen colour, i.e. a
+bitmap type with no per-tile variation); the id is derived from the name
+(`custom-` + slug, with a `-2`, `-3`, … suffix on collision) and the new type
+is auto-selected so it can be painted immediately. **delete** removes the
+selected user-defined texture from the registry and clears every tile painted
+with it (built-ins cannot be deleted — the button is disabled for them).
+User-defined types persist across reload under the
+`'terrain-texture-types-v1'` localStorage key, so painted tiles keep their
+texture after a reload.
+
+Adding a built-in type is a matter of adding one entry to `textureTypes` — the
 dialog select, the renderer, and the persistence layer all pick it up.
 
 ## Known issues
