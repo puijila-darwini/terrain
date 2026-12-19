@@ -435,6 +435,10 @@
     <input type="range" id="waterOpacitySlider" min="0" max="1" step="0.01" value="1" title="water opacity — 0 = bathymetry visible, 1 = flat single-colour surface">
   </div>
   <div class="row">
+    <label>grid <span class="val" id="gridVal">on</span></label>
+    <input type="checkbox" id="gridCheck" checked title="show the tile wireframe gridlines (on/off)">
+  </div>
+  <div class="row">
     <label>sub-tile grid <span class="val" id="subgridVal">off</span></label>
     <input type="checkbox" id="subgridCheck" title="show the 3×3 sub-tile grid inside each tile (object placement resolution)">
   </div>
@@ -516,6 +520,7 @@ let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisi
 let textures = null;    // per-tile texture type id (string) or null, index j * N + i
 let selectedTextureType = null; // the texture type selected for painting
 let waterOpacity = 1;     // water surface opacity (0 = bathymetry visible, 1 = flat single-colour surface)
+let showGrid = true;      // show the tile wireframe gridlines (0 = off regardless of transparency)
 let showSubgrid = false;  // show the 3×3 sub-tile grid inside each tile (object placement resolution)
 // ---------- lighting ----------
 // Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
@@ -525,10 +530,6 @@ let lights = [
   { azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 }, // the sun (warm)
 ];
 let ambient = { level: 0.15, color: [0.478, 0.51, 0.722] }; // dim blue fill for night
-// Fraction of a wall's unshaded band colour to blend into a face that is in
-// shadow (facing away from every light), so it reads as the same rock
-// instead of a black void.
-const WALL_FILL = 0.5;
 let dayCycle = false;     // when true, the sun (lights[0]) follows the simulation clock
 // Height (in height units) above the terrain at which a light emitted by an
 // object sits — like a lamp on top of the object, so it reaches surrounding
@@ -999,7 +1000,7 @@ function render(){
           const t = textures ? textures[j * N + i] : null;
           if (t){
             const tex = textureCanvas(textureTypeById(t), i, j);
-            if (tex) drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, k);
+            if (tex) drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, k, landColor, bandColorNum(b));
           }
         }
         if (below.length >= 3) fillPoly(below, waterStr);
@@ -1020,15 +1021,16 @@ function render(){
   // silhouette but a solid cliff face that terminates at one flat level. The
   // far edges (i = 0, j = 0) face away from the viewer and are occluded by
   // the block, so they are not drawn. Each wall segment is clipped against
-  // the flat water plane: above the waterline it renders as rock (the
-  // terrain's band colour shaded with the wall's outward normal), below it as
-  // water-tinted rock so it blends with the flat water surface. Where the
-  // terrain is underwater the wall's top edge is lifted up to the water
-  // plane, so the flat water surface meets the cliff face and the waterline
-  // continues straight along the edge over the submerged tiles too.
+  // the flat water plane: above the waterline it renders as rock in the
+  // terrain's band colour (unshaded — the cliff simply borrows the colour of
+  // the tile it drops from), below it as water-tinted rock so it blends with
+  // the flat water surface. Where the terrain is underwater the wall's top
+  // edge is lifted up to the water plane, so the flat water surface meets the
+  // cliff face and the waterline continues straight along the edge over the
+  // submerged tiles too.
   let hBase = 1;
   for (let p = 0; p < H.length; p++) if (H[p] < hBase) hBase = H[p];
-  const drawWallSegment = (i0, j0, h0, i1, j1, h1, nx, ny) => {
+  const drawWallSegment = (i0, j0, h0, i1, j1, h1) => {
     // Where the terrain is underwater, the wall's top edge is lifted up to the
     // water plane so the flat water surface meets the cliff face and the
     // waterline has a face to run along at the edge of the map. Straddling
@@ -1048,31 +1050,16 @@ function render(){
         { x: xb, y: yb, h: hBase },
       ];
       const { above, below } = clipTri(wallVerts);
-      // Band colour and point-light height follow the terrain (h0/h1), not the
-      // lifted wall top (ha/hb): the wall is the terrain's cliff, so its rock
-      // colour tracks the terrain's elevation even where the top is lifted to
-      // the water plane over submerged tiles.
+      // The wall borrows the terrain's band colour directly — no normal
+      // shading, so the cliff is as dark as the terrain is dark and as bright
+      // as the terrain is bright. The band follows the terrain heights
+      // (h0/h1), not the lifted wall top (ha/hb), so its colour tracks the
+      // terrain's elevation even where the top is lifted to the water plane
+      // over submerged tiles.
       const avg = (h0 + h1) / 2;
       const b = Math.min(B - 1, Math.floor(avg * B));
-      const rock = shade(bandColorNum(b), nx, ny, 0, lightDirs, pointLights, (a0 + b0) / 2, (a1 + b1) / 2, avg);
-      // A wall facing away from every light gets only ambient and renders
-      // nearly black; lift it toward the terrain's band colour so a shadowed
-      // face still reads as the same rock instead of a black void.
-      let wallRock = rock;
-      let illum = 0;
-      for (let li = 0; li < lightDirs.length; li++){
-        const L = lightDirs[li];
-        const i = nx * L[0] + ny * L[1];
-        if (i > 0) illum += L[3] * i;
-      }
-      if (illum <= 0){
-        const band = bandColorNum(b);
-        wallRock = [
-          rock[0] + (band[0] * 255 - rock[0]) * WALL_FILL,
-          rock[1] + (band[1] * 255 - rock[1]) * WALL_FILL,
-          rock[2] + (band[2] * 255 - rock[2]) * WALL_FILL,
-        ];
-      }
+      const band = bandColorNum(b);
+      const wallRock = [band[0] * 255, band[1] * 255, band[2] * 255];
       const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
       if (above.length >= 3) fillPoly(above, rockStr);
       if (below.length >= 3){
@@ -1105,15 +1092,13 @@ function render(){
       }
     }
   };
-  // i = N edge (right / lower-right): vertices (N, j) -> (N, j + 1), outward
-  // normal +i (facing the viewer)
+  // i = N edge (right / lower-right): vertices (N, j) -> (N, j + 1)
   for (let j = 0; j < N; j++){
-    drawWallSegment(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N], 1, 0);
+    drawWallSegment(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N]);
   }
-  // j = N edge (bottom / lower-left): vertices (i, N) -> (i + 1, N), outward
-  // normal +j (facing the viewer)
+  // j = N edge (bottom / lower-left): vertices (i, N) -> (i + 1, N)
   for (let i = 0; i < N; i++){
-    drawWallSegment(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1], 0, 1);
+    drawWallSegment(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1]);
   }
 
   // Waterline on the cliff walls: the intersection of the flat water plane with
@@ -1134,22 +1119,24 @@ function render(){
   ctx.lineWidth = 2;
   ctx.stroke(waterline);
 
-  for (let k = 0; k < B; k++){
-    ctx.strokeStyle = bandColor(k);
-    ctx.lineWidth = 1;
-    ctx.stroke(bandsLand[k]);
+  if (showGrid){
+    for (let k = 0; k < B; k++){
+      ctx.strokeStyle = bandColor(k);
+      ctx.lineWidth = 1;
+      ctx.stroke(bandsLand[k]);
+    }
+    for (let k = 0; k < B; k++){
+      ctx.strokeStyle = waterColor(k);
+      ctx.lineWidth = 1;
+      ctx.stroke(bandsWater[k]);
+    }
+    ctx.strokeStyle = 'rgba(242,230,166,0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke(boundaryLand);
+    ctx.strokeStyle = 'rgba(65,145,165,0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke(boundaryWater);
   }
-  for (let k = 0; k < B; k++){
-    ctx.strokeStyle = waterColor(k);
-    ctx.lineWidth = 1;
-    ctx.stroke(bandsWater[k]);
-  }
-  ctx.strokeStyle = 'rgba(242,230,166,0.85)';
-  ctx.lineWidth = 2;
-  ctx.stroke(boundaryLand);
-  ctx.strokeStyle = 'rgba(65,145,165,0.85)';
-  ctx.lineWidth = 2;
-  ctx.stroke(boundaryWater);
 
   drawSubgrid();
   drawLasso();
@@ -1464,7 +1451,7 @@ function textureCanvas(type, i, j){
 // (0,0)/(1,1)/(0,1) for tri 1, which is exactly the bilinear map on the quad
 // (both triangles agree on the v00–v11 diagonal) and lands the texture's
 // corners on the fill's true corners.
-function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, tri){
+function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, tri, landColor, band){
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   ctx.save();
   ctx.beginPath();
@@ -1487,6 +1474,27 @@ function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, tri)
   }
   ctx.globalAlpha = TEXTURE_ALPHA;
   ctx.drawImage(tex, 0, 0, 1, 1);
+  ctx.restore();
+  // Light the texture: the shaded land colour is band * F, so the light
+  // factor F = land/band is the multiplier that makes the texture darken and
+  // brighten with the lights exactly like the fill. Multiplying by the
+  // factor (not the land colour itself) keeps the texture's own hue; the
+  // multiply composite clamps at 1, so the texture never gets brighter than
+  // its own colour.
+  const lf = [
+    clamp(landColor[0] / (band[0] * 255), 0, 1) * 255,
+    clamp(landColor[1] / (band[1] * 255), 0, 1) * 255,
+    clamp(landColor[2] / (band[2] * 255), 0, 1) * 255,
+  ];
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(poly[0].x, poly[0].y);
+  for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
+  ctx.closePath();
+  ctx.clip();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = `rgb(${Math.round(lf[0])},${Math.round(lf[1])},${Math.round(lf[2])})`;
+  ctx.fill();
   ctx.restore();
 }
 // Apply the selected texture type to the lassoed vertices.
@@ -1954,6 +1962,11 @@ document.getElementById('subgridCheck').addEventListener('change', e => {
   showSubgrid = e.target.checked;
   document.getElementById('subgridVal').textContent = showSubgrid ? 'on' : 'off';
   dirty = true; // the sub-tile grid changes the render
+});
+document.getElementById('gridCheck').addEventListener('change', e => {
+  showGrid = e.target.checked;
+  document.getElementById('gridVal').textContent = showGrid ? 'on' : 'off';
+  dirty = true; // the gridlines change the render
 });
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
@@ -3718,6 +3731,7 @@ window.__terrain = {
   get water(){ return water; },
   get gridTransparency(){ return gridTransparency; },
   get waterOpacity(){ return waterOpacity; },
+  get showGrid(){ return showGrid; },
   get showSubgrid(){ return showSubgrid; },
   get lassoPath(){ return lassoPath; },
   get moveToSelect(){ return moveToSelect; },

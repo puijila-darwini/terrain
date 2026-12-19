@@ -196,20 +196,19 @@ straw where it's land, teal where it's submerged. Moving the slider only
 re-renders: it changes no heights and pushes no undo entry.
 
 The cliff walls are clipped against the same plane: above the waterline they
-render as rock in the terrain's band colour, shaded with the wall's outward
-normal (the i = N wall faces the default light, the j = N wall sits in
-shadow); a face in shadow — one facing away from every light — is blended
-toward its unshaded band colour by `WALL_FILL` (0.5) so it reads as the same
-rock rather than a black void; below the waterline they render as rock
-blended toward the flat water surface by the water opacity slider — so at the
-default opacity the underwater wall is exactly the flat water colour
-(51,108,116) and the wall meets the water surface with no seam. The wall's
-top edge is lifted to the water plane wherever the terrain is underwater:
-segments fully above the water follow the terrain, segments fully underwater
-run flat at the water level, and straddling segments are split at the
-terrain–water crossing so only the submerged part is lifted — the flat water
-surface then meets the cliff face, and the wall's rock colour keeps tracking
-the terrain's elevation (the submerged cliff is the terrain's cliff). The
+render as rock in the terrain's band colour, unshaded — the wall borrows the
+underlying tile's band colour directly (no normal-based lighting, so the
+cliff is dark where the terrain is dark and bright where it is bright);
+below the waterline they render as rock blended toward the flat water
+surface by the water opacity slider — so at the default opacity the
+underwater wall is exactly the flat water colour (51,108,116) and the wall
+meets the water surface with no seam. The wall's top edge is lifted to the
+water plane wherever the terrain is underwater: segments fully above the
+water follow the terrain, segments fully underwater run flat at the water
+level, and straddling segments are split at the terrain–water crossing so
+only the submerged part is lifted — the flat water surface then meets the
+cliff face, and the wall's rock colour keeps tracking the terrain's
+elevation (the submerged cliff is the terrain's cliff). The
 base is flat: every wall terminates at the global minimum height
 (`hBase = min(H)`), so the block has one flat bottom in the usual isometric
 style. The waterline on the walls — the intersection of the flat water plane
@@ -226,7 +225,12 @@ rather than flat).
 Per-tile bitmap textures: pick a texture type, lasso a region, and apply it to
 every tile inside. Textures are drawn over the shaded fill at 85% opacity
 (`TEXTURE_ALPHA`), land only — the water clip is applied first, so submerged
-tiles show water, not texture.
+tiles show water, not texture. The texture is then multiplied by the light
+factor of its tile — the shaded land colour divided by the band colour — so
+it darkens and brightens with the lights exactly like the fill, while keeping
+the texture's own hue (the multiply composite clamps at 1, so the texture
+never gets brighter than its own colour; a field tint on the tile also
+reaches the texture through the same factor).
 
 The texture registry (`textureTypes` in `index.html`) supports an arbitrary
 number of types. Each type is self-describing in one of two shapes:
@@ -522,8 +526,10 @@ dialog:
   **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
   (invisible), the **water opacity** slider, 0 (bathymetry visible:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
-  surface over all water; the default), and the **show subgrid** checkbox,
-  which toggles the faint 3×3 subgrid lines over the terrain (see
+  surface over all water; the default), the **grid** checkbox (on/off for the
+  wireframe gridlines themselves — when off, no gridlines are drawn regardless
+  of the transparency slider), and the **show subgrid** checkbox, which
+  toggles the faint 3×3 subgrid lines over the terrain (see
   [Objects](#objects)); off by default.
 - **fields** — the fields panel (see [Fields](#fields)): the field list and
   the rank and render-mode selects. Sources are attached to objects (see
