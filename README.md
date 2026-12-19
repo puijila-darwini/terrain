@@ -203,16 +203,23 @@ toward its unshaded band colour by `WALL_FILL` (0.5) so it reads as the same
 rock rather than a black void; below the waterline they render as rock
 blended toward the flat water surface by the water opacity slider — so at the
 default opacity the underwater wall is exactly the flat water colour
-(51,108,116) and the wall meets the water surface with no seam. The base is
-flat: every wall terminates at the global minimum height (`hBase = min(H)`),
-so the block has one flat bottom in the usual isometric style. The waterline
-on the walls — the intersection of the flat water plane with each near-edge
-wall — is drawn as a 2px line (`rgba(110,196,208,0.9)`) so the water level is
-visible at the edge of the map, where water meets land; only the part of a
-wall standing above the waterline is outlined, and segments fully underwater
-are skipped. The outer boundary stroke itself follows the terrain on both near
-edges (each segment is stroked between its two corner heights, so the edge
-line is jagged with the terrain rather than flat).
+(51,108,116) and the wall meets the water surface with no seam. The wall's
+top edge is lifted to the water plane wherever the terrain is underwater:
+segments fully above the water follow the terrain, segments fully underwater
+run flat at the water level, and straddling segments are split at the
+terrain–water crossing so only the submerged part is lifted — the flat water
+surface then meets the cliff face, and the wall's rock colour keeps tracking
+the terrain's elevation (the submerged cliff is the terrain's cliff). The
+base is flat: every wall terminates at the global minimum height
+(`hBase = min(H)`), so the block has one flat bottom in the usual isometric
+style. The waterline on the walls — the intersection of the flat water plane
+with each near-edge wall — is drawn as one straight 2px line
+(`rgba(110,196,208,0.9)`) per edge, so the water level runs as an unbroken
+line along the whole edge: over land it sits on the rock face above the
+water, over water it sits at the top of the lifted wall. The outer boundary
+stroke itself follows the terrain on both near edges (each segment is stroked
+between its two corner heights, so the edge line is jagged with the terrain
+rather than flat).
 
 ## Textures
 
@@ -612,6 +619,7 @@ node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
+node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -621,6 +629,17 @@ water-ish pixels (all land), at 1 zero land-ish pixels (all wet), at 0.5 both
 are present, and the water-pixel count is monotonic in the level. It also
 drives the slider's `input` event to check the user path updates `state.water`
 and the label.
+
+`waterline-e2e.js` verifies the waterline on the cliff walls by pixel: the bold
+waterline (rgba(110,196,208,0.9), 2px) must run as one straight line along both
+near edges — INCLUDING over the submerged tiles — and the wall below it must be
+filled (water/rock), not the phthalo background void. For each edge it scans a
+window at every visible segment midpoint at the water level (the stroke is a
+diagonal, so a single midpoint pixel is often only partially covered; the
+waterline family is matched by `b>=160 && g>=140 && r>=75 && b>g && g>r`, which
+excludes the teal boundary stroke, flat water, rock, and background), asserts
+the wall is filled 6px below the waterline over every submerged segment, and
+checks straightness at 60 points per edge.
 
 `walker-e2e.js` verifies the walker: it selects the walker tool, clicks the
 canvas to place one (asserting type/size/bounds), checks the cube is drawn

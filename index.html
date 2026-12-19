@@ -1022,54 +1022,87 @@ function render(){
   // the block, so they are not drawn. Each wall segment is clipped against
   // the flat water plane: above the waterline it renders as rock (the
   // terrain's band colour shaded with the wall's outward normal), below it as
-  // water-tinted rock so it blends with the flat water surface.
+  // water-tinted rock so it blends with the flat water surface. Where the
+  // terrain is underwater the wall's top edge is lifted up to the water
+  // plane, so the flat water surface meets the cliff face and the waterline
+  // continues straight along the edge over the submerged tiles too.
   let hBase = 1;
   for (let p = 0; p < H.length; p++) if (H[p] < hBase) hBase = H[p];
   const drawWallSegment = (i0, j0, h0, i1, j1, h1, nx, ny) => {
-    const x0 = sx(i0, j0, h0), y0 = sy(i0, j0, h0);
-    const x1 = sx(i1, j1, h1), y1 = sy(i1, j1, h1);
-    const xb = sx(i0, j0, hBase), yb = sy(i0, j0, hBase);
-    const xc = sx(i1, j1, hBase), yc = sy(i1, j1, hBase);
-    // wall quad: top edge (0 -> 1) at terrain height, bottom edge (3 -> 2)
-    // at the flat bedrock base
-    const wallVerts = [
-      { x: x0, y: y0, h: h0 },
-      { x: x1, y: y1, h: h1 },
-      { x: xc, y: yc, h: hBase },
-      { x: xb, y: yb, h: hBase },
-    ];
-    const { above, below } = clipTri(wallVerts);
-    const avg = (h0 + h1) / 2;
-    const b = Math.min(B - 1, Math.floor(avg * B));
-    const rock = shade(bandColorNum(b), nx, ny, 0, lightDirs, pointLights, (i0 + i1) / 2, (j0 + j1) / 2, avg);
-    // A wall facing away from every light gets only ambient and renders
-    // nearly black; lift it toward the terrain's band colour so a shadowed
-    // face still reads as the same rock instead of a black void.
-    let wallRock = rock;
-    let illum = 0;
-    for (let li = 0; li < lightDirs.length; li++){
-      const L = lightDirs[li];
-      const i = nx * L[0] + ny * L[1];
-      if (i > 0) illum += L[3] * i;
-    }
-    if (illum <= 0){
-      const band = bandColorNum(b);
-      wallRock = [
-        rock[0] + (band[0] * 255 - rock[0]) * WALL_FILL,
-        rock[1] + (band[1] * 255 - rock[1]) * WALL_FILL,
-        rock[2] + (band[2] * 255 - rock[2]) * WALL_FILL,
+    // Where the terrain is underwater, the wall's top edge is lifted up to the
+    // water plane so the flat water surface meets the cliff face and the
+    // waterline has a face to run along at the edge of the map. Straddling
+    // segments are split at the terrain-water crossing so the rock part
+    // follows the terrain exactly and only the submerged part is lifted.
+    const wall = (a0, a1, ha, b0, b1, hb) => {
+      const x0 = sx(a0, a1, ha), y0 = sy(a0, a1, ha);
+      const x1 = sx(b0, b1, hb), y1 = sy(b0, b1, hb);
+      const xb = sx(a0, a1, hBase), yb = sy(a0, a1, hBase);
+      const xc = sx(b0, b1, hBase), yc = sy(b0, b1, hBase);
+      // wall quad: top edge (0 -> 1) at the given height, bottom edge (3 -> 2)
+      // at the flat bedrock base
+      const wallVerts = [
+        { x: x0, y: y0, h: ha },
+        { x: x1, y: y1, h: hb },
+        { x: xc, y: yc, h: hBase },
+        { x: xb, y: yb, h: hBase },
       ];
-    }
-    const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
-    if (above.length >= 3) fillPoly(above, rockStr);
-    if (below.length >= 3){
-      // below the waterline: blend the rock toward the flat water surface by
-      // waterOpacity (at opacity 1 the underwater wall is the water colour,
-      // at opacity 0 it stays rock, i.e. visible through clear water)
-      const wStr = flatWater
-        ? `rgb(${Math.round(wallRock[0] + (flatWater[0] - wallRock[0]) * waterOpacity)},${Math.round(wallRock[1] + (flatWater[1] - wallRock[1]) * waterOpacity)},${Math.round(wallRock[2] + (flatWater[2] - wallRock[2]) * waterOpacity)})`
-        : rockStr;
-      fillPoly(below, wStr);
+      const { above, below } = clipTri(wallVerts);
+      // Band colour and point-light height follow the terrain (h0/h1), not the
+      // lifted wall top (ha/hb): the wall is the terrain's cliff, so its rock
+      // colour tracks the terrain's elevation even where the top is lifted to
+      // the water plane over submerged tiles.
+      const avg = (h0 + h1) / 2;
+      const b = Math.min(B - 1, Math.floor(avg * B));
+      const rock = shade(bandColorNum(b), nx, ny, 0, lightDirs, pointLights, (a0 + b0) / 2, (a1 + b1) / 2, avg);
+      // A wall facing away from every light gets only ambient and renders
+      // nearly black; lift it toward the terrain's band colour so a shadowed
+      // face still reads as the same rock instead of a black void.
+      let wallRock = rock;
+      let illum = 0;
+      for (let li = 0; li < lightDirs.length; li++){
+        const L = lightDirs[li];
+        const i = nx * L[0] + ny * L[1];
+        if (i > 0) illum += L[3] * i;
+      }
+      if (illum <= 0){
+        const band = bandColorNum(b);
+        wallRock = [
+          rock[0] + (band[0] * 255 - rock[0]) * WALL_FILL,
+          rock[1] + (band[1] * 255 - rock[1]) * WALL_FILL,
+          rock[2] + (band[2] * 255 - rock[2]) * WALL_FILL,
+        ];
+      }
+      const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
+      if (above.length >= 3) fillPoly(above, rockStr);
+      if (below.length >= 3){
+        // below the waterline: blend the rock toward the flat water surface by
+        // waterOpacity (at opacity 1 the underwater wall is the water colour,
+        // at opacity 0 it stays rock, i.e. visible through clear water)
+        const wStr = flatWater
+          ? `rgb(${Math.round(wallRock[0] + (flatWater[0] - wallRock[0]) * waterOpacity)},${Math.round(wallRock[1] + (flatWater[1] - wallRock[1]) * waterOpacity)},${Math.round(wallRock[2] + (flatWater[2] - wallRock[2]) * waterOpacity)})`
+          : rockStr;
+        fillPoly(below, wStr);
+      }
+    };
+    if (h0 > water && h1 > water){
+      // whole segment above the water: the wall follows the terrain
+      wall(i0, j0, h0, i1, j1, h1);
+    } else if (h0 <= water && h1 <= water){
+      // whole segment underwater: lift the wall up to the water level
+      wall(i0, j0, water, i1, j1, water);
+    } else {
+      // straddling: split at the terrain-water crossing so the rock part
+      // follows the terrain and only the submerged part is lifted to water
+      const tW = (water - h0) / (h1 - h0);
+      const iW = i0 + (i1 - i0) * tW, jW = j0 + (j1 - j0) * tW;
+      if (h0 > water){
+        wall(i0, j0, h0, iW, jW, water);
+        wall(iW, jW, water, i1, j1, water);
+      } else {
+        wall(i0, j0, water, iW, jW, water);
+        wall(iW, jW, water, i1, j1, h1);
+      }
     }
   };
   // i = N edge (right / lower-right): vertices (N, j) -> (N, j + 1), outward
@@ -1085,25 +1118,18 @@ function render(){
 
   // Waterline on the cliff walls: the intersection of the flat water plane with
   // each near-edge wall, drawn as a thick line so the water level is visible at
-  // the edge of the map (where water meets land). Only the part of a wall that
-  // stands above the waterline is outlined.
+  // the edge of the map. The wall now rises to the water level over submerged
+  // terrain, so the waterline runs as one straight line along the whole edge —
+  // over land it sits on the rock face above the water, over water it sits at
+  // the top of the lifted wall.
   const waterline = new Path2D();
-  const addWaterline = (i0, j0, h0, i1, j1, h1) => {
+  const addWaterline = (i0, j0, i1, j1) => {
     if (water <= hBase) return; // no water to mark
-    if (h0 <= water && h1 <= water) return; // segment fully underwater
-    const tW = (h1 === h0) ? 0 : (water - h0) / (h1 - h0);
-    let tA, tB;
-    if (h0 > water && h1 > water){ tA = 0; tB = 1; }
-    else if (h0 > water){ tA = 0; tB = tW; }
-    else { tA = tW; tB = 1; }
-    if (tB - tA < 1e-6) return;
-    const iA = i0 + (i1 - i0) * tA, jA = j0 + (j1 - j0) * tA;
-    const iB = i0 + (i1 - i0) * tB, jB = j0 + (j1 - j0) * tB;
-    waterline.moveTo(sx(iA, jA, water), sy(iA, jA, water));
-    waterline.lineTo(sx(iB, jB, water), sy(iB, jB, water));
+    waterline.moveTo(sx(i0, j0, water), sy(i0, j0, water));
+    waterline.lineTo(sx(i1, j1, water), sy(i1, j1, water));
   };
-  for (let j = 0; j < N; j++) addWaterline(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N]);
-  for (let i = 0; i < N; i++) addWaterline(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1]);
+  for (let j = 0; j < N; j++) addWaterline(N, j, N, j + 1);
+  for (let i = 0; i < N; i++) addWaterline(i, N, i + 1, N);
   ctx.strokeStyle = 'rgba(110,196,208,0.9)';
   ctx.lineWidth = 2;
   ctx.stroke(waterline);
