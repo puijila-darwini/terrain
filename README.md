@@ -522,8 +522,11 @@ the *inspect* tool button and the status line; everything else lives in a
 dialog:
 
 - **generate** (bottom-left) — the setup panel: *load image…* (heightmap
-  import), **map size** (grid resolution), **height** (terrain scale) and
-  **water** (the datum level).
+  import), **map size** (grid resolution), **water** (the datum level), the
+  noise-generation controls — **seed** (random seed, with a *rand* button),
+  **noise scale** (the value-noise cell size) and **height scale** (true
+  height scaling of the heightmap data, 0.2–2, default 1) — and the
+  **regenerate** button.
 - **edit** (bottom-right) — the terrain-editing panel: the four lasso tools
   (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
   **undo**.
@@ -535,6 +538,7 @@ dialog:
   daily motion, its length, and where it sits in the cycle).
 - **light** (top-right) — the lighting.
 - **render** (top-right, above the light dialog) — the render-look panel: the
+  **height** slider (terrain scale — the render height of the heightmap), the
   **gridlines** slider, wireframe edge transparency from 0 (opaque) to 1
   (invisible), the **water opacity** slider, 0 (bathymetry visible:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
@@ -632,12 +636,13 @@ node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
 node render-e2e.js      # 21/21 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
-node texture-e2e.js       # 30/30 assertions; exit 0 on pass
+node texture-e2e.js       # 41/41 assertions; exit 0 on pass
 node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
+node generate-e2e.js    # 25/25 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -907,11 +912,27 @@ texture corners on the fill's true corners, while the old mapping reads
 the bottom-right (yellow) quadrant there. It also asserts no unexpected
 page/console errors.
 
+`generate-e2e.js` verifies the noise-generation controls: that the defaults
+(seed 1337, noise scale 16, height scale 1) reproduce the original terrain
+(the heightmap spans exactly [0, 1]); that the seed is deterministic (the same
+seed twice gives an identical heightmap, a different seed a different one) and
+that the noise scale changes the terrain cell size (deterministically); that
+**height scale** is a *true* scaling of the heightmap data — at 2 the heightmap
+spans [0, 2], every vertex is rescaled by exactly 2 (so edits and textures are
+preserved, unlike a regenerate), and the label shows "2.00"; that the water
+datum stays an absolute level (with water fixed at 0.5, the land fraction at
+height scale 2 exceeds the one at 0.5, and at 0.5 there is no land at all);
+that the sliders and seed input drive the state via their `input`/`change`
+events; that the regenerate button regenerates while preserving the height
+scale; and that the render **height** slider now lives in the render dialog
+(not the generate one) and still drives the render scale. It also asserts no
+unexpected page/console errors.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
-`resetView`, `setResolution`, `setHeight`, `heightAt`, `setVertexHeight`,
-`heightAtF`,
+`resetView`, `setResolution`, `setHeight`, `setSeed`, `setNoiseScale`,
+`setHeightScale`, `regenerate`, `heightAt`, `setVertexHeight`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
 `gridPos`, `tileScreenPos`, `tileCorners`, `flattenRect`, `setAmount`, `setWater`,
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
@@ -921,7 +942,8 @@ page/console errors.
 `updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
-`amount`, `water`, `gridTransparency`, `waterOpacity`, `setWaterOpacity`,
+`N`, `amount`, `water`, `genSeed`, `genNoiseScale`, `heightScale`,
+`gridTransparency`, `waterOpacity`, `setWaterOpacity`,
 `lassoPath`,
 `objSize`, `lights`, `ambient`, `dayCycle`, `dayLengthMs`, `dayPhaseMs`,
 `seasonAlt`, `seasonAz`, `setLight`, `addLight`, `removeLight`, `setAmbient`,

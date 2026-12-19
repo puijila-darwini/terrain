@@ -119,6 +119,10 @@
   #textureDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #textureDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
   #textureDialog button:disabled{opacity:0.5;cursor:default}
+  #generateDialog .seedrow{display:flex;gap:4px}
+  #generateDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #generateDialog .seedrow button{flex:0 0 auto}
+  #generateDialog #regenerateBtn{width:100%;margin-top:12px}
   #editDialog{right:14px;left:auto}
   #plopDialog{top:165px;left:14px;bottom:auto}
   #renderDialog{top:14px;right:14px;left:auto;bottom:auto}
@@ -361,13 +365,25 @@
     <input type="range" id="resSlider" min="32" max="256" step="16" value="128">
   </div>
   <div class="row">
-    <label>height <span class="val" id="heightVal">60</span></label>
-    <input type="range" id="heightSlider" min="10" max="160" step="5" value="60">
+    <label>seed <span class="val" id="seedVal">1337</span></label>
+    <div class="seedrow">
+      <input type="number" id="seedInput" min="0" max="999999" value="1337">
+      <button id="seedRandBtn" type="button" title="random seed">rand</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>noise scale <span class="val" id="noiseScaleVal">16</span></label>
+    <input type="range" id="noiseScaleSlider" min="2" max="48" step="2" value="16" title="noise cell size (smaller = finer detail)">
+  </div>
+  <div class="row">
+    <label>height scale <span class="val" id="heightScaleVal">1.00</span></label>
+    <input type="range" id="heightScaleSlider" min="0.2" max="2" step="0.05" value="1" title="true height scaling of the heightmap data (not the render height)">
   </div>
   <div class="row">
     <label>water <span class="val" id="waterVal">0.50</span></label>
     <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
   </div>
+  <button id="regenerateBtn" type="button">regenerate</button>
 </div>
 
 <div id="editDialog" class="objdialog" style="display:none">
@@ -439,6 +455,10 @@
   <div class="cardhead">
     <h3>render</h3>
     <button id="renderClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>height <span class="val" id="heightVal">60</span></label>
+    <input type="range" id="heightSlider" min="10" max="160" step="5" value="60" title="terrain height in pixels (render scale)">
   </div>
   <div class="row">
     <label>gridlines <span class="val" id="gridTransVal">0.00</span></label>
@@ -517,7 +537,7 @@ const ZMIN = 0.05, ZMAX = 10;
 // ---------- state ----------
 let N = 128;            // cells per side (N+1 height samples)
 let hs = 60;            // height scale (px at zoom 1)
-let H = null;           // Float32Array (N+1)*(N+1), normalised 0..1
+let H = null;           // Float32Array (N+1)*(N+1), heightmap in [0, heightScale]
 let scale = 1;
 let camX = 0, camY = 0; // world point at the screen centre
 let imageSrc = null;    // Image or canvas to re-sample from
@@ -529,7 +549,10 @@ let selectedObject = null;  // the selected object (reference) for the propertie
 let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
 let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
-let water = 0.5;        // datum level in normalised height (0..1); below = wet
+let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
+let genSeed = 1337;     // random seed for the demo noise field
+let genNoiseScale = 16; // noise cell size for the demo base layer (smaller = finer detail)
+let heightScale = 1;    // true height scaling of the heightmap data (0.2..2); H ∈ [0, heightScale]
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
 let textures = null;    // per-tile texture type id (string) or null, index j * N + i
 let selectedTextureType = null; // the texture type selected for painting
@@ -748,7 +771,7 @@ function bandColor(k){
 // water colour for a submerged band: deeper (lower k) = darker blue,
 // shallower (higher k, near the waterline) = lighter teal
 function waterColorNum(k){
-  const top = Math.max(1, Math.floor(water * B)); // highest submerged band (the waterline)
+  const top = Math.max(1, Math.floor((water / heightScale) * B)); // highest submerged band (the waterline)
   const t = k / top;
   return [(10 + 55 * t) / 255, (30 + 115 * t) / 255, (55 + 110 * t) / 255];
 }
@@ -757,7 +780,7 @@ function waterColor(k){
   // at water opacity 1 the surface is a single colour, so every water edge
   // blends toward the waterline (surface) colour as the slider rises
   if (waterOpacity > 0){
-    const f = waterColorNum(Math.max(1, Math.floor(water * B)));
+    const f = waterColorNum(Math.max(1, Math.floor((water / heightScale) * B)));
     c = [
       c[0] + (f[0] - c[0]) * waterOpacity,
       c[1] + (f[1] - c[1]) * waterOpacity,
@@ -831,10 +854,10 @@ function shade(base, nx, ny, nz, lightDirs, pointLights, px, py, pz){
 // the render loop and the field overlays.
 function visibleTileRange(){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  // viewport in world coords (the -hs on wy0 lets lifted cells at the top
-  // edge stay in view)
+  // viewport in world coords (the -heightScale*hs on wy0 lets lifted cells at
+  // the top edge stay in view)
   const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
-  const wy0 = (-Hh / 2) / scale + camY - hs, wy1 = (Hh / 2) / scale + camY;
+  const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY;
   // a = i + j, b = i - j
   const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
   const b0 = wx0 / C, b1 = wx1 / C;
@@ -871,7 +894,7 @@ function render(){
       (wet ? boundaryWater : boundaryLand).lineTo(x1, y1);
       return;
     }
-    const b = Math.min(B - 1, Math.floor(avg * B));
+    const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
     const p = wet ? bandsWater[b] : bandsLand[b];
     p.moveTo(x0, y0); p.lineTo(x1, y1);
   };
@@ -887,7 +910,7 @@ function render(){
 
   // Flat water surface colour (waterOpacity = 1): the waterline band shaded
   // with an up-facing normal, so every wet quad shares one uniform colour
-  const waterTop = Math.max(1, Math.floor(water * B));
+  const waterTop = Math.max(1, Math.floor((water / heightScale) * B));
   const flatWater = waterOpacity > 0
     ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs, null)
     : null;
@@ -963,7 +986,7 @@ function render(){
       const x11 = sx(i + 1, j + 1, h11), y11 = sy(i + 1, j + 1, h11);
       const x01 = sx(i, j + 1, h01), y01 = sy(i, j + 1, h01);
       const avg = (h00 + h10 + h11 + h01) / 4;
-      const b = Math.min(B - 1, Math.floor(avg * B));
+      const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
       // Up-facing face normal from the height gradients (z component is 1)
       const dhI = h00 - h10, dhJ = h00 - h01;
       const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
@@ -1071,7 +1094,7 @@ function render(){
       // terrain's elevation even where the top is lifted to the water plane
       // over submerged tiles.
       const avg = (h0 + h1) / 2;
-      const b = Math.min(B - 1, Math.floor(avg * B));
+      const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
       const band = bandColorNum(b);
       const wallRock = [band[0] * 255, band[1] * 255, band[2] * 255];
       const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
@@ -1681,6 +1704,7 @@ function resample(){
   }
   textures = new Array(N * N).fill(null);
   normalize();
+  applyHeightScale(heightScale);
   dirty = true;
   updateStatus();
 }
@@ -1688,8 +1712,11 @@ function resample(){
 function makeDemo(){
   undoStack.length = 0;
   const w = N + 1, h = N + 1;
-  const n1 = valueNoise(w, h, 1337, 16);
-  const n2 = valueNoise(w, h, 4242, 5);
+  const n1 = valueNoise(w, h, genSeed, genNoiseScale);
+  // the detail layer is a fixed high-frequency texture (seed 4242) whose cell
+  // size tracks the base noise scale (base/3.2), so the default (16) reproduces
+  // the original terrain exactly
+  const n2 = valueNoise(w, h, 4242, Math.max(2, Math.round(genNoiseScale / 3.2)));
   H = new Float32Array(w * h);
   for (let p = 0; p < w * h; p++){
     H[p] = clamp(0.45 + 0.40 * n1[p] + 0.15 * n2[p], 0, 1);
@@ -1699,8 +1726,19 @@ function makeDemo(){
   label = 'demo terrain';
   textures = new Array(N * N).fill(null);
   normalize();
+  applyHeightScale(heightScale);
   dirty = true;
   updateStatus();
+}
+
+// scale the heightmap data in place by `factor`. Called with the current
+// heightScale right after normalize() (which leaves H in [0,1]) so the
+// generated heightmap spans [0, heightScale], and with heightScale/oldScale
+// when the user changes the height scale (preserving the current terrain).
+function applyHeightScale(factor){
+  if (!H) return;
+  for (let p = 0; p < H.length; p++) H[p] *= factor;
+  dirty = true;
 }
 
 function loadImage(file){
@@ -1765,7 +1803,7 @@ function updateStatus(){
 
 function resetView(){
   camX = 0;
-  camY = N * C / 2 - hs / 2;
+  camY = N * C / 2 - heightScale * hs / 2;
   scale = 1;
   dirty = true;
   updateStatus();
@@ -2039,6 +2077,11 @@ document.getElementById('fileInput').addEventListener('change', e => {
 });
 document.getElementById('resSlider').addEventListener('input', e => setResolution(+e.target.value));
 document.getElementById('heightSlider').addEventListener('input', e => setHeight(+e.target.value));
+document.getElementById('seedInput').addEventListener('change', e => setSeed(+e.target.value));
+document.getElementById('seedRandBtn').addEventListener('click', () => setSeed(Math.floor(Math.random() * 1000000)));
+document.getElementById('noiseScaleSlider').addEventListener('input', e => setNoiseScale(+e.target.value));
+document.getElementById('heightScaleSlider').addEventListener('input', e => setHeightScale(+e.target.value));
+document.getElementById('regenerateBtn').addEventListener('click', regenerate);
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('undoBtn').addEventListener('click', undo);
 document.getElementById('amountSlider').addEventListener('input', e => setAmount(+e.target.value));
@@ -2333,6 +2376,35 @@ function setHeight(h){
   dirty = true;
 }
 
+function setSeed(seed){
+  genSeed = Math.round(clamp(seed, 0, 999999));
+  document.getElementById('seedVal').textContent = genSeed;
+  document.getElementById('seedInput').value = genSeed;
+  regenerate();
+}
+
+function setNoiseScale(s){
+  genNoiseScale = clamp(s, 2, 48);
+  document.getElementById('noiseScaleVal').textContent = genNoiseScale;
+  regenerate();
+}
+
+function setHeightScale(s){
+  const old = heightScale;
+  heightScale = clamp(s, 0.2, 2);
+  document.getElementById('heightScaleVal').textContent = heightScale.toFixed(2);
+  if (H) applyHeightScale(heightScale / old); // rescale the heightmap in place — edits and textures are preserved
+  resetView();
+  updateTileDialog();
+}
+
+// regenerate the terrain from its source (demo noise, or the loaded image)
+function regenerate(){
+  if (imageSrc) resample(); else makeDemo();
+  resetView();
+  updateTileDialog();
+}
+
 // drag & drop
 const dropzone = document.getElementById('dropzone');
 window.addEventListener('dragover', e => {
@@ -2537,7 +2609,7 @@ function tileLandColour(i, j){
   const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
   const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
   const avg = (h00 + h10 + h11 + h01) / 4;
-  const b = Math.min(B - 1, Math.floor(avg * B));
+  const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
   const dhI = h00 - h10, dhJ = h00 - h01;
   const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
   const lightDirs = lights.map(L => {
@@ -3211,7 +3283,7 @@ function pickTile(mx, my){
   const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
   // same viewport culling as render()
   const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
-  const wy0 = (-Hh / 2) / scale + camY - hs, wy1 = (Hh / 2) / scale + camY;
+  const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY;
   const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
   const b0 = wx0 / C, b1 = wx1 / C;
   const iMin = Math.max(0, Math.floor((a0 + b0) / 2) - 1);
@@ -3557,7 +3629,7 @@ function applyLasso(verts, target){
       H[idx] = sum / n;
     }
   } else if (tool === 'raise'){
-    for (const { i, j } of verts) H[j * Wd + i] = Math.min(1, H[j * Wd + i] + amount);
+    for (const { i, j } of verts) H[j * Wd + i] = Math.min(heightScale, H[j * Wd + i] + amount);
   } else if (tool === 'lower'){
     for (const { i, j } of verts) H[j * Wd + i] = Math.max(0, H[j * Wd + i] - amount);
   } else if (tool === 'flatten'){
@@ -3771,6 +3843,10 @@ window.__terrain = {
   resetView,
   setResolution,
   setHeight,
+  setSeed,
+  setNoiseScale,
+  setHeightScale,
+  regenerate,
   heightAt,
   setVertexHeight,
   heightAtF,
@@ -3834,8 +3910,12 @@ window.__terrain = {
   setTimeSpeed,
   stepOnce,
   formatSimTime,
+  get N(){ return N; },
   get amount(){ return amount; },
   get water(){ return water; },
+  get genSeed(){ return genSeed; },
+  get genNoiseScale(){ return genNoiseScale; },
+  get heightScale(){ return heightScale; },
   get gridTransparency(){ return gridTransparency; },
   get waterOpacity(){ return waterOpacity; },
   get showGrid(){ return showGrid; },
@@ -3879,7 +3959,7 @@ window.__terrain = {
   sunPosition,
   lightDir,
   shade,
-  get state(){ return { N, hs, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water }; },
+  get state(){ return { N, hs, heightScale, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water }; },
 };
 
 // ---------- init ----------
