@@ -1009,7 +1009,7 @@ function render(){
       addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
       addEdge(i, j, h00, i, j + 1, h01, false);                 // j-direction edge
       if (j === N - 1) addEdge(i, N, h01, i + 1, N, h11, true); // boundary (bottom)
-      if (i === N - 1) addEdge(N, j, h11, N, j + 1, H[(j + 1) * Wd + N], true); // boundary (right)
+      if (i === N - 1) addEdge(N, j, h10, N, j + 1, h11, true); // boundary (right)
     }
   }
 
@@ -1082,6 +1082,31 @@ function render(){
   for (let i = 0; i < N; i++){
     drawWallSegment(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1], 0, 1);
   }
+
+  // Waterline on the cliff walls: the intersection of the flat water plane with
+  // each near-edge wall, drawn as a thick line so the water level is visible at
+  // the edge of the map (where water meets land). Only the part of a wall that
+  // stands above the waterline is outlined.
+  const waterline = new Path2D();
+  const addWaterline = (i0, j0, h0, i1, j1, h1) => {
+    if (water <= hBase) return; // no water to mark
+    if (h0 <= water && h1 <= water) return; // segment fully underwater
+    const tW = (h1 === h0) ? 0 : (water - h0) / (h1 - h0);
+    let tA, tB;
+    if (h0 > water && h1 > water){ tA = 0; tB = 1; }
+    else if (h0 > water){ tA = 0; tB = tW; }
+    else { tA = tW; tB = 1; }
+    if (tB - tA < 1e-6) return;
+    const iA = i0 + (i1 - i0) * tA, jA = j0 + (j1 - j0) * tA;
+    const iB = i0 + (i1 - i0) * tB, jB = j0 + (j1 - j0) * tB;
+    waterline.moveTo(sx(iA, jA, water), sy(iA, jA, water));
+    waterline.lineTo(sx(iB, jB, water), sy(iB, jB, water));
+  };
+  for (let j = 0; j < N; j++) addWaterline(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N]);
+  for (let i = 0; i < N; i++) addWaterline(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1]);
+  ctx.strokeStyle = 'rgba(110,196,208,0.9)';
+  ctx.lineWidth = 2;
+  ctx.stroke(waterline);
 
   for (let k = 0; k < B; k++){
     ctx.strokeStyle = bandColor(k);

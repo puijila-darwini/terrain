@@ -205,7 +205,14 @@ blended toward the flat water surface by the water opacity slider — so at the
 default opacity the underwater wall is exactly the flat water colour
 (51,108,116) and the wall meets the water surface with no seam. The base is
 flat: every wall terminates at the global minimum height (`hBase = min(H)`),
-so the block has one flat bottom in the usual isometric style.
+so the block has one flat bottom in the usual isometric style. The waterline
+on the walls — the intersection of the flat water plane with each near-edge
+wall — is drawn as a 2px line (`rgba(110,196,208,0.9)`) so the water level is
+visible at the edge of the map, where water meets land; only the part of a
+wall standing above the waterline is outlined, and segments fully underwater
+are skipped. The outer boundary stroke itself follows the terrain on both near
+edges (each segment is stroked between its two corner heights, so the edge
+line is jagged with the terrain rather than flat).
 
 ## Textures
 
