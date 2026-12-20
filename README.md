@@ -286,22 +286,26 @@ dialog select, the renderer, and the persistence layer all pick it up.
 A **zone** is a named set of tiles, not necessarily contiguous. The **zones**
 dialog (opened from the bottom menu bar) manages them: a select of all zones
 with **add** (+) and **delete** (−) buttons, a name field (an empty name gets a
-default, e.g. *zone 2*), and the selected zone's name and tile count. A fresh
-zone is selected on creation, and deleting the selected zone clears the
-selection rather than re-assigning it.
+default, e.g. *zone 2*), the selected zone's name and tile count, and a
+**colour** picker for the selected zone's overlay colour (default purple
+`#6B3FA0`). A fresh zone is selected on creation, and deleting the selected
+zone clears the selection rather than re-assigning it.
 
 The **lasso add to zone** tool uses the same lasso machinery as the terrain
 tools: draw a closed outline, and every tile strictly inside it is added to the
 selected zone. A tile may belong to several zones at once, and re-adding a tile
 is a no-op (set semantics). Zone changes push no undo entry and change no
-heights — zones are not undoable in v1. The selected zone is drawn as a
-translucent purple overlay over its tiles (after the terrain fill and water,
-before objects), so a zone reads on the map even when it contains water.
+heights — zones are not undoable in v1. Every zone is drawn as a translucent
+overlay over its tiles in its own colour (after the terrain fill and water,
+before objects), so a zone reads on the map even when it contains water;
+overlapping zones composite (darker where they meet). The render dialog's
+**render zones** checkbox (on by default) shows or hides all zone overlays.
 
 Zones persist across reloads under the `'terrain-zones-v1'` localStorage key
-(together with the selected zone); the coordinates are tile indices, so a
-resolution change never remaps them — tiles outside the new grid are skipped on
-load and on render.
+(together with the selected zone and each zone's colour); the coordinates are
+tile indices, so a resolution change never remaps them — tiles outside the new
+grid are skipped on load and on render. Old saves without a colour load as the
+default purple.
 
 Zones also constrain walkers (see [Walkers](#walkers)): a walker may be
 **confined** to one zone (it may only move on that zone's tiles) and/or
@@ -592,14 +596,16 @@ dialog:
   submerged quads keep their depth-graded blue) to 1 (a flat single-colour
   surface over all water; the default), the **grid** checkbox (on/off for the
   wireframe gridlines themselves — when off, no gridlines are drawn regardless
-  of the transparency slider), and the **show subgrid** checkbox, which
-  toggles the faint 3×3 subgrid lines over the terrain (see
-  [Objects](#objects)); off by default.
+  of the transparency slider), the **show subgrid** checkbox, which toggles
+  the faint 3×3 subgrid lines over the terrain (see [Objects](#objects)); off
+  by default, and the **render zones** checkbox, which shows or hides the zone
+  overlays (see [Zones](#zones)); on by default.
 - **fields** — the fields panel (see [Fields](#fields)): the field list and
   the rank and render-mode selects. Sources are attached to objects (see
   [Objects](#objects)), not edited here.
 - **zones** — the zones panel (see [Zones](#zones)): the zone list (select
-  with add/delete) and the lasso-add tool.
+  with add/delete), the colour picker for the selected zone's overlay, and the
+  lasso-add tool.
 - **object** / **tile** — the selection dialogs, open only while a selection
   is live.
 
@@ -693,7 +699,7 @@ node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
 node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
-node zones-e2e.js       # 34/34 assertions; exit 0 on pass
+node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 45/45 assertions; exit 0 on pass
 ```
 
@@ -993,7 +999,14 @@ heightmap is untouched by zone edits; a second zone receives the same lasso
 tiles (multi-membership); the overlay tints a zone tile with the purple
 blend (pixel check against the pre-add colour) and leaves non-zone tiles
 untouched; and zones, tile counts and the selection survive a reload. It
-also asserts no unexpected page/console errors.
+also verifies the per-zone colour: a fresh zone carries the default purple
+`#6B3FA0`, the colour picker in the zones dialog sets the selected zone's
+colour (dialog value, localStorage and the rendered overlay — a pixel check
+against the untinted baseline — all follow), and the picker reflects the
+selection (the other zone keeps its own colour); and the render dialog's
+**render zones** toggle: off removes every overlay (pixel check that the
+zone tile is untinted), on restores them (pixel check of the purple blend).
+It also asserts no unexpected page/console errors.
 
 `walker-zone-e2e.js` verifies the zone constraint on walkers: that a confined
 (random) walker stays within its zone for 30 forced steps while still moving

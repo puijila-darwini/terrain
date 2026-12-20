@@ -127,7 +127,7 @@
   #zonesDialog .light-sources{display:flex;gap:6px}
   #zonesDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #zonesDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
-  #zonesDialog .note{font-size:10px;color:var(--muted);margin-top:8px;line-height:1.4}
+  #zonesDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
   #generateDialog .seedrow{display:flex;gap:4px}
   #generateDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #generateDialog .seedrow button{flex:0 0 auto}
@@ -471,10 +471,13 @@
     <label>name <span class="val" id="zoneTilesVal"></span></label>
     <input type="text" id="zoneNameInput" placeholder="name of the zone to add">
   </div>
+  <div class="row">
+    <label>colour <span class="val" id="zoneColourVal"></span></label>
+    <input type="color" id="zoneColour" value="#6B3FA0">
+  </div>
   <div class="tools">
     <button type="button" data-tool="zone">lasso add to zone</button>
   </div>
-  <div class="note">a zone is a set of tiles (not necessarily contiguous). with the lasso-add tool, draw a closed outline over the tiles you want in the selected zone; a tile may belong to several zones at once; the selected zone is drawn as a purple overlay. walkers can be confined to a zone or forbidden from zones (in their object dialog) — an out-of-zone walker holds position until the condition clears</div>
 </div>
 
 <div id="plopDialog" class="objdialog" style="display:none">
@@ -520,6 +523,10 @@
   <div class="row">
     <label>sub-tile grid <span class="val" id="subgridVal">off</span></label>
     <input type="checkbox" id="subgridCheck" title="show the 3×3 sub-tile grid inside each tile (object placement resolution)">
+  </div>
+  <div class="row">
+    <label>render zones <span class="val" id="zonesVal">on</span></label>
+    <input type="checkbox" id="zonesCheck" checked title="show zone overlays (on/off)">
   </div>
 </div>
 
@@ -605,8 +612,9 @@ let selectedTextureType = null; // the texture type selected for painting
 let waterOpacity = 1;     // water surface opacity (0 = bathymetry visible, 1 = flat single-colour surface)
 let showGrid = true;      // show the tile wireframe gridlines (0 = off regardless of transparency)
 let showSubgrid = false;  // show the 3×3 sub-tile grid inside each tile (object placement resolution)
-let zones = [];           // [{id, name, tiles: [[i, j], ...]}] — a zone is a set of tiles, not necessarily contiguous
-let selectedZoneId = null; // the zone the lasso-add tool adds to (and the one drawn on the map)
+let showZones = true;     // show zone overlays on the map (on/off)
+let zones = [];           // [{id, name, tiles: [[i, j], ...], color}] — a zone is a set of tiles, not necessarily contiguous
+let selectedZoneId = null; // the zone the lasso-add tool adds to (and the one edited in the zones dialog)
 // ---------- lighting ----------
 // Lights at infinity: each {azimuth, altitude, color:[r,g,b] (0..1), intensity}.
 // A scene is lit by the superposition of the global ambient plus every light:
@@ -1280,29 +1288,40 @@ function drawLasso(){
   ctx.stroke();
 }
 
-// Draw the selected zone as a semi-transparent overlay over each of its tiles
-// (a zone is a set of tiles, not necessarily contiguous). Drawn over the
-// terrain, grid and field tint, under the objects. Tiles outside the current
-// resolution are simply not drawn.
+// The fill colour for a zone overlay: its (hex) colour at fixed alpha, so
+// overlapping zones composite (darker where they meet).
+function zoneFillColour(hex){
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},0.35)`;
+}
+// Draw every zone as a semi-transparent overlay over each of its tiles (a
+// zone is a set of tiles, not necessarily contiguous). Each zone is drawn in
+// its own colour (set in the zones dialog). Drawn over the terrain, grid and
+// field tint, under the objects. Tiles outside the current resolution are
+// simply not drawn.
 function drawZones(){
-  const z = selectedZone();
-  if (!z || !z.tiles.length) return;
+  if (!showZones) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
   const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
   const { iMin, iMax, jMin, jMax } = visibleTileRange();
   const Wd = N + 1;
-  ctx.fillStyle = 'rgba(107,63,160,0.35)';
-  ctx.beginPath();
-  for (const [i, j] of z.tiles){
-    if (i < iMin || i >= iMax || j < jMin || j >= jMax) continue;
-    ctx.moveTo(sx(i, j, H[j * Wd + i]), sy(i, j, H[j * Wd + i]));
-    ctx.lineTo(sx(i + 1, j, H[j * Wd + i + 1]), sy(i + 1, j, H[j * Wd + i + 1]));
-    ctx.lineTo(sx(i + 1, j + 1, H[(j + 1) * Wd + i + 1]), sy(i + 1, j + 1, H[(j + 1) * Wd + i + 1]));
-    ctx.lineTo(sx(i, j + 1, H[(j + 1) * Wd + i]), sy(i, j + 1, H[(j + 1) * Wd + i]));
-    ctx.closePath();
+  for (const z of zones){
+    if (!z.tiles.length) continue;
+    ctx.fillStyle = zoneFillColour(z.color);
+    ctx.beginPath();
+    for (const [i, j] of z.tiles){
+      if (i < iMin || i >= iMax || j < jMin || j >= jMax) continue;
+      ctx.moveTo(sx(i, j, H[j * Wd + i]), sy(i, j, H[j * Wd + i]));
+      ctx.lineTo(sx(i + 1, j, H[j * Wd + i + 1]), sy(i + 1, j, H[j * Wd + i + 1]));
+      ctx.lineTo(sx(i + 1, j + 1, H[(j + 1) * Wd + i + 1]), sy(i + 1, j + 1, H[(j + 1) * Wd + i + 1]));
+      ctx.lineTo(sx(i, j + 1, H[(j + 1) * Wd + i]), sy(i, j + 1, H[(j + 1) * Wd + i]));
+      ctx.closePath();
+    }
+    ctx.fill();
   }
-  ctx.fill();
 }
 
 // Draw the selected field's overlay (rank 0 is tint-only, so a no-op here).
@@ -2182,6 +2201,11 @@ document.getElementById('gridCheck').addEventListener('change', e => {
   document.getElementById('gridVal').textContent = showGrid ? 'on' : 'off';
   dirty = true; // the gridlines change the render
 });
+document.getElementById('zonesCheck').addEventListener('change', e => {
+  showZones = e.target.checked;
+  document.getElementById('zonesVal').textContent = showZones ? 'on' : 'off';
+  dirty = true; // the zone overlays change the render
+});
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('objClose').addEventListener('click', deselect);
@@ -3024,8 +3048,11 @@ document.getElementById('fieldMode').addEventListener('change', () => {
 // A zone is a named set of tiles (not necessarily contiguous). Zones live in
 // localStorage ('terrain-zones-v1') so they survive reloads. A tile may belong
 // to several zones at once; the selected zone is the one the lasso-add tool
-// adds tiles to, and the one drawn on the map.
+// adds tiles to, and the one edited in the zones dialog. Each zone carries a
+// colour (hex, set in the zones dialog) that its map overlay is drawn in.
 const ZONES_STORE_KEY = 'terrain-zones-v1';
+const ZONE_DEFAULT_COLOUR = '#6B3FA0';
+const ZONE_COLOUR_RE = /^#[0-9a-fA-F]{6}$/;
 // tile -> the set of zone ids containing that tile (the i*N+j key only holds
 // for a fixed N, so the map is rebuilt whenever zones or N change)
 let tileZoneMap = new Map();
@@ -3060,7 +3087,9 @@ function loadZones(){
                 t[0] >= 0 && t[0] < N && t[1] >= 0 && t[1] < N) tiles.push([t[0], t[1]]);
           }
         }
-        zones.push({ id: z.id, name: z.name, tiles });
+        // colour: old saves predate per-zone colour, so fall back to the default
+        const color = (typeof z.color === 'string' && ZONE_COLOUR_RE.test(z.color)) ? z.color : ZONE_DEFAULT_COLOUR;
+        zones.push({ id: z.id, name: z.name, tiles, color });
       }
       selectedZoneId = (parsed && typeof parsed.selected === 'string') ? (zones.find(z => z.id === parsed.selected) ? parsed.selected : null) : null;
     }
@@ -3085,6 +3114,7 @@ function addZone(name){
     id: 'z' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     name: (name && name.length) ? name : 'zone ' + (zones.length + 1),
     tiles: [],
+    color: ZONE_DEFAULT_COLOUR,
   };
   zones.push(z);
   selectedZoneId = z.id; // a fresh zone is selected
@@ -3157,6 +3187,8 @@ function updateZonesDialog(){
   const z = selectedZone();
   document.getElementById('zoneNameVal').textContent = z ? z.name : '';
   document.getElementById('zoneTilesVal').textContent = z ? z.tiles.length + ' tiles' : '';
+  document.getElementById('zoneColour').value = z ? z.color : ZONE_DEFAULT_COLOUR;
+  document.getElementById('zoneColourVal').textContent = z ? z.color : '';
 }
 
 // zones dialog handlers
@@ -3169,6 +3201,14 @@ document.getElementById('zoneAddBtn').addEventListener('click', () =>
   addZone(document.getElementById('zoneNameInput').value));
 document.getElementById('zoneRemoveBtn').addEventListener('click', () =>
   removeZone(selectedZoneId));
+document.getElementById('zoneColour').addEventListener('change', () => {
+  const z = selectedZone();
+  if (!z) return; // no zone selected: the colour picker has nothing to apply to
+  z.color = document.getElementById('zoneColour').value;
+  document.getElementById('zoneColourVal').textContent = z.color;
+  saveZones();
+  dirty = true; // the zone overlay colour changes the render
+});
 
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
@@ -4252,6 +4292,7 @@ window.__terrain = {
   get waterOpacity(){ return waterOpacity; },
   get showGrid(){ return showGrid; },
   get showSubgrid(){ return showSubgrid; },
+  get showZones(){ return showZones; },
   get lassoPath(){ return lassoPath; },
   get moveToSelect(){ return moveToSelect; },
   get objSize(){ return objSize; },
@@ -4291,7 +4332,7 @@ window.__terrain = {
   sunPosition,
   lightDir,
   shade,
-  get state(){ return { N, hs, heightScale, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water, zones: zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()) })), selectedZoneId }; },
+  get state(){ return { N, hs, heightScale, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water, zones: zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()), color: z.color })), selectedZoneId }; },
 };
 
 // ---------- init ----------
