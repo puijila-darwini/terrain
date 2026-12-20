@@ -313,26 +313,6 @@ Zones also constrain walkers (see [Walkers](#walkers)): a walker may be
 zone wins over confinement. Deleting a zone clears any walker references to
 it, and stale references are dropped on load.
 
-## Known issues
-
-- **Waterline seam (TODO, 2026-12-13).** After the flat waterline clipping was
-  added (commit `03482af`), a vertical line appears down the middle of every
-  tile; with gridlines hidden (`gridTransparency = 1`) and flat water
-  (`waterOpacity = 1`) the tiles read as two triangles. Hypothesis: the
-  waterline commit splits each quad into two triangles (`tri1 = v00,v10,v11`
-  and `tri2 = v00,v11,v01`) filled as separate path fills, so the shared
-  `v00→v11` diagonal (vertical on screen) renders as an anti-aliased seam where
-  the background differs from the fill. Not confirmed by pixel probes on the
-  demo terrain (uniform at `water = 0` and `water = 1`; user's screenshot at
-  `tmp/eeeeee.png` not analyzed). Likely fix: clip the whole 4-vertex quad
-  `[v00, v10, v11, v01]` against the water plane in one `clipTri` call (works
-  for any `n`) and fill the single land and single water polygons once each —
-  the union of the two triangle clips equals the quad's clip, so the region is
-  unchanged and only the internal diagonal disappears. Fill loop in
-  `index.html` ~lines 626–665 (`clipTri` at 570–596, `fillPoly` at 599+); a
-  pre-fix copy is saved at `tmp/terrain-test/terrain-before.html` for an A/B
-  pixel diff.
-
 ## Walkers
 
 The **walker** is a fourth object type (after tree/cube/marker): a single-tile
@@ -689,7 +669,7 @@ node tile-e2e.js        # 24/24 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
-node render-e2e.js      # 21/21 assertions; exit 0 on pass
+node render-e2e.js      # 23/23 assertions; exit 0 on pass
 node object-light-e2e.js  # 23/23 assertions; exit 0 on pass
 node fields-e2e.js        # 74/74 assertions; exit 0 on pass
 node texture-e2e.js       # 41/41 assertions; exit 0 on pass
@@ -700,7 +680,7 @@ node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
-node walker-zone-e2e.js  # 45/45 assertions; exit 0 on pass
+node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -912,8 +892,14 @@ and at 0.5 the difference is intermediate. It then verifies the flat water
 plane itself: it finds a coastal quad whose corners lie on both sides of the
 water level (the crossing well inside the quad) and asserts the quad renders
 both land and water pixels — i.e. the waterline cuts across the quad partway
-up rather than colouring the whole quad one colour. It also asserts no
-unexpected page/console errors.
+up rather than colouring the whole quad one colour. It finally checks the
+waterline seam on straddling tiles: it finds the tile whose v00→v11 diagonal
+crosses the waterline with the largest "bend offset" (how far the diagonal's
+crossing point sits from the straight chord between the two edge crossings),
+and asserts the rendered waterline sits closer to the straight chord than to
+that crossing point — a single straight line across the quad, not two
+triangles bent through the diagonal (the old per-triangle fill left a faint
+anti-aliased seam). It also asserts no unexpected page/console errors.
 
 `object-light-e2e.js` verifies the per-object point light: that a freshly
 placed object gets a complete light object (off by default, warm white

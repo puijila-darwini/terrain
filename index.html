@@ -1073,31 +1073,56 @@ function render(){
       }
       const landStr = `rgb(${Math.round(landColor[0])},${Math.round(landColor[1])},${Math.round(landColor[2])})`;
       const waterStr = `rgb(${Math.round(waterColor[0])},${Math.round(waterColor[1])},${Math.round(waterColor[2])})`;
-      // Clip the quad (two triangles sharing the v00–v11 diagonal) against
-      // the water plane and fill each part
-      const tri1 = [
+      // Clip the whole quad (all four corners) against the water plane in a
+      // single pass and fill the land and water parts once each. Clipping the
+      // quad directly — instead of two triangles sharing the v00–v11 diagonal —
+      // removes the internal diagonal as a fill edge, so its anti-aliased
+      // pixels no longer blend with the background on both sides and leave a
+      // faint vertical seam down the middle of every straddling tile (visible
+      // when the gridlines are off and the water is flat). The union of the two
+      // triangle clips equals the quad's clip, so the rendered region is
+      // unchanged; only the internal diagonal disappears.
+      const quad = [
         { x: x00, y: y00, h: h00 },
         { x: x10, y: y10, h: h10 },
         { x: x11, y: y11, h: h11 },
-      ];
-      const tri2 = [
-        { x: x00, y: y00, h: h00 },
-        { x: x11, y: y11, h: h11 },
         { x: x01, y: y01, h: h01 },
       ];
-      const tris = [tri1, tri2];
-      for (let k = 0; k < 2; k++){
-        const { above, below } = clipTri(tris[k]);
-        if (above.length >= 3){
-          fillPoly(above, landStr);
-          const t = textures ? textures[j * N + i] : null;
-          if (t){
-            const tex = textureCanvas(textureTypeById(t), i, j);
-            if (tex) drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, k, landColor, bandColorNum(b));
+      const { above, below } = clipTri(quad);
+      if (above.length >= 3){
+        fillPoly(above, landStr);
+        const t = textures ? textures[j * N + i] : null;
+        if (t){
+          const tex = textureCanvas(textureTypeById(t), i, j);
+          if (tex){
+            // Bilinear texture: clip each of the two triangles against the
+            // water plane separately and draw its affine map over its own land
+            // part. The two affine maps agree on the v00–v11 diagonal, so the
+            // texture is continuous across it (no visible seam); and the union
+            // of the two triangle clips equals the quad's clip, so the texture
+            // covers exactly the land region. (Clipping each pass to the full
+            // `above` instead would let the second triangle overwrite the
+            // first's half with the wrong affine map.)
+            const tri0 = [
+              { x: x00, y: y00, h: h00 },
+              { x: x10, y: y10, h: h10 },
+              { x: x11, y: y11, h: h11 },
+            ];
+            const tri1 = [
+              { x: x00, y: y00, h: h00 },
+              { x: x11, y: y11, h: h11 },
+              { x: x01, y: y01, h: h01 },
+            ];
+            const a0 = clipTri(tri0).above;
+            const a1 = clipTri(tri1).above;
+            if (a0.length >= 3)
+              drawTexturePoly(a0, x00, y00, x10, y10, x11, y11, x01, y01, tex, 0, landColor, bandColorNum(b));
+            if (a1.length >= 3)
+              drawTexturePoly(a1, x00, y00, x10, y10, x11, y11, x01, y01, tex, 1, landColor, bandColorNum(b));
           }
         }
-        if (below.length >= 3) fillPoly(below, waterStr);
       }
+      if (below.length >= 3) fillPoly(below, waterStr);
 
       // Wireframe edges (accumulated for the stroke pass)
       addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
