@@ -89,6 +89,9 @@
     box-shadow:0 6px 18px rgba(0,0,0,0.35), inset 0 4px 0 var(--straw);
     clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
   }
+  /* the object dialog is bottom-anchored and can outgrow the viewport; cap it so
+     it never climbs into the control card, scrolling its own content instead */
+  #objectDialog{max-height:calc(100vh - 300px);overflow-y:auto}
   .objdialog .cardhead{margin-bottom:4px;cursor:grab;user-select:none;-webkit-user-select:none}
   .objdialog .cardhead:active,.objdialog.dragging .cardhead{cursor:grabbing}
   .objdialog.dragging{z-index:12}
@@ -163,6 +166,9 @@
   #objectDialog input[type=range]{width:100%;margin-top:4px;accent-color:var(--straw)}
   #objectDialog button:disabled{opacity:0.5;cursor:default}
   #objectDialog .swatch{display:inline-block;width:10px;height:10px;border:1px solid var(--royal-soft);vertical-align:-1px;margin-right:5px}
+  #objectDialog .zone-forbidden{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px}
+  #objectDialog .zone-forbidden label{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px;cursor:pointer}
+  #objectDialog .zone-forbidden input{accent-color:var(--straw)}
 </style>
 </head>
 <body>
@@ -196,6 +202,7 @@
         <option value="toward">toward</option>
         <option value="wasdControl">wasd-control</option>
         <option value="outOfElement">out of element</option>
+        <option value="outOfZone">out of zone</option>
       </select></label>
     </div>
     <div class="row walker-ctl" id="objWasdRow" style="display:none">
@@ -214,6 +221,15 @@
         <option value="aquatic">aquatic</option>
         <option value="amphibian">amphibian</option>
       </select></label>
+    </div>
+    <div class="row walker-ctl">
+      <label>zone <select id="objZone">
+        <option value="">— none —</option>
+      </select></label>
+    </div>
+    <div class="row walker-ctl">
+      <label>forbidden zones</label>
+      <div id="objZoneForbidden" class="zone-forbidden"></div>
     </div>
     <div class="row walker-ctl">
       <label>speed <span class="val" id="objSpeedVal">1.00×</span></label>
@@ -458,7 +474,7 @@
   <div class="tools">
     <button type="button" data-tool="zone">lasso add to zone</button>
   </div>
-  <div class="note">a zone is a set of tiles (not necessarily contiguous). with the lasso-add tool, draw a closed outline over the tiles you want in the selected zone; a tile may belong to several zones at once; the selected zone is drawn as a purple overlay</div>
+  <div class="note">a zone is a set of tiles (not necessarily contiguous). with the lasso-add tool, draw a closed outline over the tiles you want in the selected zone; a tile may belong to several zones at once; the selected zone is drawn as a purple overlay. walkers can be confined to a zone or forbidden from zones (in their object dialog) — an out-of-zone walker holds position until the condition clears</div>
 </div>
 
 <div id="plopDialog" class="objdialog" style="display:none">
@@ -2089,6 +2105,7 @@ function wasdStepWalkers(dir){
     if (o === moveObject) continue; // a walker in move mode is being carried
     if (o.locomotion !== 'wasdControl') continue;
     if (isOutOfElement(o)) continue; // out of element: holds position
+    if (isOutOfZone(o)) continue; // out of zone: holds position
     if (stepWalkerOne(o, dir[0], dir[1])) moved = true;
     o.next = simTime + baseStepInterval(o);
   }
@@ -2297,10 +2314,10 @@ document.getElementById('objLoco').addEventListener('change', () => {
   const o = selectedObject;
   if (o && o.type === 'walker'){
     const v = document.getElementById('objLoco').value;
-    // "out of element" is derived from habitat vs water — picking it means
-    // "stop the walker" (stationary intent), since the derived state cannot
-    // be stored
-    o.locomotion = v === 'outOfElement' ? 'stationary' : v;
+    // "out of element" and "out of zone" are derived (habitat vs water,
+    // zone constraints) — picking one means "stop the walker" (stationary
+    // intent), since the derived state cannot be stored
+    o.locomotion = (v === 'outOfElement' || v === 'outOfZone') ? 'stationary' : v;
     dirty = true;
     updateDialog(); // show/hide the target row
   }
@@ -2309,6 +2326,23 @@ document.getElementById('objHabitat').addEventListener('change', () => {
   const o = selectedObject;
   if (o && o.type === 'walker'){
     o.habitat = document.getElementById('objHabitat').value;
+    dirty = true;
+  }
+});
+document.getElementById('objZone').addEventListener('change', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker'){
+    o.zone = document.getElementById('objZone').value || null;
+    saveObjects();
+    dirty = true;
+    updateDialog();
+  }
+});
+document.getElementById('objZoneForbidden').addEventListener('change', () => {
+  const o = selectedObject;
+  if (o && o.type === 'walker'){
+    o.zoneForbidden = [...document.querySelectorAll('#objZoneForbidden input:checked')].map(cb => cb.value);
+    saveObjects();
     dirty = true;
   }
 });
@@ -2426,6 +2460,14 @@ function setResolution(n){
   if (imageSrc) resample(); else makeDemo();
   resetView();
   updateTileDialog();
+  // zone tiles are in tile coordinates: drop tiles outside the new bounds
+  // (their i*N+j keys would otherwise collide with valid tiles) and rebuild
+  // the zone index
+  for (const z of zones){
+    z.tiles = z.tiles.filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N);
+  }
+  rebuildTileZoneMap();
+  updateZonesDialog();
 }
 
 function setHeight(h){
@@ -2731,11 +2773,36 @@ function updateDialog(){
   const walkerProps = document.getElementById('walkerProps');
   if (o.type === 'walker'){
     walkerProps.style.display = 'block';
-    // show the effective locomotion: a walker out of its element displays
-    // "out of element" even though its stored intent (o.locomotion) is kept
+    // show the effective locomotion: a walker out of its element or out of
+    // its zone displays that even though its stored intent (o.locomotion)
+    // is kept
     document.getElementById('objLoco').value =
-      isOutOfElement(o) ? 'outOfElement' : o.locomotion;
+      isOutOfElement(o) ? 'outOfElement' :
+      isOutOfZone(o) ? 'outOfZone' : o.locomotion;
     document.getElementById('objHabitat').value = o.habitat;
+    // zone constraints: confined to a single zone (or none) plus a set of
+    // forbidden zones; the forbidden list is rendered as one checkbox per zone
+    const zsel = document.getElementById('objZone');
+    zsel.innerHTML = '<option value="">— none —</option>';
+    for (const z of zones){
+      const opt = document.createElement('option');
+      opt.value = z.id;
+      opt.textContent = z.name;
+      zsel.appendChild(opt);
+    }
+    zsel.value = o.zone || '';
+    const forbidDiv = document.getElementById('objZoneForbidden');
+    forbidDiv.innerHTML = '';
+    for (const z of zones){
+      const lbl = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = z.id;
+      cb.checked = (o.zoneForbidden || []).includes(z.id);
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode(' ' + z.name));
+      forbidDiv.appendChild(lbl);
+    }
     document.getElementById('objTargetRow').style.display =
       o.locomotion === 'toward' ? 'block' : 'none';
     document.getElementById('objWasdRow').style.display =
@@ -2959,6 +3026,20 @@ document.getElementById('fieldMode').addEventListener('change', () => {
 // to several zones at once; the selected zone is the one the lasso-add tool
 // adds tiles to, and the one drawn on the map.
 const ZONES_STORE_KEY = 'terrain-zones-v1';
+// tile -> the set of zone ids containing that tile (the i*N+j key only holds
+// for a fixed N, so the map is rebuilt whenever zones or N change)
+let tileZoneMap = new Map();
+function rebuildTileZoneMap(){
+  tileZoneMap = new Map();
+  for (const z of zones){
+    for (const [i, j] of z.tiles){
+      const k = i * N + j;
+      let s = tileZoneMap.get(k);
+      if (!s){ s = new Set(); tileZoneMap.set(k, s); }
+      s.add(z.id);
+    }
+  }
+}
 function saveZones(){
   try { localStorage.setItem(ZONES_STORE_KEY, JSON.stringify({ zones, selected: selectedZoneId })); } catch (e) {}
 }
@@ -2967,29 +3048,41 @@ function loadZones(){
   selectedZoneId = null;
   try {
     const raw = localStorage.getItem(ZONES_STORE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    const arr = parsed && Array.isArray(parsed.zones) ? parsed.zones : [];
-    for (const z of arr){
-      if (!z || typeof z.id !== 'string' || typeof z.name !== 'string' || !z.name) continue;
-      const tiles = [];
-      if (Array.isArray(z.tiles)){
-        for (const t of z.tiles){
-          if (Array.isArray(t) && t.length === 2 && Number.isInteger(t[0]) && Number.isInteger(t[1]) &&
-              t[0] >= 0 && t[0] < N && t[1] >= 0 && t[1] < N) tiles.push([t[0], t[1]]);
+    if (raw){
+      const parsed = JSON.parse(raw);
+      const arr = parsed && Array.isArray(parsed.zones) ? parsed.zones : [];
+      for (const z of arr){
+        if (!z || typeof z.id !== 'string' || typeof z.name !== 'string' || !z.name) continue;
+        const tiles = [];
+        if (Array.isArray(z.tiles)){
+          for (const t of z.tiles){
+            if (Array.isArray(t) && t.length === 2 && Number.isInteger(t[0]) && Number.isInteger(t[1]) &&
+                t[0] >= 0 && t[0] < N && t[1] >= 0 && t[1] < N) tiles.push([t[0], t[1]]);
+          }
         }
+        zones.push({ id: z.id, name: z.name, tiles });
       }
-      zones.push({ id: z.id, name: z.name, tiles });
+      selectedZoneId = (parsed && typeof parsed.selected === 'string') ? (zones.find(z => z.id === parsed.selected) ? parsed.selected : null) : null;
     }
-    selectedZoneId = (parsed && typeof parsed.selected === 'string') ? (zones.find(z => z.id === parsed.selected) ? parsed.selected : null) : null;
   } catch (e) {}
+  // a walker may reference a zone deleted in another session: drop the stale
+  // constraint instead of freezing the walker on a tile that no longer has it
+  for (const o of objects){
+    if (o.type !== 'walker') continue;
+    if (o.zone && !zones.some(z => z.id === o.zone)) o.zone = null;
+    if (Array.isArray(o.zoneForbidden))
+      o.zoneForbidden = o.zoneForbidden.filter(id => zones.some(z => z.id === id));
+  }
+  rebuildTileZoneMap();
 }
 function selectedZone(){
   return zones.find(z => z.id === selectedZoneId) || null;
 }
 function addZone(name){
   const z = {
-    id: 'z' + Date.now().toString(36),
+    // a random suffix keeps ids unique when zones are created in quick
+    // succession (Date.now() alone collides within a millisecond)
+    id: 'z' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
     name: (name && name.length) ? name : 'zone ' + (zones.length + 1),
     tiles: [],
   };
@@ -3005,9 +3098,23 @@ function removeZone(id){
   if (!id) return;
   zones = zones.filter(z => z.id !== id);
   if (selectedZoneId === id) selectedZoneId = null;
+  // walkers referencing the deleted zone lose the constraint (a stale
+  // reference would freeze the walker, since it could never be "in" the zone)
+  let touched = false;
+  for (const o of objects){
+    if (o.type !== 'walker') continue;
+    if (o.zone === id){ o.zone = null; touched = true; }
+    if (o.zoneForbidden && o.zoneForbidden.includes(id)){
+      o.zoneForbidden = o.zoneForbidden.filter(zid => zid !== id);
+      touched = true;
+    }
+  }
   saveZones();
+  if (touched) saveObjects();
+  rebuildTileZoneMap();
   dirty = true;
   updateZonesDialog();
+  updateDialog();
 }
 function setSelectedZone(id){
   selectedZoneId = (id && zones.some(z => z.id === id)) ? id : null;
@@ -3032,6 +3139,7 @@ function addZoneTiles(verts){
   }
   if (added){
     saveZones();
+    rebuildTileZoneMap();
     dirty = true;
     updateZonesDialog();
   }
@@ -3295,6 +3403,10 @@ function stepWalkers(now){
       o.next = now + baseStepInterval(o); // out of element: holds position
       continue;
     }
+    if (isOutOfZone(o)){
+      o.next = now + baseStepInterval(o); // out of zone: holds position
+      continue;
+    }
     let dirs;
     if (o.locomotion === 'stationary'){
       o.next = now + baseStepInterval(o);
@@ -3366,6 +3478,8 @@ function ensureWalkerDefaults(o){
   if (typeof o.speed !== 'number') o.speed = 1;
   if (typeof o.targetI !== 'number') o.targetI = 0;
   if (typeof o.targetJ !== 'number') o.targetJ = 0;
+  if (typeof o.zone !== 'string' && o.zone !== null) o.zone = null;
+  if (!Array.isArray(o.zoneForbidden)) o.zoneForbidden = [];
 }
 
 // Default light properties for plop-able objects: off by default, warm white,
@@ -3422,11 +3536,25 @@ function stepWalkerOne(o, di, dj){
 }
 
 // can the walker enter tile (i, j) given its habitat?
+// can the walker enter tile (i, j) given its habitat and zone constraints?
 function canEnter(o, i, j){
   const wet = isWaterTile(i, j);
-  if (o.habitat === 'terrestrial') return !wet;
-  if (o.habitat === 'aquatic') return wet;
-  return true; // amphibian
+  if (o.habitat === 'terrestrial' && wet) return false;
+  if (o.habitat === 'aquatic' && !wet) return false;
+  return canEnterZone(o, i, j); // amphibian passes the habitat check
+}
+
+// can the walker enter tile (i, j) given its zone constraints? A confined
+// walker may only enter tiles of its zone; a walker with forbidden zones may
+// not enter any of them (a forbidden tile wins even if it is also in the
+// confined zone). A tile that belongs to no zone is always allowed.
+function canEnterZone(o, i, j){
+  if (!o.zone && !(o.zoneForbidden && o.zoneForbidden.length)) return true;
+  const zids = tileZoneMap.get(i * N + j);
+  if (!zids) return !o.zone; // in no zone: allowed unless confined to one
+  if (o.zone && !zids.has(o.zone)) return false;
+  for (const id of o.zoneForbidden) if (zids.has(id)) return false;
+  return true;
 }
 
 // is the walker in a tile that conflicts with its habitat (terrestrial on
@@ -3436,6 +3564,20 @@ function isOutOfElement(o){
   if (o.type !== 'walker' || o.habitat === 'amphibian') return false;
   const wet = isWaterTile(o.i, o.j);
   return o.habitat === 'terrestrial' ? wet : !wet;
+}
+
+// is the walker in a tile that conflicts with its zone constraints (confined
+// to a zone whose tiles do not contain it, or standing in a forbidden zone)?
+// Derived, not stored, like out of element: the stored locomotion is the
+// walker's intent and it resumes as soon as the zone changes or the walker
+// is in a legal tile.
+function isOutOfZone(o){
+  if (o.type !== 'walker' || (!o.zone && !(o.zoneForbidden && o.zoneForbidden.length))) return false;
+  const zids = tileZoneMap.get(o.i * N + o.j);
+  if (!zids) return !!o.zone; // in no zone: out only if confined to one
+  if (o.zone && !zids.has(o.zone)) return true;
+  for (const id of o.zoneForbidden) if (zids.has(id)) return true;
+  return false;
 }
 
 function setTool(type){
@@ -3537,10 +3679,12 @@ function drawObjects(){
     const cx = sx(pos.i, pos.j, havg);
     const cy = sy(pos.i, pos.j, havg);
     // a walker heading towards a target is drawn in a brighter purple; a
-    // walker out of its element is drawn in muted grey
+    // walker out of its element is drawn in muted grey; a walker out of its
+    // zone is drawn in muted orange
     const color = (type === 'walker' && isOutOfElement(o))
-      ? '#7E8888' : (type === 'walker' && o.locomotion === 'toward')
-        ? '#A67BDC' : undefined;
+      ? '#7E8888' : (type === 'walker' && isOutOfZone(o))
+        ? '#E08A4E' : (type === 'walker' && o.locomotion === 'toward')
+          ? '#A67BDC' : undefined;
     drawObjectShape(type, cx, cy, scale * size, color);
   }
   // target markers: walkers in 'toward' locomotion get a small straw cross
@@ -4073,7 +4217,11 @@ window.__terrain = {
   stepWalkers,
   isWaterTile,
   canEnter,
+  canEnterZone,
   isOutOfElement,
+  isOutOfZone,
+  rebuildTileZoneMap,
+  get tileZoneMap(){ return tileZoneMap; },
   render,
   findObjectAt,
   selectObject,

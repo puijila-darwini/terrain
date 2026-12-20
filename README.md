@@ -303,6 +303,12 @@ Zones persist across reloads under the `'terrain-zones-v1'` localStorage key
 resolution change never remaps them — tiles outside the new grid are skipped on
 load and on render.
 
+Zones also constrain walkers (see [Walkers](#walkers)): a walker may be
+**confined** to one zone (it may only move on that zone's tiles) and/or
+**forbidden** from one or more zones (it may never enter them); a forbidden
+zone wins over confinement. Deleting a zone clears any walker references to
+it, and stale references are dropped on load.
+
 ## Known issues
 
 - **Waterline seam (TODO, 2026-12-13).** After the flat waterline clipping was
@@ -365,14 +371,30 @@ locomotion select stores **stationary** (the derived state cannot be stored).
 Out-of-element walkers are drawn in muted grey (`#7E8888`), which takes
 priority over the toward purple.
 
+**Zones** restrict which tiles the walker may enter, on top of habitat:
+**confined** to a zone means the walker may only move on that zone's tiles,
+and **forbidden** zones are ones it may never enter — a forbidden zone wins
+over confinement, and a tile that belongs to no zone is always allowed.
+**Out of zone** is a derived state, not a stored one, exactly like out of
+element: a confined walker standing on a tile outside its zone, or a walker
+standing on a forbidden zone's tile, holds position but keeps its stored
+locomotion, and resumes the moment the condition clears — the tile is lassoed
+into its confined zone, a forbidden zone is unchecked or deleted, or the
+walker is moved to a legal tile. The dialog shows the effective state
+("out of zone"), and choosing it from the locomotion select stores
+**stationary** (the derived state cannot be stored). Out-of-zone walkers are
+drawn in muted orange (`#E08A4E`), which takes priority over the toward
+purple but not over out-of-element grey.
+
 **Speed** is a multiplier on the step interval (1 = baseline 200–500 ms per
 sub-tile; slider 0.25–4, step 0.25).
 
 Walkers persist in localStorage like the other objects — on reload each keeps
-its position, locomotion, habitat, speed and target, and resumes with a fresh
-step delay. They are drawn in deep royal purple (`#6B3FA0`) to distinguish them
-from the static green cube; a walker in **toward** locomotion is drawn in a
-brighter purple (`#A67BDC`) with a small straw cross marking its target tile.
+its position, locomotion, habitat, speed, target, confined zone and forbidden
+zones, and resumes with a fresh step delay. They are drawn in deep royal
+purple (`#6B3FA0`) to distinguish them from the static green cube; a walker in
+**toward** locomotion is drawn in a brighter purple (`#A67BDC`) with a small
+straw cross marking its target tile.
 
 ## Time
 
@@ -500,8 +522,12 @@ A selected walker's position is refreshed live in the dialog as it steps
 For walkers the dialog carries a properties block (see the Walkers section for
 the full semantics): a **locomotion** select (stationary / random / toward /
 wasd-control, plus *out of element* — shown when the walker is out of its
-habitat, and choosing it stores stationary), a **habitat** select (terrestrial /
-aquatic / amphibian), and a **speed** slider (0.25–4× with a readout). A hint
+habitat — and *out of zone* — shown when it is out of its zone; choosing
+either stores stationary), a **habitat** select (terrestrial / aquatic /
+amphibian), a **zone** select (— none — or one of the existing zones,
+confining the walker to that zone's tiles), a **forbidden zones** row (a
+checkbox per zone — the walker may never enter a checked one; forbidden wins
+over confinement), and a **speed** slider (0.25–4× with a readout). A hint
 row ("press W/A/S/D to move") is visible only while locomotion is wasd-control.
 The **target X / target Y** numeric inputs are visible only while locomotion is
 toward, and write back clamped to the map bounds (0…127). WASD keys are ignored
@@ -668,6 +694,7 @@ node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
 node zones-e2e.js       # 34/34 assertions; exit 0 on pass
+node walker-zone-e2e.js  # 45/45 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -967,6 +994,23 @@ tiles (multi-membership); the overlay tints a zone tile with the purple
 blend (pixel check against the pre-add colour) and leaves non-zone tiles
 untouched; and zones, tile counts and the selection survive a reload. It
 also asserts no unexpected page/console errors.
+
+`walker-zone-e2e.js` verifies the zone constraint on walkers: that a confined
+(random) walker stays within its zone for 30 forced steps while still moving
+(30 sub-tile steps); that a walker on a tile outside its confined zone holds
+position and keeps its stored locomotion; that the dialog shows the effective
+"out of zone" state, and picking it stores stationary; that the walker
+resumes once its tile is lassoed into its confined zone — asserted on the
+step counter, since a random walk can return to its exact starting sub-tile;
+that a forbidden zone is never entered over 30 steps while the walker still
+moves; that a forbidden tile inside the confined zone is never entered
+(forbidden wins over confinement); that a wasd tap does not move an
+out-of-zone walker; that the dialog's zone select and forbidden-zone
+checkboxes set and clear the constraints; that the constraints survive a
+reload; that removing a zone clears the walker's references to it; that the
+walker moves freely again once all constraints are removed; and that an
+out-of-zone walker is drawn in muted orange (`#E08A4E`) while an in-zone one
+is not. It also asserts no unexpected page/console errors.
 
 ## Test hooks
 
