@@ -232,6 +232,15 @@ the texture's own hue (the multiply composite clamps at 1, so the texture
 never gets brighter than its own colour; a field tint on the tile also
 reaches the texture through the same factor).
 
+The texture is mapped by a **single affine over the whole quad**, not two
+triangles. A quad whose four corner heights differ is a general quadrilateral,
+and the per-triangle mapping (each triangle exact at its three corners) kinks
+at the shared v00–v11 diagonal — a faint 1px seam on textured tiles. The
+single affine keeps v00 and v11 exact and shifts v10 and v01 by half the
+parallelogram residual `(v11 + v00) − (v10 + v01)`; the corner shift is at most
+half the residual (≤ 1.39 px on the demo terrain, whose residual max is 2.78
+px), an invisible uniform drift, in exchange for no diagonal kink.
+
 The texture registry (`textureTypes` in `index.html`) supports an arbitrary
 number of types. Each type is self-describing in one of two shapes:
 
@@ -951,11 +960,11 @@ across reload (the painted tiles and only those non-null), and steep-tile
 alignment: a convex non-parallelogram quad (four corner heights differ, so
 the old parallelogram mapping drifts the texture by
 (h10 + h01 - h00 - h11) × 60 px = 24 px here) is painted with a
-quartered-colour bitmap and its visual centre must read the texture's
-top-left (red) quadrant — the bilinear per-triangle mapping lands the
-texture corners on the fill's true corners, while the old mapping reads
-the bottom-right (yellow) quadrant there. It also asserts no unexpected
-page/console errors.
+quartered-colour bitmap and its visual centre (on the v00–v11 diagonal)
+must read the texture's top-left (red) quadrant — the single affine lands
+it at texture coordinate (0.36, 0.36), while the old parallelogram mapping
+reads (0.8, 0.8), the bottom-right (yellow) quadrant there. It also asserts
+no unexpected page/console errors.
 
 `generate-e2e.js` verifies the noise-generation controls: that the defaults
 (seed 1337, noise scale 16, height scale 1) reproduce the original terrain

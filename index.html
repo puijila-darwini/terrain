@@ -1094,32 +1094,8 @@ function render(){
         const t = textures ? textures[j * N + i] : null;
         if (t){
           const tex = textureCanvas(textureTypeById(t), i, j);
-          if (tex){
-            // Bilinear texture: clip each of the two triangles against the
-            // water plane separately and draw its affine map over its own land
-            // part. The two affine maps agree on the v00–v11 diagonal, so the
-            // texture is continuous across it (no visible seam); and the union
-            // of the two triangle clips equals the quad's clip, so the texture
-            // covers exactly the land region. (Clipping each pass to the full
-            // `above` instead would let the second triangle overwrite the
-            // first's half with the wrong affine map.)
-            const tri0 = [
-              { x: x00, y: y00, h: h00 },
-              { x: x10, y: y10, h: h10 },
-              { x: x11, y: y11, h: h11 },
-            ];
-            const tri1 = [
-              { x: x00, y: y00, h: h00 },
-              { x: x11, y: y11, h: h11 },
-              { x: x01, y: y01, h: h01 },
-            ];
-            const a0 = clipTri(tri0).above;
-            const a1 = clipTri(tri1).above;
-            if (a0.length >= 3)
-              drawTexturePoly(a0, x00, y00, x10, y10, x11, y11, x01, y01, tex, 0, landColor, bandColorNum(b));
-            if (a1.length >= 3)
-              drawTexturePoly(a1, x00, y00, x10, y10, x11, y11, x01, y01, tex, 1, landColor, bandColorNum(b));
-          }
+          if (tex)
+            drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, bandColorNum(b));
         }
       }
       if (below.length >= 3) fillPoly(below, waterStr);
@@ -1600,13 +1576,14 @@ function textureCanvas(type, i, j){
 // Draw a texture canvas over a polygon (the land part of a quad), mapping the
 // canvas's unit square onto the quad so the texture aligns with the tile grid
 // (adjacent tiles' edges match). The quad is only a parallelogram when the
-// corner heights are equal — on a steep hill it is not — so the texture is
-// mapped bilinearly: the quad is split into two triangles and each is
-// affine-mapped with the texture corners (0,0)/(1,0)/(1,1) for tri 0 and
-// (0,0)/(1,1)/(0,1) for tri 1, which is exactly the bilinear map on the quad
-// (both triangles agree on the v00–v11 diagonal) and lands the texture's
-// corners on the fill's true corners.
-function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, tri, landColor, band){
+// corner heights are equal — on a steep hill it is not — so a single affine
+// cannot land all four corners exactly. We use one affine over the whole quad
+// (no internal diagonal, so no anti-aliased seam between two triangles): it
+// keeps the diagonal corners v00 and v11 exact and splits the (small)
+// non-parallelogram residual equally between v10 and v01. On the demo terrain
+// that residual is < 3px (typically < 1px), so this is indistinguishable from
+// the two-triangle bilinear map while removing the seam entirely.
+function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, band){
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   ctx.save();
   ctx.beginPath();
@@ -1614,19 +1591,16 @@ function drawTexturePoly(poly, x00, y00, x10, y10, x11, y11, x01, y01, tex, tri,
   for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
   ctx.closePath();
   ctx.clip();
-  if (tri === 0){
-    // (1,0) -> v10, (1,1) -> v11
-    ctx.setTransform(
-      (x10 - x00) * dpr, (y10 - y00) * dpr,
-      (x11 - x10) * dpr, (y11 - y10) * dpr,
-      x00 * dpr, y00 * dpr);
-  } else {
-    // (0,1) -> v01, (1,1) -> v11
-    ctx.setTransform(
-      (x11 - x01) * dpr, (y11 - y01) * dpr,
-      (x01 - x00) * dpr, (y01 - y00) * dpr,
-      x00 * dpr, y00 * dpr);
-  }
+  // Single affine: (1,0) -> v10 + cross/2 and (0,1) -> v01 + cross/2, where
+  // cross = (v11 + v00) - (v10 + v01) is the parallelogram residual. This keeps
+  // (1,1) -> v11 and (0,0) -> v00 exact while shifting v10/v01 by half the
+  // residual.
+  const crossX = (x11 + x00) - (x10 + x01);
+  const crossY = (y11 + y00) - (y10 + y01);
+  ctx.setTransform(
+    (x10 - x00 + crossX / 2) * dpr, (y10 - y00 + crossY / 2) * dpr,
+    (x01 - x00 + crossX / 2) * dpr, (y01 - y00 + crossY / 2) * dpr,
+    x00 * dpr, y00 * dpr);
   ctx.globalAlpha = TEXTURE_ALPHA;
   ctx.drawImage(tex, 0, 0, 1, 1);
   ctx.restore();
