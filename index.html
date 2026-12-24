@@ -1006,14 +1006,32 @@ function render(){
     return { above, below };
   };
 
-  // Fill a polygon (array of {x, y}, ≥ 3 vertices) with a colour string
-  const fillPoly = (poly, colour) => {
+  // Fill a polygon (array of {x, y}, ≥ 3 vertices) with a colour string.
+  // When `stroke` is true, the polygon is also stroked in its own colour at
+  // lineWidth 2 before the fill, overdrawing 1px past every edge. Quads are
+  // drawn far-to-near, so each quad's stroke+fill covers the anti-aliased
+  // edge of the quad behind it — otherwise the transparent canvas shows the
+  // background through the ~1px AA gap between two adjacent fills, leaving a
+  // faint dark line between every quad whenever the gridlines are off. The
+  // overdraw is the quad's own colour, so it is invisible against a
+  // same-colour neighbour and only shifts the map silhouette by ~1px. The
+  // water polygons are filled WITHOUT the stroke (stroke=false): they are
+  // drawn after the land, and their un-stroked fill edge is what defines the
+  // visible waterline, so skipping the stroke keeps the waterline exactly on
+  // its geometric chord (no shift) while the land stroke still seals the
+  // land/water boundary from the land side.
+  const fillPoly = (poly, colour, stroke = true) => {
     if (poly.length < 3) return;
     ctx.fillStyle = colour;
     ctx.beginPath();
     ctx.moveTo(poly[0].x, poly[0].y);
     for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
     ctx.closePath();
+    if (stroke){
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     ctx.fill();
   };
 
@@ -1098,7 +1116,7 @@ function render(){
             drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, bandColorNum(b));
         }
       }
-      if (below.length >= 3) fillPoly(below, waterStr);
+      if (below.length >= 3) fillPoly(below, waterStr, false);
 
       // Wireframe edges (accumulated for the stroke pass)
       addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
@@ -1163,7 +1181,7 @@ function render(){
         const wStr = flatWater
           ? `rgb(${Math.round(wallRock[0] + (flatWater[0] - wallRock[0]) * waterOpacity)},${Math.round(wallRock[1] + (flatWater[1] - wallRock[1]) * waterOpacity)},${Math.round(wallRock[2] + (flatWater[2] - wallRock[2]) * waterOpacity)})`
           : rockStr;
-        fillPoly(below, wStr);
+        fillPoly(below, wStr, false);
       }
     };
     if (h0 > water && h1 > water){

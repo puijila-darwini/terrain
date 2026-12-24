@@ -195,6 +195,17 @@ slider (1 = flat, the default). The outer boundary is stroked the same way —
 straw where it's land, teal where it's submerged. Moving the slider only
 re-renders: it changes no heights and pushes no undo entry.
 
+Land quads are stroked in their own colour at line width 2 before the fill
+(overdrawing 1 px past every edge): because quads are drawn far-to-near, each
+quad's stroke seals the anti-aliased edge of the quad behind it, so with
+gridlines off the quads are completely flush — no faint dark line between
+them. The overdraw is the quad's own colour, so it is invisible against a
+same-colour neighbour and only shifts the map silhouette by ~1 px. Water
+polygons (and the submerged part of the cliff walls) are filled *without* the
+stroke: drawn after the land, their un-stroked fill edge is what defines the
+visible waterline, so the waterline stays exactly on its geometric chord (no
+shift) while the land stroke still seals the land/water boundary.
+
 The cliff walls are clipped against the same plane: above the waterline they
 render as rock in the terrain's band colour, unshaded — the wall borrows the
 underlying tile's band colour directly (no normal-based lighting, so the
