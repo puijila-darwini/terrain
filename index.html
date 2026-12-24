@@ -971,13 +971,17 @@ function render(){
     ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs, null)
     : null;
 
-  // Clip a triangle (array of {x, y, h}) against the flat horizontal water
-  // plane at height `water`, returning the above (land) and below (water)
-  // polygons as arrays of {x, y}. The water is a plane, not a surface that
-  // follows the terrain slope: whatever part of the terrain sits below the
-  // plane renders as water, whatever part sits above renders as land. This
-  // is what makes the waterline cut across coastal quads (Transport Tycoon
-  // style) instead of colouring whole quads by their average height.
+  // Clip a quad (array of {i, j, h}) against the flat horizontal water plane
+  // at height `water`, returning the above (land) and below (water) polygons
+  // as arrays of {i, j, h}. The water is a plane, not a surface that follows
+  // the terrain slope: whatever part of the terrain sits below the plane
+  // renders as water (projected flat at water level by the caller), whatever
+  // part sits above renders as land (projected at terrain height). This is
+  // what makes the waterline cut across coastal quads (Transport Tycoon
+  // style) instead of colouring whole quads by their average height, and it
+  // keeps the water surface flat at water level so the waterline reads
+  // straight along every map edge — including the far edges, which have no
+  // wall to lift.
   const clipTri = (verts) => {
     const above = [], below = [];
     const n = verts.length;
@@ -991,15 +995,15 @@ function render(){
         // heights gives the exact crossing point (b.h ≠ a.h here by
         // construction, so the division is safe)
         const t = (water - a.h) / (b.h - a.h);
-        const ix = a.x + t * (b.x - a.x), iy = a.y + t * (b.y - a.y);
+        const ix = a.i + t * (b.i - a.i), ij = a.j + t * (b.j - a.j);
         if (aUp){
-          above.push({ x: ix, y: iy });
-          below.push({ x: ix, y: iy });
+          above.push({ i: ix, j: ij, h: water });
+          below.push({ i: ix, j: ij, h: water });
           below.push(b);
         } else {
-          above.push({ x: ix, y: iy });
+          above.push({ i: ix, j: ij, h: water });
           above.push(b);
-          below.push({ x: ix, y: iy });
+          below.push({ i: ix, j: ij, h: water });
         }
       }
     }
@@ -1022,6 +1026,17 @@ function render(){
   // land/water boundary from the land side.
   const fillPoly = (poly, colour, stroke = true) => {
     if (poly.length < 3) return;
+    // A degenerate polygon (zero area) has nothing to fill, and stroking it
+    // would draw a spurious line. This happens for the wall's "above" part when
+    // the wall's top edge sits exactly on the water plane (fully submerged
+    // segments): clipTri returns the water-level edge as a line, and stroking
+    // it would leak rock colour onto the flat water surface.
+    let area = 0;
+    for (let k = 0; k < poly.length; k++){
+      const p = poly[k], q = poly[(k + 1) % poly.length];
+      area += p.x * q.y - q.x * p.y;
+    }
+    if (Math.abs(area) < 1e-3) return;
     ctx.fillStyle = colour;
     ctx.beginPath();
     ctx.moveTo(poly[0].x, poly[0].y);
@@ -1101,22 +1116,30 @@ function render(){
       // triangle clips equals the quad's clip, so the rendered region is
       // unchanged; only the internal diagonal disappears.
       const quad = [
-        { x: x00, y: y00, h: h00 },
-        { x: x10, y: y10, h: h10 },
-        { x: x11, y: y11, h: h11 },
-        { x: x01, y: y01, h: h01 },
+        { i, j, h: h00 },
+        { i: i + 1, j, h: h10 },
+        { i: i + 1, j: j + 1, h: h11 },
+        { i, j: j + 1, h: h01 },
       ];
       const { above, below } = clipTri(quad);
       if (above.length >= 3){
-        fillPoly(above, landStr);
+        // land: project each vertex at its own terrain height
+        const abovePx = above.map(v => ({ x: sx(v.i, v.j, v.h), y: sy(v.i, v.j, v.h) }));
+        fillPoly(abovePx, landStr);
         const t = textures ? textures[j * N + i] : null;
         if (t){
           const tex = textureCanvas(textureTypeById(t), i, j);
           if (tex)
-            drawTexturePoly(above, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, bandColorNum(b));
+            drawTexturePoly(abovePx, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, bandColorNum(b));
         }
       }
-      if (below.length >= 3) fillPoly(below, waterStr, false);
+      if (below.length >= 3){
+        // water: project every vertex at water level so the surface is flat —
+        // this is what makes the waterline run straight along the far edges
+        // too, not just the near ones with their lifted walls
+        const belowPx = below.map(v => ({ x: sx(v.i, v.j, water), y: sy(v.i, v.j, water) }));
+        fillPoly(belowPx, waterStr, false);
+      }
 
       // Wireframe edges (accumulated for the stroke pass)
       addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
@@ -1149,17 +1172,13 @@ function render(){
     // segments are split at the terrain-water crossing so the rock part
     // follows the terrain exactly and only the submerged part is lifted.
     const wall = (a0, a1, ha, b0, b1, hb) => {
-      const x0 = sx(a0, a1, ha), y0 = sy(a0, a1, ha);
-      const x1 = sx(b0, b1, hb), y1 = sy(b0, b1, hb);
-      const xb = sx(a0, a1, hBase), yb = sy(a0, a1, hBase);
-      const xc = sx(b0, b1, hBase), yc = sy(b0, b1, hBase);
       // wall quad: top edge (0 -> 1) at the given height, bottom edge (3 -> 2)
       // at the flat bedrock base
       const wallVerts = [
-        { x: x0, y: y0, h: ha },
-        { x: x1, y: y1, h: hb },
-        { x: xc, y: yc, h: hBase },
-        { x: xb, y: yb, h: hBase },
+        { i: a0, j: a1, h: ha },
+        { i: b0, j: b1, h: hb },
+        { i: b0, j: b1, h: hBase },
+        { i: a0, j: a1, h: hBase },
       ];
       const { above, below } = clipTri(wallVerts);
       // The wall borrows the terrain's band colour directly — no normal
@@ -1173,7 +1192,8 @@ function render(){
       const band = bandColorNum(b);
       const wallRock = [band[0] * 255, band[1] * 255, band[2] * 255];
       const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
-      if (above.length >= 3) fillPoly(above, rockStr);
+      // the wall is a vertical face: project each vertex at its own height
+      if (above.length >= 3) fillPoly(above.map(v => ({ x: sx(v.i, v.j, v.h), y: sy(v.i, v.j, v.h) })), rockStr);
       if (below.length >= 3){
         // below the waterline: blend the rock toward the flat water surface by
         // waterOpacity (at opacity 1 the underwater wall is the water colour,
@@ -1181,7 +1201,7 @@ function render(){
         const wStr = flatWater
           ? `rgb(${Math.round(wallRock[0] + (flatWater[0] - wallRock[0]) * waterOpacity)},${Math.round(wallRock[1] + (flatWater[1] - wallRock[1]) * waterOpacity)},${Math.round(wallRock[2] + (flatWater[2] - wallRock[2]) * waterOpacity)})`
           : rockStr;
-        fillPoly(below, wStr, false);
+        fillPoly(below.map(v => ({ x: sx(v.i, v.j, v.h), y: sy(v.i, v.j, v.h) })), wStr, false);
       }
     };
     if (h0 > water && h1 > water){

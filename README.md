@@ -187,7 +187,11 @@ flat horizontal plane over the whole surface: each quad is clipped against it,
 so whatever part of the terrain sits below the plane renders as water and
 whatever part sits above renders as land. That is what makes the waterline cut
 straight across coastal quads partway up (Transport Tycoon style) instead of
-colouring whole quads by their average height. Land keeps the existing
+colouring whole quads by their average height. The water surface itself is
+flat: the submerged part is projected at water level, not at terrain height,
+so the water never follows the terrain slope and the waterline reads straight
+along every map edge — including the far edges, which have no wall to lift.
+Land keeps the existing
 height-banded colour (dark green → straw); the submerged part gets a
 depth-graded blue (deeper bands darker navy, bands near the waterline lighter
 teal), blended toward a single flat surface colour by the water opacity
@@ -204,7 +208,11 @@ same-colour neighbour and only shifts the map silhouette by ~1 px. Water
 polygons (and the submerged part of the cliff walls) are filled *without* the
 stroke: drawn after the land, their un-stroked fill edge is what defines the
 visible waterline, so the waterline stays exactly on its geometric chord (no
-shift) while the land stroke still seals the land/water boundary.
+shift) while the land stroke still seals the land/water boundary. `fillPoly`
+skips zero-area (degenerate) polygons — a shoelace-area check (`|area| <
+1e-3` returns early) — because fully-submerged wall segments have a degenerate
+`above` polygon, and stroking it in rock colour at line width 2 would leak a
+faint line onto the flat water surface.
 
 The cliff walls are clipped against the same plane: above the waterline they
 render as rock in the terrain's band colour, unshaded — the wall borrows the
