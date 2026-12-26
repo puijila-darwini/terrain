@@ -630,6 +630,11 @@ let lights = [
 ];
 let ambient = { level: 0.15, color: [0.478, 0.51, 0.722] }; // dim blue fill for night
 let dayCycle = false;     // when true, the sun (lights[0]) follows the simulation clock
+// The day cycle is quantised: only re-shade when the sun has moved at least
+// SUN_STEP degrees (azimuth or altitude) since the last render. At 1× speed the
+// sun crawls ~0.01°/frame, so rendering every frame wasted almost all of it.
+const SUN_STEP = 0.25; // degrees
+let lastSunAz = 0, lastSunAlt = 0; // sun position at the last render (while the cycle runs)
 // Height (in height units) above the terrain at which a light emitted by an
 // object sits — like a lamp on top of the object, so it reaches surrounding
 // tiles instead of being buried in its own.
@@ -4638,19 +4643,33 @@ function frame(){
   if (timePlaying) simTime += (now - lastRealTime) * timeSpeed;
   lastRealTime = now;
   stepWalkers(simTime);
+  let pos = null;
   if (dayCycle){
     // the sun follows simTime — keep lights[0] in sync with the derived
     // position so the map is shaded from it (the dialog readouts show the
     // same values)
-    const pos = sunPosition();
-    if (lights[0].azimuth !== pos.azimuth || lights[0].altitude !== pos.altitude){
-      lights[0].azimuth = pos.azimuth;
-      lights[0].altitude = pos.altitude;
-      dirty = true; // the sun moved → re-shade
-    }
+    pos = sunPosition();
+    lights[0].azimuth = pos.azimuth;
+    lights[0].altitude = pos.altitude;
+    // quantise the day cycle: only mark the map dirty when the sun has moved
+    // far enough to be visible (it crawls ~0.01°/frame at 1×, so a per-frame
+    // render wasted almost all of its budget). Azimuth wraps at 360°.
+    const dAz = Math.abs(pos.azimuth - lastSunAz) % 360;
+    const dAzWrap = dAz > 180 ? 360 - dAz : dAz;
+    if (dAzWrap >= SUN_STEP || Math.abs(pos.altitude - lastSunAlt) >= SUN_STEP)
+      dirty = true;
   }
   updateTimeDialog();
-  if (dirty){ render(); dirty = false; }
+  if (dirty){
+    render();
+    dirty = false;
+    if (pos){
+      // remember the sun position we just rendered so the next delta is
+      // measured against the last render, not the previous frame
+      lastSunAz = pos.azimuth;
+      lastSunAlt = pos.altitude;
+    }
+  }
   if (selectedObject) refreshObjectTileContext(selectedObject); // keep the tile-context rows live
   if (dayCycle) updateLightDialog(); // keep the sun readout live while the cycle runs
   requestAnimationFrame(frame);
