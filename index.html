@@ -525,7 +525,7 @@
       <button type="button" data-tool="erase">erase</button>
     </div>
     <label>size <span class="val" id="sizeVal">1</span></label>
-    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square)">
+    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square); vegetation: 1 = shrub, 8 = tree">
   </div>
   <button id="clearAllBtn" type="button">clear all</button>
 </div>
@@ -2761,7 +2761,7 @@ function placeObject(i, j, type, size, si, sj){
   if (!size) size = 1;
   size = clamp(size, 1, N);
   if (type === 'walker') size = 1; // a walker is always a single tile
-  if (type === 'vegetation') size = 1; // vegetation is always a single tile (its visual size is vsize)
+  if (type === 'vegetation') size = 1; // vegetation is always a single tile (its size comes from the plop size slider)
   // top-left tile of a `size`×`size` footprint centred on the clicked tile,
   // clamped so the whole footprint stays in bounds
   const i0 = clamp(i - Math.floor((size - 1) / 2), 0, N - size);
@@ -2794,7 +2794,16 @@ function placeObject(i, j, type, size, si, sj){
       ensureWalkerDefaults(o); // re-typed objects may lack them
       o.next = simTime + baseStepInterval(o);
     }
-    if (type === 'vegetation') ensureVegetationDefaults(o); // re-typed objects may lack them
+    if (type === 'vegetation'){
+      // the plop size slider sets the vegetation's size: a small shrub at 1,
+      // a big tree at 8, linear in between (the object dialog keeps the
+      // values as per-object overrides afterwards)
+      const d = vegetationDims(objSize);
+      o.vsize = d.vsize;
+      o.trunkHeight = d.trunkHeight;
+      o.foliageHeight = d.foliageHeight;
+    }
+    if (type === 'vegetation') ensureVegetationDefaults(o); // fills in what is missing (blocks)
   }
   // if the selected object was erased, drop the selection
   if (selectedObject && !objects.includes(selectedObject)) deselect();
@@ -3721,13 +3730,25 @@ function ensureWalkerDefaults(o){
   if (!Array.isArray(o.zoneForbidden)) o.zoneForbidden = [];
 }
 
+// vegetation dimensions for a plop size (1..8): size 1 is a small shrub
+// (no trunk, a whisper of foliage, 1/3-tile base), size 8 a big tree
+// (0.25 + 0.25 of height, whole-tile base), linear in between
+function vegetationDims(size){
+  const t = (clamp(size, 1, 8) - 1) / 7;
+  return {
+    vsize: 1 / 3 + (2 / 3) * t,
+    trunkHeight: 0.25 * t,
+    foliageHeight: 0.05 + 0.20 * t,
+  };
+}
+
 // fill in vegetation properties an object may be missing (older saves, or a
-// re-typed cube). Defaults: base size = a whole grid tile, half a terrain
-// unit of trunk and half of foliage, blocking walkers.
+// re-typed cube). Defaults: base size = 1/3 of a grid tile (a small shrub),
+// no trunk, a whisper of foliage, blocking walkers.
 function ensureVegetationDefaults(o){
-  if (typeof o.vsize !== 'number' || o.vsize < 1 / 3 || o.vsize > 1) o.vsize = 1;
-  if (typeof o.trunkHeight !== 'number' || o.trunkHeight < 0) o.trunkHeight = 0.5;
-  if (typeof o.foliageHeight !== 'number' || o.foliageHeight < 0) o.foliageHeight = 0.5;
+  if (typeof o.vsize !== 'number' || o.vsize < 1 / 3 || o.vsize > 1) o.vsize = 1 / 3;
+  if (typeof o.trunkHeight !== 'number' || o.trunkHeight < 0) o.trunkHeight = 0;
+  if (typeof o.foliageHeight !== 'number' || o.foliageHeight < 0) o.foliageHeight = 0.05;
   if (typeof o.blocks !== 'boolean') o.blocks = true;
 }
 
