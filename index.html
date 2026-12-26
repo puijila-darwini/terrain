@@ -239,6 +239,24 @@
       <input type="range" id="objSpeed" min="0.25" max="4" step="0.25" value="1">
     </div>
   </div>
+  <div id="vegetationProps" style="display:none">
+    <div class="row walker-ctl">
+      <label>size <span class="val" id="objVsizeVal">1.00</span></label>
+      <input type="range" id="objVsize" min="0.33" max="1" step="0.01" value="1" title="base size as a fraction of the grid tile (1/3 to 1)">
+    </div>
+    <div class="row walker-ctl">
+      <label>trunk height <span class="val" id="objTrunkVal">0.50</span></label>
+      <input type="range" id="objTrunk" min="0" max="2" step="0.05" value="0.5" title="trunk height in heightmap units (0..2)">
+    </div>
+    <div class="row walker-ctl">
+      <label>foliage height <span class="val" id="objFoliageVal">0.50</span></label>
+      <input type="range" id="objFoliage" min="0" max="2" step="0.05" value="0.5" title="foliage height in heightmap units (0..2)">
+    </div>
+    <div class="row walker-ctl">
+      <label>blocks walkers</label>
+      <input type="checkbox" id="objBlocks">
+    </div>
+  </div>
   <div id="lightProps" style="display:none">
     <div class="row walker-ctl">
       <label>emit light</label>
@@ -503,6 +521,7 @@
       <button type="button" data-tool="cube">cube</button>
       <button type="button" data-tool="marker">marker</button>
       <button type="button" data-tool="walker">walker</button>
+      <button type="button" data-tool="vegetation">vegetation</button>
       <button type="button" data-tool="erase">erase</button>
     </div>
     <label>size <span class="val" id="sizeVal">1</span></label>
@@ -613,7 +632,7 @@ let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
 let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
-let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
+let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'vegetation' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
 let genSeed = 1337;     // random seed for the demo noise field
@@ -2464,6 +2483,43 @@ document.getElementById('objSpeed').addEventListener('input', () => {
     document.getElementById('objSpeedVal').textContent = o.speed.toFixed(2) + '×';
   }
 });
+// vegetation controls: base size (fraction of the grid tile), trunk and
+// foliage height (heightmap units), and the blocks-walkers flag
+document.getElementById('objVsize').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'vegetation'){
+    o.vsize = clamp(+document.getElementById('objVsize').value, 1 / 3, 1);
+    document.getElementById('objVsizeVal').textContent = o.vsize.toFixed(2);
+    saveObjects();
+    dirty = true;
+  }
+});
+document.getElementById('objTrunk').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'vegetation'){
+    o.trunkHeight = +document.getElementById('objTrunk').value;
+    document.getElementById('objTrunkVal').textContent = o.trunkHeight.toFixed(2);
+    saveObjects();
+    dirty = true;
+  }
+});
+document.getElementById('objFoliage').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'vegetation'){
+    o.foliageHeight = +document.getElementById('objFoliage').value;
+    document.getElementById('objFoliageVal').textContent = o.foliageHeight.toFixed(2);
+    saveObjects();
+    dirty = true;
+  }
+});
+document.getElementById('objBlocks').addEventListener('change', () => {
+  const o = selectedObject;
+  if (o && o.type === 'vegetation'){
+    o.blocks = document.getElementById('objBlocks').checked;
+    saveObjects();
+    dirty = true;
+  }
+});
 // light controls: every plop-able object can emit a point light (the tree is
 // the only plop-able that never shows the block)
 document.getElementById('objLightOn').addEventListener('change', () => {
@@ -2655,7 +2711,7 @@ window.addEventListener('drop', e => {
 });
 
 // ---------- objects ----------
-const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0' };
+const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0', vegetation: '#4CAF50' };
 const STORE_KEY = 'terrain-objects-v1';
 
 function saveObjects(){ saveScene(); }
@@ -2673,7 +2729,7 @@ function loadObjects(data){
     objects = Array.isArray(arr) ? arr
       .filter(o =>
         o && typeof o.i === 'number' && typeof o.j === 'number' &&
-        ['tree', 'cube', 'marker', 'walker'].includes(o.type))
+        ['tree', 'cube', 'marker', 'walker', 'vegetation'].includes(o.type))
       // v1 entries have no size; default to 1 so old objects load unchanged.
       // v2 entries have no sub-tile; default to 1 (the footprint centre) so
       // old objects keep their exact previous position.
@@ -2695,6 +2751,7 @@ function loadObjects(data){
         ensureWalkerDefaults(o);
         o.next = simTime + baseStepInterval(o);
       }
+      if (o.type === 'vegetation') ensureVegetationDefaults(o);
     }
   } catch (e) { objects = []; }
 }
@@ -2704,6 +2761,7 @@ function placeObject(i, j, type, size, si, sj){
   if (!size) size = 1;
   size = clamp(size, 1, N);
   if (type === 'walker') size = 1; // a walker is always a single tile
+  if (type === 'vegetation') size = 1; // vegetation is always a single tile (its visual size is vsize)
   // top-left tile of a `size`×`size` footprint centred on the clicked tile,
   // clamped so the whole footprint stays in bounds
   const i0 = clamp(i - Math.floor((size - 1) / 2), 0, N - size);
@@ -2720,7 +2778,10 @@ function placeObject(i, j, type, size, si, sj){
       pushUndo();
       flattenRect(i0, j0, size, size, target);
     }
-    if (k >= 0) objects[k].type = type;
+    if (k >= 0){
+      objects[k].type = type;
+      if (type === 'vegetation') objects[k].size = 1; // re-typed to vegetation: single-tile footprint
+    }
     else objects.push({ i: i0, j: j0, type, size,
       si: (typeof si === 'number' && si >= 0 && si <= 2) ? si : 1,
       sj: (typeof sj === 'number' && sj >= 0 && sj <= 2) ? sj : 1,
@@ -2733,6 +2794,7 @@ function placeObject(i, j, type, size, si, sj){
       ensureWalkerDefaults(o); // re-typed objects may lack them
       o.next = simTime + baseStepInterval(o);
     }
+    if (type === 'vegetation') ensureVegetationDefaults(o); // re-typed objects may lack them
   }
   // if the selected object was erased, drop the selection
   if (selectedObject && !objects.includes(selectedObject)) deselect();
@@ -2952,11 +3014,27 @@ function updateDialog(){
   } else {
     walkerProps.style.display = 'none';
   }
+  // vegetation-only properties: base size (fraction of the grid tile), trunk
+  // and foliage height (heightmap units), and whether walkers may enter
+  const vegetationProps = document.getElementById('vegetationProps');
+  if (o.type === 'vegetation'){
+    vegetationProps.style.display = 'block';
+    ensureVegetationDefaults(o);
+    document.getElementById('objVsize').value = o.vsize;
+    document.getElementById('objVsizeVal').textContent = o.vsize.toFixed(2);
+    document.getElementById('objTrunk').value = o.trunkHeight;
+    document.getElementById('objTrunkVal').textContent = o.trunkHeight.toFixed(2);
+    document.getElementById('objFoliage').value = o.foliageHeight;
+    document.getElementById('objFoliageVal').textContent = o.foliageHeight.toFixed(2);
+    document.getElementById('objBlocks').checked = o.blocks;
+  } else {
+    vegetationProps.style.display = 'none';
+  }
   document.getElementById('objMoveTo').disabled = o.type !== 'walker';
-  // light block: every plop-able object (cube, marker, walker) can emit light;
-  // the tree is not plop-able so it never gets one
+  // light block: every plop-able object (cube, marker, walker, vegetation)
+  // can emit light; the tree is not plop-able so it never gets one
   const lightProps = document.getElementById('lightProps');
-  const plopType = o.type === 'cube' || o.type === 'marker' || o.type === 'walker';
+  const plopType = o.type === 'cube' || o.type === 'marker' || o.type === 'walker' || o.type === 'vegetation';
   lightProps.style.display = plopType ? 'block' : 'none';
   if (plopType){
     ensureLightDefaults(o);
@@ -3643,6 +3721,16 @@ function ensureWalkerDefaults(o){
   if (!Array.isArray(o.zoneForbidden)) o.zoneForbidden = [];
 }
 
+// fill in vegetation properties an object may be missing (older saves, or a
+// re-typed cube). Defaults: base size = a whole grid tile, half a terrain
+// unit of trunk and half of foliage, blocking walkers.
+function ensureVegetationDefaults(o){
+  if (typeof o.vsize !== 'number' || o.vsize < 1 / 3 || o.vsize > 1) o.vsize = 1;
+  if (typeof o.trunkHeight !== 'number' || o.trunkHeight < 0) o.trunkHeight = 0.5;
+  if (typeof o.foliageHeight !== 'number' || o.foliageHeight < 0) o.foliageHeight = 0.5;
+  if (typeof o.blocks !== 'boolean') o.blocks = true;
+}
+
 // Default light properties for plop-able objects: off by default, warm white,
 // unit luminosity, 4-tile range. Called so pre-light saves load unchanged and
 // new objects start with a complete light object.
@@ -3696,12 +3784,20 @@ function stepWalkerOne(o, di, dj){
   return true;
 }
 
+// is tile (i, j) occupied by vegetation that blocks walkers? A vegetation
+// with blocks set is impassable; one with blocks cleared is walk-through.
+function isBlockedByVegetation(i, j){
+  return objects.some(o => o.type === 'vegetation' && o.blocks &&
+    i >= o.i && i < o.i + o.size && j >= o.j && j < o.j + o.size);
+}
+
 // can the walker enter tile (i, j) given its habitat?
 // can the walker enter tile (i, j) given its habitat and zone constraints?
 function canEnter(o, i, j){
   const wet = isWaterTile(i, j);
   if (o.habitat === 'terrestrial' && wet) return false;
   if (o.habitat === 'aquatic' && !wet) return false;
+  if (isBlockedByVegetation(i, j)) return false; // blocked by vegetation
   return canEnterZone(o, i, j); // amphibian passes the habitat check
 }
 
@@ -3846,7 +3942,7 @@ function drawObjects(){
       ? '#7E8888' : (type === 'walker' && isOutOfZone(o))
         ? '#E08A4E' : (type === 'walker' && o.locomotion === 'toward')
           ? '#A67BDC' : undefined;
-    drawObjectShape(type, cx, cy, scale * size, color);
+    drawObjectShape(type, cx, cy, scale * size, color, o);
   }
   // target markers: walkers in 'toward' locomotion get a small straw cross
   // at their destination tile
@@ -3918,7 +4014,7 @@ function drawSelectedTile(){
   ctx.stroke();
 }
 
-function drawObjectShape(type, cx, cy, s, color){
+function drawObjectShape(type, cx, cy, s, color, o){
   ctx.strokeStyle = color || OBJ_COLORS[type];
   if (type === 'marker'){
     // stem + small diamond
@@ -3950,6 +4046,31 @@ function drawObjectShape(type, cx, cy, s, color){
     const a = 4 * s, c = 2 * s, top = cy - 8 * s;
     const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
     const b = t.map(p => [p[0], p[1] + 8 * s]);
+    ctx.beginPath();
+    t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    b.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+    ctx.closePath();
+    ctx.stroke();
+    for (let k = 0; k < 4; k++){
+      ctx.beginPath();
+      ctx.moveTo(t[k][0], t[k][1]);
+      ctx.lineTo(b[k][0], b[k][1]);
+      ctx.stroke();
+    }
+  } else if (type === 'vegetation'){
+    // wireframe green cuboid: the base spans o.vsize of the tile diamond
+    // (1/3 of a grid to a whole grid) and the height is the trunk + foliage
+    // height in heightmap units — for now the whole thing is one green box,
+    // the trunk/foliage split is stored for future rendering
+    const v = o.vsize;
+    const a = C * v * scale, c = (C / 2) * v * scale;
+    const h = (o.trunkHeight + o.foliageHeight) * hs * scale;
+    const top = cy - h;
+    const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
+    const b = t.map(p => [p[0], p[1] + h]);
     ctx.beginPath();
     t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
     ctx.closePath();
@@ -4379,6 +4500,7 @@ window.__terrain = {
   isWaterTile,
   canEnter,
   canEnterZone,
+  isBlockedByVegetation,
   isOutOfElement,
   isOutOfZone,
   rebuildTileZoneMap,
@@ -4393,6 +4515,7 @@ window.__terrain = {
   walkersTowardTile,
   objects: () => objects.slice(),
   walkers: () => objects.filter(o => o.type === 'walker').slice(),
+  vegetation: () => objects.filter(o => o.type === 'vegetation').slice(),
   selectedObject: () => selectedObject,
   selectedTile: () => selectedTile,
   get simTime(){ return simTime; },

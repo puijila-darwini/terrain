@@ -48,10 +48,10 @@ so the page is never empty.
 
 ## Objects
 
-Three wireframe object types — cube, marker, walker — placed on tiles via the
-tool buttons in the **plop** dialog (click to place, right-click or the erase
-tool to remove). *Tree* is no longer placeable but old saves containing trees
-still load and render. An object sits on the tile's actual top face (average of
+Four wireframe object types — cube, marker, walker, vegetation — placed on
+tiles via the tool buttons in the **plop** dialog (click to place, right-click
+or the erase tool to remove). *Tree* is no longer placeable but old saves
+containing trees still load and render. An object sits on the tile's actual top face (average of
 the four corner heights), so it follows the terrain. Picking uses the nearest
 top-face centre within an acceptance radius, so it stays accurate on sloped
 ground.
@@ -81,7 +81,7 @@ pre-pick `si`/`sj`. The subgrid lines are not drawn by default — the render
 dialog's **show subgrid** checkbox toggles them (faint straw lines at the 1/3
 and 2/3 positions of each tile, height-aware).
 
-**Point lights**: each plop-able object (cube, marker, walker) can emit a point
+**Point lights**: each plop-able object (cube, marker, walker, vegetation) can emit a point
 light — toggle it in the object dialog with the **emit light** checkbox, then
 set its colour, luminosity (0–2) and range (0–8 tiles) in the rows that appear
 while the light is on. The light sits at the object's centre, lifted 0.3 tiles
@@ -91,7 +91,7 @@ directional lights. It lights land and bathymetric water, but not the flat
 water surface (which stays one colour). Lights are off by default and persist
 with the object.
 
-**Field sources**: each plop-able object (cube, marker, walker) can be coupled
+**Field sources**: each plop-able object (cube, marker, walker, vegetation) can be coupled
 to a field as a signed source or sink — pick the field in the object dialog
 (— none — or the field list), then set the strength (−2 to 2, positive =
 source, negative = sink), the range (0 to 16 tiles) and the falloff
@@ -344,8 +344,8 @@ it, and stale references are dropped on load.
 
 ## Walkers
 
-The **walker** is a fourth object type (after tree/cube/marker): a single-tile
-wireframe cube that moves on its own. Click to place one (the size slider is
+The **walker** is a single-tile object type that moves on its own (alongside
+the static cube, marker and vegetation). Click to place one (the size slider is
 ignored — a walker is always size 1). Each walker carries its own step clock
 and a locomotion state machine. It steps **sub-tile-wise**: each step advances
 it one sub-tile (1/3 of a tile) in a cardinal direction, and the clock runs
@@ -373,6 +373,10 @@ The **habitat** restricts which tiles the walker may enter, judged against the
 current water datum: **terrestrial** only dry tiles, **aquatic** only wet
 tiles, **amphibian** both. A blocked step simply waits for the next clock tick
 (no pathfinding).
+
+Vegetation restricts entry the same way (see [Vegetation](#vegetation)): the
+tile of a blocking vegetation is never entered, and the step waits for the next
+clock tick like any other blocked step.
 
 **Out of element** is a derived state, not a stored one: a terrestrial walker
 on a wet tile, or an aquatic walker on a dry tile (amphibians never), is "out
@@ -409,6 +413,29 @@ resumes with a fresh step delay. They are drawn in deep royal
 purple (`#6B3FA0`) to distinguish them from the static green cube; a walker in
 **toward** locomotion is drawn in a brighter purple (`#A67BDC`) with a small
 straw cross marking its target tile.
+
+## Vegetation
+
+The **vegetation** is a single-tile object type (size is always 1, the size
+slider is ignored) drawn as a green (`#4CAF50`) wireframe cuboid. Click to
+place one. Unlike the other plop-able objects it carries its own shape
+properties, shown in the object dialog:
+
+- **base size** — the cuboid's footprint as a fraction of the grid tile, 1/3 to
+  1 (default 1, a full tile); the base is a scaled diamond, so vegetation can
+  look like a slim sapling or fill its whole tile;
+- **trunk height** (0–2, default 0.5) and **foliage height** (0–2, default 0.5)
+  — heightmap units, added together for the cuboid's total height (the split
+  is stored for future use);
+- **blocks walkers** (checked by default) — when on, no walker may enter the
+  vegetation's tile (all locomotion modes, same semantics as habitat: a
+  blocked step waits for the next clock tick, no pathfinding); a walker already
+  on the tile is not removed.
+
+Like every plop-able object the vegetation carries a point light and a field
+source (see [Objects](#objects)) and persists in the scene with its properties
+(see [Scene persistence](#scene-persistence)). Retyping a multi-tile object to
+vegetation collapses it to a single tile.
 
 ## Time
 
@@ -727,7 +754,7 @@ google-chrome --headless=new --no-sandbox --disable-gpu \
   --dump-dom http://127.0.0.1:8098/harness.html
 ```
 
-Expected: `23/23 passed`.
+Expected: `24/24 passed`.
 
 Note: on this box the headless-Chrome CLI can hang at GPU-process init
 (after a reboot), so each e2e suite below is the primary gate and may need a
@@ -768,6 +795,7 @@ node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 21/21 assertions; exit 0 on pass
+node vegetation-e2e.js  # 31/31 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1068,6 +1096,18 @@ seed 1337, noise scale 16, height scale 1, water 0.5), clears all objects,
 zones, fields and custom textures, resets the camera, and regenerates the
 heightmap — and that the reset survives a reload; that the lighter **regenerate**
 button rebuilds only the heightmap and keeps every collection.
+
+`vegetation-e2e.js` verifies the vegetation object: that the plop dialog
+offers the vegetation tool and a click places a single-tile vegetation with
+the defaults (base size 1, trunk height 0.5, foliage height 0.5, blocks-walkers
+checked); that it is drawn on the canvas (green pixels, `#4CAF50`); that the
+object dialog shows the vegetation properties and the light block (it is
+plop-able) and each control writes back (base size, trunk, foliage) with the
+base size clamped to [1/3, 1]; that unchecking **blocks walkers** clears the
+flag; that a toward walker aimed at the vegetation's tile never enters it
+while it blocks and reaches it once it is unblocked; that all properties
+survive a reload; and that re-typing a multi-tile cube to vegetation collapses
+it to a single tile. It also asserts no unexpected page/console errors.
 
 `zones-e2e.js` verifies the zone primitive: the dialog is closed by default
 and the bar opens/closes it; **add** creates a named zone (an empty name gets
