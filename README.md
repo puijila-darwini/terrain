@@ -1087,6 +1087,32 @@ walker moves freely again once all constraints are removed; and that an
 out-of-zone walker is drawn in muted orange (`#E08A4E`) while an in-zone one
 is not. It also asserts no unexpected page/console errors.
 
+## Performance
+
+- **Day-cycle sun is quantised** (2026-12-26): the frame loop syncs
+  `lights[0]` with `sunPosition()` every frame (dialog readouts stay live), but
+  marks the map dirty only when the sun has moved ≥ `SUN_STEP` (0.25°) in
+  azimuth (wrap-aware, `min(d, 360−d)`) or altitude since the last **render**
+  — measured against the last rendered position, not the previous frame. At
+  1× speed the sun crawls ~0.01°/frame, so per-frame re-shading was pure
+  waste. Measured (headless Chrome, swiftshader): day-cycle FPS 15.7 → 52.0,
+  `render()` cost 60.86 → 56.06 ms; default cycle and interactions unchanged
+  (60.3 FPS, gridPos ~0.001 ms).
+- **Do NOT batch same-colour quads into one `Path2D` fill** (measured
+  2026-12-26): filling a single path with ~8000 water sub-paths (~32k edges)
+  costs 230 ms vs 60 ms for per-quad fills — the rasterizer's
+  winding-number scanline scales with total edge count in one fill, so one
+  big fill is ~4× slower than many small ones. Water stays per-quad
+  `fillPoly`.
+- **A geometry cache is not worth it** (considered, skipped): it would only
+  recover the ~24% JS-geometry share of render cost (~52 → ~55 FPS in the day
+  cycle), interactions always invalidate it (every edit changes `H`), and the
+  swiftshader render cost is not representative of GPU-accelerated machines.
+
+Bench (archived at `~/ai/tmp/archive/bench.js` after the 2026-12-26 pass):
+`node bench.js` against `terrain-live.html` on :8098 reports render cost,
+day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
+
 ## Test hooks
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
