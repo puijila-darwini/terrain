@@ -128,12 +128,13 @@
   #zonesDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #zonesDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #zonesDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
-  #generateDialog .seedrow{display:flex;gap:4px}
-  #generateDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
-  #generateDialog .seedrow button{flex:0 0 auto}
-  #generateDialog #regenerateBtn{width:100%;margin-top:12px}
-  #generateDialog #exportSceneBtn,#generateDialog #importSceneBtn{width:100%;margin-top:8px}
-  #generateDialog #sceneNote{font-size:10px;margin-top:6px;line-height:1.4}
+  #terrainDialog .seedrow{display:flex;gap:4px}
+  #terrainDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #terrainDialog input[type=text]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #terrainDialog .seedrow button{flex:0 0 auto}
+  #terrainDialog #regenerateBtn{width:100%;margin-top:12px}
+  #terrainDialog #exportSceneBtn,#terrainDialog #importSceneBtn{width:100%;margin-top:8px}
+  #terrainDialog #sceneNote{font-size:10px;margin-top:6px;line-height:1.4}
   #editDialog{right:14px;left:auto}
   #plopDialog{top:165px;left:14px;bottom:auto}
   #renderDialog{top:14px;right:14px;left:auto;bottom:auto}
@@ -377,10 +378,14 @@
   </div>
 </div>
 
-<div id="generateDialog" class="objdialog" style="display:none">
+<div id="terrainDialog" class="objdialog" style="display:none">
   <div class="cardhead">
-    <h3>generate</h3>
+    <h3>terrain</h3>
     <button id="generateClose" type="button" title="close">×</button>
+  </div>
+  <div class="row">
+    <label>name</label>
+    <input type="text" id="nameInput" value="New Terrain" spellcheck="false">
   </div>
   <button id="loadBtn" type="button">load image…</button>
   <input type="file" id="fileInput" accept="image/*" hidden>
@@ -408,6 +413,7 @@
     <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
   </div>
   <button id="regenerateBtn" type="button">regenerate</button>
+  <button id="newTerrainBtn" type="button">new terrain</button>
   <button id="exportSceneBtn" type="button">export scene</button>
   <button id="importSceneBtn" type="button">import scene…</button>
   <input type="file" id="sceneFileInput" accept="application/json,.json" hidden>
@@ -570,7 +576,7 @@
 
 <div id="dialogBar">
   <span class="bar-label">panels</span>
-  <button id="barGenerate" type="button" title="show / hide the generate dialog">generate</button>
+  <button id="barGenerate" type="button" title="show / hide the terrain dialog">terrain</button>
   <button id="barEdit" type="button" title="show / hide the edit dialog">edit</button>
   <button id="barPlop" type="button" title="show / hide the plop dialog">plop</button>
   <button id="barObj" type="button" title="show / hide the object dialog">object</button>
@@ -602,6 +608,7 @@ let camX = 0, camY = 0; // world point at the screen centre
 let imageSrc = null;    // Image or canvas to re-sample from
 let dims = null;        // source image dims [w, h]
 let label = 'demo terrain';
+let sceneName = 'New Terrain'; // the scene's name (persisted; shown in the terrain dialog)
 let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
@@ -2227,6 +2234,8 @@ document.getElementById('seedRandBtn').addEventListener('click', () => setSeed(M
 document.getElementById('noiseScaleSlider').addEventListener('input', e => setNoiseScale(+e.target.value));
 document.getElementById('heightScaleSlider').addEventListener('input', e => setHeightScale(+e.target.value));
 document.getElementById('regenerateBtn').addEventListener('click', regenerate);
+document.getElementById('newTerrainBtn').addEventListener('click', newTerrain);
+document.getElementById('nameInput').addEventListener('input', e => setName(e.target.value));
 document.getElementById('exportSceneBtn').addEventListener('click', exportScene);
 document.getElementById('importSceneBtn').addEventListener('click', () => document.getElementById('sceneFileInput').click());
 document.getElementById('sceneFileInput').addEventListener('change', e => {
@@ -2273,7 +2282,7 @@ document.getElementById('timePlayBtn').addEventListener('click', toggleTimePlayi
 document.getElementById('timeStepBtn').addEventListener('click', stepOnce);
 document.getElementById('timeSpeed').addEventListener('input', e => setTimeSpeed(+e.target.value));
 document.getElementById('lightClose').addEventListener('click', () => showDialog('lightDialog', false));
-document.getElementById('generateClose').addEventListener('click', () => showDialog('generateDialog', false));
+document.getElementById('generateClose').addEventListener('click', () => showDialog('terrainDialog', false));
 document.getElementById('editClose').addEventListener('click', () => showDialog('editDialog', false));
 document.getElementById('plopClose').addEventListener('click', () => showDialog('plopDialog', false));
 document.getElementById('clearAllBtn').addEventListener('click', () => clearObjects());
@@ -2289,7 +2298,7 @@ document.getElementById('barTile').addEventListener('click', () => {
 });
 document.getElementById('barTime').addEventListener('click', () => showDialog('timeDialog', !dialogVisible('timeDialog')));
 document.getElementById('barLight').addEventListener('click', () => showDialog('lightDialog', !dialogVisible('lightDialog')));
-document.getElementById('barGenerate').addEventListener('click', () => showDialog('generateDialog', !dialogVisible('generateDialog')));
+document.getElementById('barGenerate').addEventListener('click', () => showDialog('terrainDialog', !dialogVisible('terrainDialog')));
 document.getElementById('barEdit').addEventListener('click', () => showDialog('editDialog', !dialogVisible('editDialog')));
 document.getElementById('barPlop').addEventListener('click', () => showDialog('plopDialog', !dialogVisible('plopDialog')));
 document.getElementById('barRender').addEventListener('click', () => showDialog('renderDialog', !dialogVisible('renderDialog')));
@@ -2585,6 +2594,48 @@ function regenerate(){
   if (imageSrc) resample(); else makeDemo();
   resetView();
   updateTileDialog();
+}
+
+// set the scene name (persisted). Empty stays as-is; the input is updated live.
+function setName(name){
+  sceneName = String(name || '').trim();
+  document.getElementById('nameInput').value = sceneName;
+  saveScene();
+}
+
+// "New terrain": full reset to the default first-load state. Regenerates a
+// fresh demo terrain at the default generation settings, clears every user
+// collection (objects, zones, fields, custom textures), resets the camera, and
+// resets the scene name. Regenerate (the button above it) is the lighter
+// action — it only rebuilds the heightmap and keeps the content.
+function newTerrain(){
+  // default generation settings (the first-load state)
+  N = 128;
+  genSeed = 1337;
+  genNoiseScale = 16;
+  heightScale = 1;
+  water = 0.5;
+  // regenerate the heightmap and reset the per-tile texture array
+  makeDemo();
+  // clear every user collection
+  clearObjects();
+  loadZones([], null);
+  updateZonesDialog();
+  loadFields([], null);
+  updateFieldsDialog();
+  refreshFieldData();
+  // drop user-defined texture types (the built-ins stay)
+  for (let i = textureTypes.length - 1; i >= 0; i--)
+    if (textureTypes[i].custom) textureTypes.splice(i, 1);
+  updateTextureSelect();
+  // reset the camera
+  resetView();
+  // reset the scene name and reflect the new defaults in the dialogs
+  sceneName = 'New Terrain';
+  syncSliders();
+  saveScene();
+  updateStatus();
+  dirty = true;
 }
 
 // drag & drop
@@ -3301,7 +3352,7 @@ function updateDialogBar(){
   barTile.classList.toggle('open', tile.style.display === 'block');
   document.getElementById('barTime').classList.toggle('open', document.getElementById('timeDialog').style.display === 'block');
   document.getElementById('barLight').classList.toggle('open', document.getElementById('lightDialog').style.display === 'block');
-  document.getElementById('barGenerate').classList.toggle('open', document.getElementById('generateDialog').style.display === 'block');
+  document.getElementById('barGenerate').classList.toggle('open', document.getElementById('terrainDialog').style.display === 'block');
   document.getElementById('barEdit').classList.toggle('open', document.getElementById('editDialog').style.display === 'block');
   document.getElementById('barPlop').classList.toggle('open', document.getElementById('plopDialog').style.display === 'block');
   document.getElementById('barRender').classList.toggle('open', document.getElementById('renderDialog').style.display === 'block');
@@ -3313,7 +3364,7 @@ function updateDialogBar(){
 // ---------- movable dialogs: drag by the card head ----------
 // The card head of each dialog is the drag handle. Positions are remembered
 // in localStorage ('terrain.dialogs') so they survive a reload.
-const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'generateDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog', 'zonesDialog'];
+const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'terrainDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog', 'zonesDialog'];
 let dialogPos = {};
 try {
   const saved = JSON.parse(localStorage.getItem('terrain.dialogs'));
@@ -4353,11 +4404,17 @@ window.__terrain = {
   stepOnce,
   formatSimTime,
   get N(){ return N; },
+  get camX(){ return camX; },
+  get camY(){ return camY; },
+  get scale(){ return scale; },
   get amount(){ return amount; },
   get water(){ return water; },
   get genSeed(){ return genSeed; },
   get genNoiseScale(){ return genNoiseScale; },
   get heightScale(){ return heightScale; },
+  get sceneName(){ return sceneName; },
+  get zones(){ return zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()), color: z.color })); },
+  get customTextures(){ return textureTypes.filter(t => t.custom).map(t => ({ id: t.id, name: t.name })); },
   get gridTransparency(){ return gridTransparency; },
   get waterOpacity(){ return waterOpacity; },
   get showGrid(){ return showGrid; },
@@ -4412,6 +4469,8 @@ window.__terrain = {
   exportScene,
   importScene,
   syncSliders,
+  newTerrain,
+  setName,
 };
 
 // ---------- scene: unified persistence + export/import ----------
@@ -4431,6 +4490,7 @@ function buildScene(){
   return {
     version: 1,
     N,
+    name: sceneName,
     H: H ? Array.from(H) : null,
     heightScale,
     water,
@@ -4491,6 +4551,8 @@ function readScene(){
 // Apply a scene object to the live state.
 function applyScene(scene){
   N = scene.N;
+  // the name is new; older saves have no `name`, so fall back to the default
+  sceneName = (typeof scene.name === 'string' && scene.name) ? scene.name : 'New Terrain';
   H = new Float32Array(scene.H);
   heightScale = scene.heightScale;
   water = scene.water;
@@ -4591,7 +4653,8 @@ function importScene(file){
 // defaults).
 function syncSliders(){
   const $ = id => document.getElementById(id);
-  // generate dialog
+  // terrain dialog
+  $('nameInput').value = sceneName;
   $('resSlider').value = N; $('resVal').textContent = N;
   $('seedInput').value = genSeed; $('seedVal').textContent = genSeed;
   $('noiseScaleSlider').value = genNoiseScale; $('noiseScaleVal').textContent = genNoiseScale;
@@ -4619,7 +4682,7 @@ function syncSliders(){
 // When a dialog is opened, sync its controls so they reflect the current
 // state (not stale HTML defaults after a reload).
 function syncDialog(id){
-  if (id === 'lightDialog' || id === 'generateDialog' || id === 'renderDialog') syncSliders();
+  if (id === 'lightDialog' || id === 'terrainDialog' || id === 'renderDialog') syncSliders();
 }
 
 // ---------- init ----------

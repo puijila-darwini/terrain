@@ -583,12 +583,20 @@ card in the top-left corner is slimmed to the title, the *reset view* button,
 the *inspect* tool button and the status line; everything else lives in a
 dialog:
 
-- **generate** (bottom-left) — the setup panel: *load image…* (heightmap
-  import), **map size** (grid resolution), **water** (the datum level), the
-  noise-generation controls — **seed** (random seed, with a *rand* button),
-  **noise scale** (the value-noise cell size) and **height scale** (true
-  height scaling of the heightmap data, 0.2–2, default 1) — and the
-  **regenerate** button.
+- **terrain** (bottom-left) — the setup panel: the scene **name** (an editable
+  text field, persisted in the scene, default *"New Terrain"*), *load image…*
+  (heightmap import), **map size** (grid resolution), **water** (the datum
+  level), the noise-generation controls — **seed** (random seed, with a *rand*
+  button), **noise scale** (the value-noise cell size) and **height scale**
+  (true height scaling of the heightmap data, 0.2–2, default 1) — and the
+  **regenerate** and **new terrain** buttons. *Regenerate* rebuilds the
+  heightmap from the current source (demo noise or the loaded image) and keeps
+  every collection (objects, zones, fields, custom textures, name, camera).
+  *New terrain* is a full reset to defaults: the generation parameters go back
+  to their first-load values (size 128, seed 1337, noise scale 16, height scale
+  1, water 0.5), the terrain is regenerated, all objects, zones, fields and
+  custom textures are cleared, the camera is reset, and the name goes back to
+  *"New Terrain"* (lights, day cycle and render settings are untouched).
 - **edit** (bottom-right) — the terrain-editing panel: the four lasso tools
   (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
   **undo**.
@@ -624,7 +632,7 @@ closable (see below). The time dialog is open by default; the rest are closed.
 
 ## Movable dialogs & the bottom menu bar
 
-All ten dialogs (object, tile, time, light, generate, edit, plop, render,
+All ten dialogs (object, tile, time, light, terrain, edit, plop, render,
 fields, zones) are **movable**: their card head (the title + × button) is the
 drag handle — press and drag with the left button and the dialog follows the
 pointer, clamped to the viewport (a 4 px margin). A grabbed head shows a grab
@@ -640,7 +648,7 @@ dialog to open and close them:
   live, so the buttons close the dialog by deselecting and are disabled (dimmed)
   when nothing is selected. Selecting an object or a tile opens its dialog
   again.
-- **time** / **light** / **generate** / **edit** / **plop** / **render** /
+- **time** / **light** / **terrain** / **edit** / **plop** / **render** /
   **fields** / **texture** / **zones** — plain visibility toggles (the time
   dialog is open by default, the others closed).
 
@@ -658,8 +666,10 @@ lasso edits, lights, water, the camera, and the generator settings all survive a
 reload.
 
 **What is saved** (the `terrain-scene-v1` object): map size `N` and the heightmap
-`H` (an `(N+1)×(N+1)` Float32Array), `heightScale`, the water level, the generator
-parameters (`gen.seed`, `gen.noiseScale`), the light list and the ambient light,
+`H` (an `(N+1)×(N+1)` Float32Array), the scene `name` (default *"New Terrain"*;
+older saves without one fall back to the default on load), `heightScale`, the
+water level, the generator parameters (`gen.seed`, `gen.noiseScale`), the light
+list and the ambient light,
 the day cycle (`dayCycle`, `dayLengthMs`, `dayPhaseMs`, `seasonAlt`, `seasonAz`),
 the camera (`camX`, `camY`, `scale`, `hs`), the render settings (`waterOpacity`,
 `showGrid`, `showSubgrid`, `showZones`, `gridTransparency`), and the object / field
@@ -688,7 +698,7 @@ load after this change — the stores are loaded, the scene is persisted, and on
 then the legacy keys are deleted (if the scene save succeeds). The scene key takes
 precedence over any legacy key when both are present.
 
-**Export / import**: the generate dialog has an **export scene** button (downloads
+**Export / import**: the terrain dialog has an **export scene** button (downloads
 `terrain-scene.json`) and an **import scene…** button (a hidden file input).
 Import validates the file strictly (`version === 1`, `N` a number, `H.length ===
 (N+1)²`), then replaces the whole scene; errors are shown in the scene note rather
@@ -757,6 +767,7 @@ node generate-e2e.js    # 25/25 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
+node name-e2e.js         # 21/21 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -897,12 +908,12 @@ dialog (mutual exclusion); and that Escape and the close button both hide it. It
 also confirms the outline draws with zero objects.
 
 `dialog-e2e.js` verifies the dialog system: that the bottom menu bar exists
-with its eleven buttons (generate, edit, plop, object, tile, time, light,
+with its eleven buttons (terrain, edit, plop, object, tile, time, light,
 render, fields, texture, zones), that
-the time dialog is open and the light/generate/edit/plop dialogs are closed by
+the time dialog is open and the light/terrain/edit/plop dialogs are closed by
 default (the bar reflects all of it), that the object/tile buttons are disabled
-with no selection, that the bar toggles the time, light, generate, edit and
-plop dialogs open/closed, that × closes the light/generate/edit dialogs and the
+with no selection, that the bar toggles the time, light, terrain, edit and
+plop dialogs open/closed, that × closes the light/terrain/edit dialogs and the
 bar clears their open mark, that selecting an object opens its dialog (bar
 button enabled + open) and that the bar closes it (deselects), the same for
 inspecting a tile (first click selects the object on it, second click selects
@@ -1046,8 +1057,17 @@ height scale 2 exceeds the one at 0.5, and at 0.5 there is no land at all);
 that the sliders and seed input drive the state via their `input`/`change`
 events; that the regenerate button regenerates while preserving the height
 scale; and that the render **height** slider now lives in the render dialog
-(not the generate one) and still drives the render scale. It also asserts no
+(not the terrain one) and still drives the render scale. It also asserts no
 unexpected page/console errors.
+
+`name-e2e.js` verifies the scene name and the **new terrain** button: that a
+fresh load defaults the name to "New Terrain" (input, state and scene key
+agree); that typing a name persists it into the scene and survives a reload;
+that **new terrain** resets the name, the generation parameters (size 128,
+seed 1337, noise scale 16, height scale 1, water 0.5), clears all objects,
+zones, fields and custom textures, resets the camera, and regenerates the
+heightmap — and that the reset survives a reload; that the lighter **regenerate**
+button rebuilds only the heightmap and keeps every collection.
 
 `zones-e2e.js` verifies the zone primitive: the dialog is closed by default
 and the bar opens/closes it; **add** creates a named zone (an empty name gets
