@@ -132,6 +132,8 @@
   #generateDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #generateDialog .seedrow button{flex:0 0 auto}
   #generateDialog #regenerateBtn{width:100%;margin-top:12px}
+  #generateDialog #exportSceneBtn,#generateDialog #importSceneBtn{width:100%;margin-top:8px}
+  #generateDialog #sceneNote{font-size:10px;margin-top:6px;line-height:1.4}
   #editDialog{right:14px;left:auto}
   #plopDialog{top:165px;left:14px;bottom:auto}
   #renderDialog{top:14px;right:14px;left:auto;bottom:auto}
@@ -406,6 +408,10 @@
     <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
   </div>
   <button id="regenerateBtn" type="button">regenerate</button>
+  <button id="exportSceneBtn" type="button">export scene</button>
+  <button id="importSceneBtn" type="button">import scene…</button>
+  <input type="file" id="sceneFileInput" accept="application/json,.json" hidden>
+  <div id="sceneNote"></div>
 </div>
 
 <div id="editDialog" class="objdialog" style="display:none">
@@ -1693,15 +1699,18 @@ function setTextureType(i, j, typeId){
   saveTextures();
 }
 const TEXTURES_STORE_KEY = 'terrain-textures-v1';
-function saveTextures(){
-  try { localStorage.setItem(TEXTURES_STORE_KEY, JSON.stringify(textures)); } catch (e) {}
-}
-function loadTextures(){
+function saveTextures(){ saveScene(); }
+function loadTextures(data){
   textures = new Array(N * N).fill(null);
   try {
-    const raw = localStorage.getItem(TEXTURES_STORE_KEY);
-    if (!raw) return;
-    const arr = JSON.parse(raw);
+    let arr;
+    if (data !== undefined){
+      arr = data;
+    } else {
+      const raw = localStorage.getItem(TEXTURES_STORE_KEY);
+      if (!raw) return;
+      arr = JSON.parse(raw);
+    }
     if (Array.isArray(arr)){
       for (let p = 0; p < textures.length; p++){
         const v = arr[p];
@@ -1749,17 +1758,17 @@ function makeFlatBitmap(color){
 function textureSlug(name){
   return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'texture';
 }
-function saveCustomTextures(){
+function saveCustomTextures(){ saveScene(); }
+function loadCustomTextures(data){
   try {
-    localStorage.setItem(CUSTOM_TEXTURES_STORE_KEY, JSON.stringify(
-      textureTypes.filter(t => t.custom).map(t => ({ id: t.id, name: t.name, color: t.color }))));
-  } catch (e) {}
-}
-function loadCustomTextures(){
-  try {
-    const raw = localStorage.getItem(CUSTOM_TEXTURES_STORE_KEY);
-    if (!raw) return;
-    const arr = JSON.parse(raw);
+    let arr;
+    if (data !== undefined){
+      arr = data;
+    } else {
+      const raw = localStorage.getItem(CUSTOM_TEXTURES_STORE_KEY);
+      if (!raw) return;
+      arr = JSON.parse(raw);
+    }
     if (!Array.isArray(arr)) return;
     for (const t of arr){
       if (!t.id || !t.name || !t.color || typeof t.color !== 'string') continue;
@@ -2213,6 +2222,13 @@ document.getElementById('seedRandBtn').addEventListener('click', () => setSeed(M
 document.getElementById('noiseScaleSlider').addEventListener('input', e => setNoiseScale(+e.target.value));
 document.getElementById('heightScaleSlider').addEventListener('input', e => setHeightScale(+e.target.value));
 document.getElementById('regenerateBtn').addEventListener('click', regenerate);
+document.getElementById('exportSceneBtn').addEventListener('click', exportScene);
+document.getElementById('importSceneBtn').addEventListener('click', () => document.getElementById('sceneFileInput').click());
+document.getElementById('sceneFileInput').addEventListener('change', e => {
+  const file = e.target.files && e.target.files[0];
+  if (file) importScene(file);
+  e.target.value = '';
+});
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('undoBtn').addEventListener('click', undo);
 document.getElementById('amountSlider').addEventListener('input', e => setAmount(+e.target.value));
@@ -2586,15 +2602,18 @@ window.addEventListener('drop', e => {
 const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0' };
 const STORE_KEY = 'terrain-objects-v1';
 
-function saveObjects(){
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(objects)); } catch (e) {}
-}
+function saveObjects(){ saveScene(); }
 
-function loadObjects(){
+function loadObjects(data){
   try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return;
-    const arr = JSON.parse(raw);
+    let arr;
+    if (data !== undefined){
+      arr = data;
+    } else {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return;
+      arr = JSON.parse(raw);
+    }
     objects = Array.isArray(arr) ? arr
       .filter(o =>
         o && typeof o.i === 'number' && typeof o.j === 'number' &&
@@ -2955,21 +2974,22 @@ function deselect(){
 }
 
 // ---------- fields ----------
-function saveFields(){
-  try {
-    localStorage.setItem(FIELDS_STORE_KEY, JSON.stringify({
-      fields,
-      selected: selectedField ? selectedField.id : null,
-    }));
-  } catch (e) {}
-}
+function saveFields(){ saveScene(); }
 
-function loadFields(){
+function loadFields(data, selectedId){
   try {
-    const raw = localStorage.getItem(FIELDS_STORE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    const arr = Array.isArray(parsed.fields) ? parsed.fields : [];
+    let fieldsArr, sel;
+    if (data !== undefined){
+      fieldsArr = data;
+      sel = selectedId;
+    } else {
+      const raw = localStorage.getItem(FIELDS_STORE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      fieldsArr = parsed.fields;
+      sel = parsed.selected;
+    }
+    const arr = Array.isArray(fieldsArr) ? fieldsArr : [];
     fields = arr
       .filter(f => f && typeof f.rank === 'number' && [0, 1, 2].includes(f.rank))
       .map(f => ({
@@ -2983,7 +3003,7 @@ function loadFields(){
         // fieldSource of the objects that feed it (older saves carried
         // phantom sources here; they are dropped on load)
       }));
-    selectedField = (parsed && typeof parsed.selected === 'string') ? fields.find(f => f.id === parsed.selected) : null;
+    selectedField = (typeof sel === 'string') ? fields.find(f => f.id === sel) : null;
   } catch (e) { fields = []; selectedField = null; }
 }
 
@@ -3104,17 +3124,24 @@ function rebuildTileZoneMap(){
     }
   }
 }
-function saveZones(){
-  try { localStorage.setItem(ZONES_STORE_KEY, JSON.stringify({ zones, selected: selectedZoneId })); } catch (e) {}
-}
-function loadZones(){
+function saveZones(){ saveScene(); }
+function loadZones(data, selectedId){
   zones = [];
   selectedZoneId = null;
   try {
-    const raw = localStorage.getItem(ZONES_STORE_KEY);
-    if (raw){
-      const parsed = JSON.parse(raw);
-      const arr = parsed && Array.isArray(parsed.zones) ? parsed.zones : [];
+    let arr, sel;
+    if (data !== undefined){
+      arr = data;
+      sel = selectedId;
+    } else {
+      const raw = localStorage.getItem(ZONES_STORE_KEY);
+      if (raw){
+        const parsed = JSON.parse(raw);
+        arr = parsed && Array.isArray(parsed.zones) ? parsed.zones : [];
+        sel = parsed.selected;
+      }
+    }
+    if (arr){
       for (const z of arr){
         if (!z || typeof z.id !== 'string' || typeof z.name !== 'string' || !z.name) continue;
         const tiles = [];
@@ -3128,7 +3155,7 @@ function loadZones(){
         const color = (typeof z.color === 'string' && ZONE_COLOUR_RE.test(z.color)) ? z.color : ZONE_DEFAULT_COLOUR;
         zones.push({ id: z.id, name: z.name, tiles, color });
       }
-      selectedZoneId = (parsed && typeof parsed.selected === 'string') ? (zones.find(z => z.id === parsed.selected) ? parsed.selected : null) : null;
+      selectedZoneId = (typeof sel === 'string') ? (zones.find(z => z.id === sel) ? sel : null) : null;
     }
   } catch (e) {}
   // a walker may reference a zone deleted in another session: drop the stale
@@ -3251,6 +3278,7 @@ document.getElementById('zoneColour').addEventListener('change', () => {
 function showDialog(id, visible){
   document.getElementById(id).style.display = visible ? 'block' : 'none';
   updateDialogBar();
+  if (visible) syncDialog(id); // show the loaded scene, not stale HTML defaults
 }
 function dialogVisible(id){
   return document.getElementById(id).style.display !== 'none';
@@ -3300,7 +3328,7 @@ function saveDialogPos(id){
   const d = document.getElementById(id);
   if (d.style.left && d.style.top){
     dialogPos[id] = { x: parseFloat(d.style.left), y: parseFloat(d.style.top) };
-    try { localStorage.setItem('terrain.dialogs', JSON.stringify(dialogPos)); } catch (e) { /* storage unavailable */ }
+    saveScene();
   }
 }
 function makeDraggable(id){
@@ -4370,24 +4398,240 @@ window.__terrain = {
   lightDir,
   shade,
   get state(){ return { N, hs, heightScale, scale, label, dims, camX, camY, pixels: countPixels(), objects: objects.slice(), tool, amount, objSize, water, zones: zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()), color: z.color })), selectedZoneId }; },
+  buildScene,
+  saveScene,
+  flushScene,
+  readScene,
+  applyScene,
+  loadScene,
+  exportScene,
+  importScene,
+  syncSliders,
 };
+
+// ---------- scene: unified persistence + export/import ----------
+// The whole scene — heightmap, generation params, water, lights, camera,
+// render settings, and every stored collection — lives in one JSON object
+// under SCENE_KEY. It is autosaved (debounced) so a reload never loses lasso
+// edits, lights, water level, camera, or seed settings.
+const SCENE_KEY = 'terrain-scene-v1';
+const LEGACY_KEYS = [
+  'terrain-textures-v1', 'terrain-texture-types-v1', 'terrain-objects-v1',
+  'terrain-fields-v1', 'terrain-zones-v1', 'terrain.dialogs',
+];
+let _sceneSaveTimer = null;
+
+// Build the scene object from the current state.
+function buildScene(){
+  return {
+    version: 1,
+    N,
+    H: H ? Array.from(H) : null,
+    heightScale,
+    water,
+    gen: { seed: genSeed, noiseScale: genNoiseScale },
+    lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
+    ambient: { level: ambient.level, color: ambient.color.slice() },
+    dayCycle,
+    dayLengthMs,
+    // the phase that reproduces the current time of day at simTime = 0, so
+    // the sun sits where it was when the scene was saved
+    dayPhaseMs: (timeOfDay() / 24) * dayLengthMs,
+    seasonAlt,
+    seasonAz,
+    camX, camY, scale, hs,
+    waterOpacity,
+    showGrid, showSubgrid, showZones, gridTransparency,
+    textures,
+    // walker `next` is transient (recomputed on load)
+    objects: objects.map(o => { const c = { ...o }; delete c.next; return c; }),
+    fields,
+    selectedFieldId: selectedField ? selectedField.id : null,
+    zones: zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()), color: z.color })),
+    selectedZoneId,
+    customTextures: textureTypes.filter(t => t.custom).map(t => ({ id: t.id, name: t.name, color: t.color })),
+    dialogPos,
+  };
+}
+
+// Debounced save of the scene to the scene key.
+function saveScene(){
+  if (_sceneSaveTimer !== null) clearTimeout(_sceneSaveTimer);
+  _sceneSaveTimer = setTimeout(flushScene, 200);
+}
+
+// Save the scene immediately (test hook + beforeunload / visibilitychange).
+// Returns true on success.
+function flushScene(){
+  if (_sceneSaveTimer !== null){ clearTimeout(_sceneSaveTimer); _sceneSaveTimer = null; }
+  try {
+    localStorage.setItem(SCENE_KEY, JSON.stringify(buildScene()));
+    return true;
+  } catch (e) { return false; }
+}
+
+// Read + validate the scene key. Returns the scene object or null.
+function readScene(){
+  try {
+    const raw = localStorage.getItem(SCENE_KEY);
+    if (!raw) return null;
+    const scene = JSON.parse(raw);
+    if (!scene || scene.version !== 1) return null;
+    if (typeof scene.N !== 'number' || !Array.isArray(scene.H)) return null;
+    if (scene.H.length !== (scene.N + 1) * (scene.N + 1)) return null;
+    return scene;
+  } catch (e) { return null; }
+}
+
+// Apply a scene object to the live state.
+function applyScene(scene){
+  N = scene.N;
+  H = new Float32Array(scene.H);
+  heightScale = scene.heightScale;
+  water = scene.water;
+  genSeed = scene.gen ? scene.gen.seed : genSeed;
+  genNoiseScale = scene.gen ? scene.gen.noiseScale : genNoiseScale;
+  lights = (scene.lights || []).map(L => ({
+    azimuth: clamp(L.azimuth, 0, 360),
+    altitude: clamp(L.altitude, -90, 90),
+    color: [L.color[0], L.color[1], L.color[2]],
+    intensity: clamp(L.intensity, 0, 2),
+  }));
+  if (!lights.length) lights = [{ azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 }];
+  ambient = { level: clamp(scene.ambient.level, 0, 1), color: scene.ambient.color.slice() };
+  dayCycle = !!scene.dayCycle;
+  dayLengthMs = clamp(scene.dayLengthMs, 60000, 3600000);
+  dayPhaseMs = clamp(scene.dayPhaseMs, 0, dayLengthMs);
+  seasonAlt = clamp(scene.seasonAlt, 0, 90);
+  seasonAz = clamp(scene.seasonAz, 0, 360);
+  camX = scene.camX; camY = scene.camY; scale = scene.scale; hs = scene.hs;
+  waterOpacity = clamp(scene.waterOpacity, 0, 1);
+  showGrid = !!scene.showGrid; showSubgrid = !!scene.showSubgrid; showZones = !!scene.showZones;
+  gridTransparency = clamp(scene.gridTransparency, 0, 1);
+  // custom texture types must load before textures (which validate by id)
+  loadCustomTextures(scene.customTextures);
+  loadTextures(scene.textures);
+  loadObjects(scene.objects);
+  loadFields(scene.fields, scene.selectedFieldId);
+  loadZones(scene.zones, scene.selectedZoneId);
+  dialogPos = (scene.dialogPos && typeof scene.dialogPos === 'object') ? scene.dialogPos : {};
+  // the DOM dialog positions were applied at top level from the legacy key,
+  // which is gone once a scene exists — re-apply the scene's positions
+  DIALOG_IDS.forEach(id => applyDialogPos(id));
+  dirty = true;
+}
+
+// Load the scene: use the scene key if present, otherwise migrate from the
+// legacy per-store keys (or start fresh) and persist the unified scene.
+function loadScene(){
+  const scene = readScene();
+  if (scene){
+    applyScene(scene);
+    return;
+  }
+  makeDemo();
+  resetView();
+  loadCustomTextures();
+  loadTextures();
+  loadObjects();
+  loadFields();
+  loadZones();
+  // migration (or fresh): persist the unified scene, then drop the legacy
+  // keys so stale per-store data cannot resurface if the scene key is lost
+  if (flushScene()) LEGACY_KEYS.forEach(k => localStorage.removeItem(k));
+}
+
+// Export the scene as a JSON file download.
+function exportScene(){
+  try {
+    const blob = new Blob([JSON.stringify(buildScene())], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'terrain-scene.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) {}
+}
+
+// Import a scene from a JSON file. Replaces the whole scene.
+function importScene(file){
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const scene = JSON.parse(reader.result);
+      if (!scene || scene.version !== 1 || typeof scene.N !== 'number' || !Array.isArray(scene.H) ||
+          scene.H.length !== (scene.N + 1) * (scene.N + 1)){
+        throw new Error('not a terrain scene');
+      }
+      applyScene(scene);
+      saveScene();
+      syncSliders();
+    } catch (e) {
+      const note = document.getElementById('sceneNote');
+      if (note){ note.textContent = 'could not import that file: ' + e.message; note.style.color = '#e05a5a'; }
+    }
+  };
+  reader.onerror = () => {
+    const note = document.getElementById('sceneNote');
+    if (note){ note.textContent = 'could not read that file'; note.style.color = '#e05a5a'; }
+  };
+  reader.readAsText(file);
+}
+
+// Sync all dialog sliders/checkboxes/labels from the current state (called at
+// init and after import, so dialogs show the loaded scene instead of HTML
+// defaults).
+function syncSliders(){
+  const $ = id => document.getElementById(id);
+  // generate dialog
+  $('resSlider').value = N; $('resVal').textContent = N;
+  $('seedInput').value = genSeed; $('seedVal').textContent = genSeed;
+  $('noiseScaleSlider').value = genNoiseScale; $('noiseScaleVal').textContent = genNoiseScale;
+  $('heightScaleSlider').value = heightScale; $('heightScaleVal').textContent = heightScale.toFixed(2);
+  $('waterSlider').value = water; $('waterVal').textContent = water.toFixed(2);
+  // render dialog
+  $('heightSlider').value = hs; $('heightVal').textContent = hs;
+  $('gridTransSlider').value = gridTransparency; $('gridTransVal').textContent = gridTransparency.toFixed(2);
+  $('waterOpacitySlider').value = waterOpacity; $('waterOpacityVal').textContent = waterOpacity.toFixed(2);
+  $('gridCheck').checked = showGrid; $('gridVal').textContent = showGrid ? 'on' : 'off';
+  $('subgridCheck').checked = showSubgrid; $('subgridVal').textContent = showSubgrid ? 'on' : 'off';
+  $('zonesCheck').checked = showZones; $('zonesVal').textContent = showZones ? 'on' : 'off';
+  // time dialog
+  $('timeSpeed').value = timeSpeed; $('timeSpeedVal').textContent = timeSpeed.toFixed(2) + '×';
+  $('dayLength').value = dayLengthMs / 1000; $('dayLengthVal').textContent = (dayLengthMs / 1000) + ' s';
+  $('dayPhase').value = timeOfDay(); $('dayPhaseVal').textContent = formatDayTime(timeOfDay());
+  $('seasonAlt').value = seasonAlt; $('seasonAltVal').textContent = Math.round(seasonAlt) + '°';
+  $('seasonAz').value = seasonAz; $('seasonAzVal').textContent = Math.round(seasonAz) + '°';
+  $('dayCycleVal').textContent = dayCycle ? 'on' : 'off';
+  $('dayCycleBtn').textContent = dayCycle ? 'stop' : 'start';
+  // light dialog (handles the day-cycle sun position correctly)
+  updateLightDialog();
+}
+
+// When a dialog is opened, sync its controls so they reflect the current
+// state (not stale HTML defaults after a reload).
+function syncDialog(id){
+  if (id === 'lightDialog' || id === 'generateDialog' || id === 'renderDialog') syncSliders();
+}
 
 // ---------- init ----------
 resize();
-makeDemo();
-resetView();
-loadObjects();
-loadFields();
-loadCustomTextures();
-loadTextures();
-loadZones();
+loadScene();
 updateTextureSelect();
 refreshFieldData();
 setTool('cube');
 updateLightSelect();
 updateFieldsDialog();
 updateZonesDialog();
+syncSliders();
 requestAnimationFrame(frame);
+
+// flush the scene on unload / tab-hide so a quick reload never loses work
+window.addEventListener('beforeunload', flushScene);
+window.addEventListener('visibilitychange', () => { if (document.hidden) flushScene(); });
 
 function frame(){
   const now = performance.now();

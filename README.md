@@ -64,9 +64,9 @@ the flatten tool's machinery, so a plop is reversible with undo. A size-1
 object is a single tile and is not flattened (unchanged from before). The
 object is drawn at the footprint's centre, scaled by the footprint size.
 Erasing (right-click or the erase tool) removes the whole object whose
-footprint contains the clicked tile. Objects persist in `localStorage`
-(`terrain-objects-v1`); the plop dialog's **clear all** button (or
-`clearObjects()`) removes them all. Old saved objects (no size) load as size 1.
+footprint contains the clicked tile. Objects persist in the scene (see
+[Scene persistence](#scene-persistence)); the plop dialog's **clear all** button
+(or `clearObjects()`) removes them all. Old saved objects (no size) load as size 1.
 
 **Sub-tile placement**: each tile is divided into a 3×3 subgrid, and plop-able
 objects can be centred on any of the 9 sub-tiles. The footprint stays a
@@ -145,8 +145,8 @@ is unchanged. The **fields** dialog (opened from the bottom menu bar) lists
 the fields and sets the rank and the render mode — it does not hold the
 sources: each plop-able object carries its own source (see
 [Objects](#objects)), so a field's sources are exactly the objects coupled to
-it. Fields and the selected field persist in `localStorage`
-(`terrain-fields-v1`) and are restored on load.
+it. Fields and the selected field persist in the scene (see
+[Scene persistence](#scene-persistence)) and are restored on load.
 
 ## Terrain manipulation
 
@@ -291,8 +291,8 @@ lassos a region and sets the selected type on every tile inside (it uses the
 same region machinery as the terrain tools, but pushes no undo entry and
 changes no heights — texture assignments are not undoable in v1). Clear
 removes the texture from the region. Texture assignments persist across reload
-under the `'terrain-textures-v1'` localStorage key and are reset to nulls when
-the source image or resolution changes.
+in the scene (see [Scene persistence](#scene-persistence)) and are reset to
+nulls when the source image or resolution changes.
 
 User-defined textures: the dialog also has a **name** field (required), a
 **colour** picker, and **add** / **delete** buttons. **add** creates a new
@@ -302,8 +302,8 @@ bitmap type with no per-tile variation); the id is derived from the name
 is auto-selected so it can be painted immediately. **delete** removes the
 selected user-defined texture from the registry and clears every tile painted
 with it (built-ins cannot be deleted — the button is disabled for them).
-User-defined types persist across reload under the
-`'terrain-texture-types-v1'` localStorage key, so painted tiles keep their
+User-defined types persist across reload in the scene (see
+[Scene persistence](#scene-persistence)), so painted tiles keep their
 texture after a reload.
 
 Adding a built-in type is a matter of adding one entry to `textureTypes` — the
@@ -329,8 +329,9 @@ before objects), so a zone reads on the map even when it contains water;
 overlapping zones composite (darker where they meet). The render dialog's
 **render zones** checkbox (on by default) shows or hides all zone overlays.
 
-Zones persist across reloads under the `'terrain-zones-v1'` localStorage key
-(together with the selected zone and each zone's colour); the coordinates are
+Zones persist across reloads in the scene (see
+[Scene persistence](#scene-persistence)) (together with the selected zone and
+each zone's colour); the coordinates are
 tile indices, so a resolution change never remaps them — tiles outside the new
 grid are skipped on load and on render. Old saves without a colour load as the
 default purple.
@@ -401,9 +402,10 @@ purple but not over out-of-element grey.
 **Speed** is a multiplier on the step interval (1 = baseline 200–500 ms per
 sub-tile; slider 0.25–4, step 0.25).
 
-Walkers persist in localStorage like the other objects — on reload each keeps
-its position, locomotion, habitat, speed, target, confined zone and forbidden
-zones, and resumes with a fresh step delay. They are drawn in deep royal
+Walkers persist in the scene like the other objects (see
+[Scene persistence](#scene-persistence)) — on reload each keeps its position,
+locomotion, habitat, speed, target, confined zone and forbidden zones, and
+resumes with a fresh step delay. They are drawn in deep royal
 purple (`#6B3FA0`) to distinguish them from the static green cube; a walker in
 **toward** locomotion is drawn in a brighter purple (`#A67BDC`) with a small
 straw cross marking its target tile.
@@ -626,8 +628,8 @@ All ten dialogs (object, tile, time, light, generate, edit, plop, render,
 fields, zones) are **movable**: their card head (the title + × button) is the
 drag handle — press and drag with the left button and the dialog follows the
 pointer, clamped to the viewport (a 4 px margin). A grabbed head shows a grab
-cursor; the × button itself never starts a drag. The position is saved to
-`localStorage` under the `terrain.dialogs` key and restored on load, so a
+cursor; the × button itself never starts a drag. The position is saved in the
+scene (see [Scene persistence](#scene-persistence)) and restored on load, so a
 dragged dialog stays where you left it across a reload.
 
 All ten are **closable** with their × button (and Escape for the object/tile
@@ -647,6 +649,51 @@ buttons, and keeps itself in sync on every selection change. The dialog cards
 sit above the bar by default (`bottom: 50px`, or `top: 165px` for the plop
 dialog) so they never cover it; a dialog dragged down over the bar renders
 above it.
+
+## Scene persistence
+
+The whole scene is consolidated into one `localStorage` object,
+`terrain-scene-v1` (versioned), so the map no longer regenerates on every load:
+lasso edits, lights, water, the camera, and the generator settings all survive a
+reload.
+
+**What is saved** (the `terrain-scene-v1` object): map size `N` and the heightmap
+`H` (an `(N+1)×(N+1)` Float32Array), `heightScale`, the water level, the generator
+parameters (`gen.seed`, `gen.noiseScale`), the light list and the ambient light,
+the day cycle (`dayCycle`, `dayLengthMs`, `dayPhaseMs`, `seasonAlt`, `seasonAz`),
+the camera (`camX`, `camY`, `scale`, `hs`), the render settings (`waterOpacity`,
+`showGrid`, `showSubgrid`, `showZones`, `gridTransparency`), and the object / field
+/ zone stores with their selections (`objects`, `fields`, `selectedFieldId`,
+`zones`, `selectedZoneId`), the custom texture types (`customTextures`), the
+per-tile texture assignments (`textures`), and the dialog positions (`dialogPos`).
+
+**What is not saved** (transient session state): the imported image source,
+`simTime`, `timePlaying`, `totalSteps`, the active tool, the lasso amount/size,
+the selected object/tile/texture type, the in-progress lasso path, and move-mode
+state. A walker's `next` field is dropped from the saved objects (it is
+recomputed on load).
+
+`dayPhaseMs` is saved as the **absolute time-of-day** at the moment of saving
+(`(timeOfDay() / 24) * dayLengthMs`). `simTime` resets to 0 and `timePlaying`
+resets to running on load, so this is what keeps the sun at the same position —
+not the raw phase.
+
+**Autosave** is debounced 200 ms after any change and flushed immediately on
+`beforeunload` / tab-hide, so a quick reload never loses work.
+
+**Legacy migration**: the old per-store keys (`terrain-textures-v1`,
+`terrain-texture-types-v1`, `terrain-objects-v1`, `terrain-fields-v1`,
+`terrain-zones-v1`, `terrain.dialogs`) are migrated into the scene on the first
+load after this change — the stores are loaded, the scene is persisted, and only
+then the legacy keys are deleted (if the scene save succeeds). The scene key takes
+precedence over any legacy key when both are present.
+
+**Export / import**: the generate dialog has an **export scene** button (downloads
+`terrain-scene.json`) and an **import scene…** button (a hidden file input).
+Import validates the file strictly (`version === 1`, `N` a number, `H.length ===
+(N+1)²`), then replaces the whole scene; errors are shown in the scene note rather
+than a dialog. Because `localStorage` is origin-bound, export/import is how a
+scene moves between the box and the GitHub Pages copy.
 
 ## Box integration
 
@@ -709,6 +756,7 @@ node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
+node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
