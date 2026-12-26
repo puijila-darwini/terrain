@@ -417,18 +417,24 @@ straw cross marking its target tile.
 ## Vegetation
 
 The **vegetation** is a single-tile object type (size is always 1) drawn as a
-green (`#4CAF50`) wireframe cuboid. Click to place one. The plop dialog's
+green (`#4CAF50`) wireframe **pair of stacked cuboids**: a trunk on the ground
+with the foliage box on top. Click to place one. The plop dialog's
 **size** slider sets the vegetation's size at plop time (1–8, linear in
 between): size 1 is a small shrub (no trunk, foliage height 0.05, base 1/3 of
 a grid tile) and size 8 is a big tree (trunk height 0.25, foliage height 0.25,
 base a whole grid tile). Unlike the other plop-able objects it carries its own
 shape properties, shown in the object dialog:
 
-- **base size** — the cuboid's footprint as a fraction of the grid tile, 1/3 to
-  1; the base is a scaled diamond, so vegetation can look like a slim sapling
-  or fill its whole tile;
+- **base size** — the foliage's footprint as a fraction of the grid tile, 1/3
+  to 1 (it is the wider of the two bases when the ratio is ≥ 1); the base is a
+  scaled diamond, so vegetation can look like a slim sapling or fill its whole
+  tile;
 - **trunk height** (0–2) and **foliage height** (0–2) — heightmap units, added
-  together for the cuboid's total height (the split is stored for future use);
+  together for the cuboid pair's total height;
+- **foliage/trunk** (0.5–3, default 1) — the foliage base width divided by the
+  trunk base width. Above 1 the trunk is a thinner pillar than the foliage (a
+  tree); 1 makes the trunk and foliage the same width (the original single-box
+  look); below 1 the trunk is wider than the foliage;
 - **blocks walkers** (checked by default) — when on, no walker may enter the
   vegetation's tile (all locomotion modes, same semantics as habitat: a
   blocked step waits for the next clock tick, no pathfinding); a walker already
@@ -798,7 +804,7 @@ node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 21/21 assertions; exit 0 on pass
-node vegetation-e2e.js  # 36/36 assertions; exit 0 on pass
+node vegetation-e2e.js  # 43/43 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1103,17 +1109,19 @@ button rebuilds only the heightmap and keeps every collection.
 `vegetation-e2e.js` verifies the vegetation object: that the plop dialog
 offers the vegetation tool and a click places a single-tile vegetation with
 the plop-size-1 defaults (base size 1/3, no trunk, foliage height 0.05,
-blocks-walkers checked); that the plop size slider drives the dimensions
-linearly (size 4 = the midpoint, size 8 = big tree with base size 1, trunk
-0.25, foliage 0.25); that it is drawn on the canvas (green pixels, `#4CAF50`);
-that the object dialog shows the vegetation properties and the light block (it
-is plop-able) and each control writes back (base size, trunk, foliage) with
-the base size clamped to [1/3, 1]; that unchecking **blocks walkers** clears
-the flag; that a toward walker aimed at the vegetation's tile never enters it
-while it blocks and reaches it once it is unblocked; that all properties
-survive a reload; and that re-typing a multi-tile cube to vegetation collapses
-it to a single tile with the current plop size's dimensions. It also asserts
-no unexpected page/console errors.
+foliage/trunk ratio 1, blocks-walkers checked); that the plop size slider
+drives the dimensions linearly (size 4 = the midpoint, size 8 = big tree with
+base size 1, trunk 0.25, foliage 0.25); that it is drawn on the canvas as two
+stacked green cuboids (green pixels, `#4CAF50`); that the object dialog shows
+the vegetation properties and the light block (it is plop-able) and each
+control writes back (base size, trunk, foliage, ratio) with the base size
+clamped to [1/3, 1] and the ratio clamped to [0.5, 3]; that unchecking
+**blocks walkers** clears the flag; that a toward walker aimed at the
+vegetation's tile never enters it while it blocks and reaches it once it is
+unblocked; that all properties survive a reload; and that re-typing a
+multi-tile cube to vegetation collapses it to a single tile with the current
+plop size's dimensions and a ratio of 1. It also asserts no unexpected
+page/console errors.
 
 `zones-e2e.js` verifies the zone primitive: the dialog is closed by default
 and the bar opens/closes it; **add** creates a named zone (an empty name gets

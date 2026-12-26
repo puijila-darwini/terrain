@@ -253,6 +253,10 @@
       <input type="range" id="objFoliage" min="0" max="2" step="0.05" value="0.5" title="foliage height in heightmap units (0..2)">
     </div>
     <div class="row walker-ctl">
+      <label>foliage/trunk <span class="val" id="objRatioVal">1.00</span></label>
+      <input type="range" id="objRatio" min="0.5" max="3" step="0.05" value="1" title="foliage base width / trunk base width (0.5 to 3); above 1 the trunk is thinner than the foliage">
+    </div>
+    <div class="row walker-ctl">
       <label>blocks walkers</label>
       <input type="checkbox" id="objBlocks">
     </div>
@@ -2512,6 +2516,15 @@ document.getElementById('objFoliage').addEventListener('input', () => {
     dirty = true;
   }
 });
+document.getElementById('objRatio').addEventListener('input', () => {
+  const o = selectedObject;
+  if (o && o.type === 'vegetation'){
+    o.foliageRatio = clamp(+document.getElementById('objRatio').value, 0.5, 3);
+    document.getElementById('objRatioVal').textContent = o.foliageRatio.toFixed(2);
+    saveObjects();
+    dirty = true;
+  }
+});
 document.getElementById('objBlocks').addEventListener('change', () => {
   const o = selectedObject;
   if (o && o.type === 'vegetation'){
@@ -2797,11 +2810,13 @@ function placeObject(i, j, type, size, si, sj){
     if (type === 'vegetation'){
       // the plop size slider sets the vegetation's size: a small shrub at 1,
       // a big tree at 8, linear in between (the object dialog keeps the
-      // values as per-object overrides afterwards)
+      // values as per-object overrides afterwards); the foliage/trunk width
+      // ratio starts at 1 (trunk as wide as the foliage)
       const d = vegetationDims(objSize);
       o.vsize = d.vsize;
       o.trunkHeight = d.trunkHeight;
       o.foliageHeight = d.foliageHeight;
+      o.foliageRatio = 1;
     }
     if (type === 'vegetation') ensureVegetationDefaults(o); // fills in what is missing (blocks)
   }
@@ -3035,6 +3050,8 @@ function updateDialog(){
     document.getElementById('objTrunkVal').textContent = o.trunkHeight.toFixed(2);
     document.getElementById('objFoliage').value = o.foliageHeight;
     document.getElementById('objFoliageVal').textContent = o.foliageHeight.toFixed(2);
+    document.getElementById('objRatio').value = o.foliageRatio;
+    document.getElementById('objRatioVal').textContent = o.foliageRatio.toFixed(2);
     document.getElementById('objBlocks').checked = o.blocks;
   } else {
     vegetationProps.style.display = 'none';
@@ -3749,6 +3766,7 @@ function ensureVegetationDefaults(o){
   if (typeof o.vsize !== 'number' || o.vsize < 1 / 3 || o.vsize > 1) o.vsize = 1 / 3;
   if (typeof o.trunkHeight !== 'number' || o.trunkHeight < 0) o.trunkHeight = 0;
   if (typeof o.foliageHeight !== 'number' || o.foliageHeight < 0) o.foliageHeight = 0.05;
+  if (typeof o.foliageRatio !== 'number' || o.foliageRatio <= 0) o.foliageRatio = 1;
   if (typeof o.blocks !== 'boolean') o.blocks = true;
 }
 
@@ -4035,6 +4053,30 @@ function drawSelectedTile(){
   ctx.stroke();
 }
 
+// wireframe cuboid: a diamond base (half-diagonals a, c) centred at (cx,
+// baseY), rising h above it; the trunk/foliage split of vegetation uses this
+// twice, stacked
+function drawWireframeCuboid(cx, baseY, a, c, h, color){
+  const top = baseY - h;
+  const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
+  const b = t.map(p => [p[0], p[1] + h]);
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+  ctx.closePath();
+  ctx.stroke();
+  ctx.beginPath();
+  b.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+  ctx.closePath();
+  ctx.stroke();
+  for (let k = 0; k < 4; k++){
+    ctx.beginPath();
+    ctx.moveTo(t[k][0], t[k][1]);
+    ctx.lineTo(b[k][0], b[k][1]);
+    ctx.stroke();
+  }
+}
+
 function drawObjectShape(type, cx, cy, s, color, o){
   ctx.strokeStyle = color || OBJ_COLORS[type];
   if (type === 'marker'){
@@ -4082,30 +4124,16 @@ function drawObjectShape(type, cx, cy, s, color, o){
       ctx.stroke();
     }
   } else if (type === 'vegetation'){
-    // wireframe green cuboid: the base spans o.vsize of the tile diamond
-    // (1/3 of a grid to a whole grid) and the height is the trunk + foliage
-    // height in heightmap units — for now the whole thing is one green box,
-    // the trunk/foliage split is stored for future rendering
-    const v = o.vsize;
-    const a = C * v * scale, c = (C / 2) * v * scale;
-    const h = (o.trunkHeight + o.foliageHeight) * hs * scale;
-    const top = cy - h;
-    const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
-    const b = t.map(p => [p[0], p[1] + h]);
-    ctx.beginPath();
-    t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
-    ctx.closePath();
-    ctx.stroke();
-    ctx.beginPath();
-    b.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
-    ctx.closePath();
-    ctx.stroke();
-    for (let k = 0; k < 4; k++){
-      ctx.beginPath();
-      ctx.moveTo(t[k][0], t[k][1]);
-      ctx.lineTo(b[k][0], b[k][1]);
-      ctx.stroke();
-    }
+    // two stacked green wireframe cuboids: the trunk sits on the ground, the
+    // foliage on top. o.vsize is the widest base (the foliage when the
+    // foliage/trunk width ratio >= 1); the other base is scaled by the ratio
+    // so the trunk reads as a thin pillar. Heights in heightmap units.
+    const v = o.vsize, r = o.foliageRatio;
+    const foliage = r >= 1 ? v : v * r;
+    const trunk = r >= 1 ? v / r : v;
+    const hT = o.trunkHeight * hs * scale, hF = o.foliageHeight * hs * scale;
+    drawWireframeCuboid(cx, cy, C * trunk * scale, (C / 2) * trunk * scale, hT, color || OBJ_COLORS[type]);
+    drawWireframeCuboid(cx, cy - hT, C * foliage * scale, (C / 2) * foliage * scale, hF, color || OBJ_COLORS[type]);
   }
 }
 
