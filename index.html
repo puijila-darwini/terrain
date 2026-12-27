@@ -142,6 +142,7 @@
   #plopDialog{top:165px;left:14px;bottom:auto}
   #renderDialog{top:14px;right:14px;left:auto;bottom:auto}
   #renderDialog .row{margin-top:8px}
+  #renderDialog select{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #fieldsDialog{top:160px;right:14px;left:auto;bottom:auto}
   #fieldsDialog .row{margin-top:8px}
   #fieldsDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
@@ -617,6 +618,15 @@
     <input type="checkbox" id="subgridCheck" title="show the 3×3 sub-tile grid inside each tile (object placement resolution)">
   </div>
   <div class="row">
+    <label>rotation <span class="val" id="rotVal">N</span></label>
+    <select id="rotSelect" title="which cardinal sits at the top-right edge — N (default), E, S or W">
+      <option value="0" selected>N</option>
+      <option value="1">E</option>
+      <option value="2">S</option>
+      <option value="3">W</option>
+    </select>
+  </div>
+  <div class="row">
     <label>render zones <span class="val" id="zonesVal">on</span></label>
     <input type="checkbox" id="zonesCheck" checked title="show zone overlays (on/off)">
   </div>
@@ -686,6 +696,7 @@ let hs = 60;            // height scale (px at zoom 1)
 let H = null;           // Float32Array (N+1)*(N+1), heightmap in [0, heightScale]
 let scale = 1;
 let camX = 0, camY = 0; // world point at the screen centre
+let mapRotation = 0;    // which cardinal sits at the top-right edge: 0 = N, 1 = E, 2 = S, 3 = W (projection only; data stays in the storage frame)
 let imageSrc = null;    // Image or canvas to re-sample from
 let dims = null;        // source image dims [w, h]
 let label = 'demo terrain';
@@ -1042,22 +1053,92 @@ function shade(base, nx, ny, nz, lightDirs, pointLights, px, py, pz){
 }
 
 // ---------- render ----------
+// Screen position of a terrain vertex at (i, j) and height h. The map may be
+// rotated so any of N/E/S/W sits at the top-right edge (mapRotation 0..3);
+// only the projection changes — all data stays in the fixed storage frame.
+// Rotation 0 uses the original expressions verbatim (the float op-order is part
+// of the contract, so the default render stays byte-identical). The height
+// offset is applied after the rotation, so the terrain never leans.
+function project(i, j, h, W, Hh){
+  if (mapRotation === 0){
+    return [((i - j) * C - camX) * scale + W / 2, ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2];
+  }
+  const rx = (i - j) * C - camX;
+  const ry = (i + j) * (C / 2) - camY;
+  let rx2, ry2;
+  if (mapRotation === 1){ rx2 = ry; ry2 = -rx; }
+  else if (mapRotation === 2){ rx2 = -rx; ry2 = -ry; }
+  else { rx2 = -ry; ry2 = rx; }
+  return [rx2 * scale + W / 2, (ry2 - h * hs) * scale + Hh / 2];
+}
+
+// Screen-space direction of a (di, dj) offset in grid units (unscaled), for
+// drawing field gradient/Hessian arrows under the current rotation.
+function projectVec(di, dj){
+  if (mapRotation === 0) return [C * (di - dj), (C / 2) * (di + dj)];
+  const rx = C * (di - dj), ry = (C / 2) * (di + dj);
+  if (mapRotation === 1) return [ry, -rx];
+  if (mapRotation === 2) return [-rx, -ry];
+  return [-ry, rx];
+}
+
+// Rotate an in-plane (screen) offset (dx, dy) by the current map rotation,
+// keeping the vertical (height) axis fixed. Objects sit on tiles, so their
+// footprints follow the tile orientation on screen. Rotation 0 is the identity.
+function rotXY(dx, dy){
+  if (mapRotation === 0) return [dx, dy];
+  if (mapRotation === 1) return [dy, -dx];
+  if (mapRotation === 2) return [-dx, -dy];
+  return [-dy, dx];
+}
+
 // The tile range covering the viewport (plus a one-tile margin), shared by
 // the render loop and the field overlays.
 function visibleTileRange(){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  // viewport in world coords (the -heightScale*hs on wy0 lets lifted cells at
-  // the top edge stay in view)
-  const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
-  const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY;
-  // a = i + j, b = i - j
-  const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
-  const b0 = wx0 / C, b1 = wx1 / C;
+  if (mapRotation === 0){
+    // viewport in world coords (the -heightScale*hs on wy0 lets lifted cells at
+    // the top edge stay in view)
+    const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
+    const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY;
+    // a = i + j, b = i - j
+    const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
+    const b0 = wx0 / C, b1 = wx1 / C;
+    return {
+      iMin: Math.max(0, Math.floor((a0 + b0) / 2) - 1),
+      iMax: Math.min(N, Math.ceil((a1 + b1) / 2) + 1),
+      jMin: Math.max(0, Math.floor((a0 - b1) / 2) - 1),
+      jMax: Math.min(N, Math.ceil((a1 - b0) / 2) + 1),
+    };
+  }
+  // rotated: the visible screen rect in (rx2, ry2) world units. The height lift
+  // only shifts the ry2 coordinate (upwards on screen), so its max is extended
+  // by the full height range to keep lifted cells at the far edge in view.
+  const rx2min = (-W / 2) / scale, rx2max = (W / 2) / scale;
+  const ry2min = (-Hh / 2) / scale, ry2max = (Hh / 2) / scale + heightScale * hs;
+  // (rx, ry) = (i-j)*C - camX, (i+j)*(C/2) - camY, so (rx2, ry2) is the rigid
+  // rotation of (rx, ry); inverse-rotate the rect corners back to (rx, ry)
+  const corners = [
+    [rx2min, ry2min], [rx2max, ry2min], [rx2max, ry2max], [rx2min, ry2max],
+  ];
+  let iMin = Infinity, iMax = -Infinity, jMin = Infinity, jMax = -Infinity;
+  for (const [x2, y2] of corners){
+    let rx, ry;
+    if (mapRotation === 1){ rx = -y2; ry = x2; }
+    else if (mapRotation === 2){ rx = -x2; ry = -y2; }
+    else { rx = y2; ry = -x2; }
+    const i = ((rx + camX) / C + (ry + camY) / (C / 2)) / 2;
+    const j = ((ry + camY) / (C / 2) - (rx + camX) / C) / 2;
+    if (i < iMin) iMin = i;
+    if (i > iMax) iMax = i;
+    if (j < jMin) jMin = j;
+    if (j > jMax) jMax = j;
+  }
   return {
-    iMin: Math.max(0, Math.floor((a0 + b0) / 2) - 1),
-    iMax: Math.min(N, Math.ceil((a1 + b1) / 2) + 1),
-    jMin: Math.max(0, Math.floor((a0 - b1) / 2) - 1),
-    jMax: Math.min(N, Math.ceil((a1 - b0) / 2) + 1),
+    iMin: Math.max(0, Math.floor(iMin) - 1),
+    iMax: Math.min(N, Math.ceil(iMax) + 1),
+    jMin: Math.max(0, Math.floor(jMin) - 1),
+    jMax: Math.min(N, Math.ceil(jMax) + 1),
   };
 }
 
@@ -1080,8 +1161,8 @@ function render(){
   const boundaryLand = new Path2D();
   const boundaryWater = new Path2D();
 
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const sx = (i, j, h) => project(i, j, h, W, Hh)[0];
+  const sy = (i, j, h) => project(i, j, h, W, Hh)[1];
 
   const addEdge = (i0, j0, h0, i1, j1, h1, isBoundary, biome) => {
     const x0 = sx(i0, j0, h0), y0 = sy(i0, j0, h0);
@@ -1440,8 +1521,8 @@ function render(){
 function drawSubgrid(){
   if (!showSubgrid) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const sx = (i, j, h) => project(i, j, h, W, Hh)[0];
+  const sy = (i, j, h) => project(i, j, h, W, Hh)[1];
   const { iMin, iMax, jMin, jMax } = visibleTileRange();
   ctx.lineWidth = 1;
   ctx.strokeStyle = 'rgba(242,230,166,0.3)';
@@ -1467,11 +1548,10 @@ function drawSubgrid(){
 function drawLasso(){
   if (!lassoPath || lassoPath.length < 2) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  const sx = (i, j) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j) => ((i + j) * (C / 2) - heightAtF(i, j) * hs - camY) * scale + Hh / 2;
   ctx.beginPath();
   lassoPath.forEach((p, k) => {
-    const x = sx(p.i, p.j), y = sy(p.i, p.j);
+    const h = heightAtF(p.i, p.j);
+    const [x, y] = project(p.i, p.j, h, W, Hh);
     if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   });
   ctx.closePath();
@@ -1498,8 +1578,8 @@ function zoneFillColour(hex){
 function drawZones(){
   if (!showZones) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const sx = (i, j, h) => project(i, j, h, W, Hh)[0];
+  const sy = (i, j, h) => project(i, j, h, W, Hh)[1];
   const { iMin, iMax, jMin, jMax } = visibleTileRange();
   const Wd = N + 1;
   for (const z of zones){
@@ -1527,8 +1607,8 @@ function drawField(){
   const field = fieldData.field;
   if (field.rank === 0) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const sx = (i, j, h) => project(i, j, h, W, Hh)[0];
+  const sy = (i, j, h) => project(i, j, h, W, Hh)[1];
   const { iMin, iMax, jMin, jMax } = visibleTileRange();
   if (field.mode === 'contours'){
     drawFieldContours();
@@ -1550,7 +1630,7 @@ function drawField(){
         if (mag < 1e-9) continue;
         const h = heightAtF(i + 0.5, j + 0.5);
         const cx = sx(i + 0.5, j + 0.5, h), cy = sy(i + 0.5, j + 0.5, h);
-        const vx = C * (gi - gj), vy = (C / 2) * (gi + gj);
+        const [vx, vy] = projectVec(gi, gj);
         const len = (mag / fieldData.magMax) * ARROW_MAX_LEN;
         const inv = Math.sqrt(vx * vx + vy * vy);
         ctx.moveTo(cx, cy);
@@ -1574,9 +1654,10 @@ function drawField(){
         const h = heightAtF(i + 0.5, j + 0.5);
         const cx = sx(i + 0.5, j + 0.5, h), cy = sy(i + 0.5, j + 0.5, h);
         // image of the four unit-square corners (0,0), (1,0), (1,1), (0,1)
-        const c1 = [cx + C * (xx - xy) * s, cy + (C / 2) * (xx + xy) * s];
-        const c2 = [cx + C * (xx - yy) * s, cy + (C / 2) * (xx + 2 * xy + yy) * s];
-        const c3 = [cx + C * (xy - yy) * s, cy + (C / 2) * (xy + yy) * s];
+        const v1 = projectVec(xx, xy), v2 = projectVec(xx + xy, xy + yy), v3 = projectVec(xy, yy);
+        const c1 = [cx + v1[0] * s, cy + v1[1] * s];
+        const c2 = [cx + v2[0] * s, cy + v2[1] * s];
+        const c3 = [cx + v3[0] * s, cy + v3[1] * s];
         ctx.moveTo(cx, cy);
         ctx.lineTo(c1[0], c1[1]);
         ctx.lineTo(c2[0], c2[1]);
@@ -1602,10 +1683,7 @@ function drawFieldContours(){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   const { iMin, iMax, jMin, jMax } = visibleTileRange();
   // screen position of a tile centre (the potential is defined there)
-  const pos = (i, j) => {
-    const h = heightAtF(i + 0.5, j + 0.5);
-    return [((i - j) * C - camX) * scale + W / 2, ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2];
-  };
+  const pos = (i, j) => project(i, j, heightAtF(i + 0.5, j + 0.5), W, Hh);
   const levels = [mn + 0.25 * (mx - mn), mn + 0.5 * (mx - mn), mn + 0.75 * (mx - mn)];
   ctx.lineWidth = 1;
   ctx.strokeStyle = 'rgba(242,230,166,0.8)';
@@ -2448,6 +2526,7 @@ document.getElementById('zonesCheck').addEventListener('change', e => {
   document.getElementById('zonesVal').textContent = showZones ? 'on' : 'off';
   dirty = true; // the zone overlays change the render
 });
+document.getElementById('rotSelect').addEventListener('change', e => setMapRotation(+e.target.value));
 document.querySelectorAll('[data-tool]').forEach(b =>
   b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('objClose').addEventListener('click', deselect);
@@ -4151,25 +4230,15 @@ function setTool(type){
 function pickTile(mx, my){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   const Wd = N + 1;
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
   // same viewport culling as render()
-  const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
-  const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY;
-  const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
-  const b0 = wx0 / C, b1 = wx1 / C;
-  const iMin = Math.max(0, Math.floor((a0 + b0) / 2) - 1);
-  const iMax = Math.min(N, Math.ceil((a1 + b1) / 2) + 1);
-  const jMin = Math.max(0, Math.floor((a0 - b1) / 2) - 1);
-  const jMax = Math.min(N, Math.ceil((a1 - b0) / 2) + 1);
+  const { iMin, iMax, jMin, jMax } = visibleTileRange();
   let best = null, bestD = Infinity;
   for (let j = jMin; j < jMax; j++){
     for (let i = iMin; i < iMax; i++){
       const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
       const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
       const havg = (h00 + h10 + h11 + h01) / 4;
-      const cx = sx(i + 0.5, j + 0.5, havg);
-      const cy = sy(i + 0.5, j + 0.5, havg);
+      const [cx, cy] = project(i + 0.5, j + 0.5, havg, W, Hh);
       const d = (cx - mx) * (cx - mx) + (cy - my) * (cy - my);
       if (d < bestD){ bestD = d; best = { i, j }; }
     }
@@ -4203,28 +4272,25 @@ function tileScreenPos(i, j){
   const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
   const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
   const havg = (h00 + h10 + h11 + h01) / 4;
-  return {
-    x: ((i - j) * C - camX) * scale + W / 2,
-    y: ((i + j + 1) * C / 2 - havg * hs - camY) * scale + Hh / 2,
-  };
+  // the tile top-face centre = project(i + 0.5, j + 0.5, havg)
+  const p = project(i + 0.5, j + 0.5, havg, W, Hh);
+  return { x: p[0], y: p[1] };
 }
 
 // screen (client) coords of a (possibly fractional) grid point (i, j) at
 // height h — the raw projection, useful for sub-tile positions
 function gridScreenPos(i, j, h){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  return {
-    x: ((i - j) * C - camX) * scale + W / 2,
-    y: ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2,
-  };
+  const p = project(i, j, h, W, Hh);
+  return { x: p[0], y: p[1] };
 }
 
 function drawObjects(){
   if (!objects.length) return;
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   const Wd = N + 1;
-  const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
-  const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const sx = (i, j, h) => project(i, j, h, W, Hh)[0];
+  const sy = (i, j, h) => project(i, j, h, W, Hh)[1];
   // sort far-to-near so near objects (larger i+j) draw on top
   const sorted = objects.slice().sort((a, b) => (a.i + a.j + a.size) - (b.i + b.j + b.size));
   ctx.lineWidth = 1.5;
@@ -4281,11 +4347,14 @@ function drawObjects(){
     const cy = sy(pos.i, pos.j, havg);
     const hw = size * C * scale;      // half the horizontal diagonal
     const hh = size * C * scale / 2;  // half the vertical diagonal
+    // the indicator diamond follows the tile orientation (rotXY is the
+    // identity at rotation 0)
+    const v0 = rotXY(0, -hh), v1 = rotXY(hw, 0), v2 = rotXY(0, hh), v3 = rotXY(-hw, 0);
     ctx.beginPath();
-    ctx.moveTo(cx, cy - hh);
-    ctx.lineTo(cx + hw, cy);
-    ctx.lineTo(cx, cy + hh);
-    ctx.lineTo(cx - hw, cy);
+    ctx.moveTo(cx + v0[0], cy + v0[1]);
+    ctx.lineTo(cx + v1[0], cy + v1[1]);
+    ctx.lineTo(cx + v2[0], cy + v2[1]);
+    ctx.lineTo(cx + v3[0], cy + v3[1]);
     ctx.closePath();
     ctx.fillStyle = 'rgba(242,230,166,0.07)';
     ctx.fill();
@@ -4322,9 +4391,9 @@ function drawSelectedTile(){
 // baseY), rising h above it; the trunk/foliage split of vegetation uses this
 // twice, stacked
 function drawWireframeCuboid(cx, baseY, a, c, h, color){
-  const top = baseY - h;
-  const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
-  const b = t.map(p => [p[0], p[1] + h]);
+  const pt = (dx, dy, dz) => [cx + rotXY(dx, dy)[0], baseY - dz + rotXY(dx, dy)[1]];
+  const t = [pt(0, -c, h), pt(a, 0, h), pt(0, c, h), pt(-a, 0, h)];
+  const b = [pt(0, -c, 0), pt(a, 0, 0), pt(0, c, 0), pt(-a, 0, 0)];
   ctx.strokeStyle = color;
   ctx.beginPath();
   t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
@@ -4344,17 +4413,21 @@ function drawWireframeCuboid(cx, baseY, a, c, h, color){
 
 function drawObjectShape(type, cx, cy, s, color, o){
   ctx.strokeStyle = color || OBJ_COLORS[type];
+  // (dx, dy) is an in-plane offset (rotated with the map), dz is a vertical
+  // (height) offset, kept upright
+  const pt = (dx, dy, dz) => [cx + rotXY(dx, dy)[0], cy - dz + rotXY(dx, dy)[1]];
   if (type === 'marker'){
     // stem + small diamond
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx, cy - 10 * s);
     ctx.stroke();
+    const m1 = pt(0, 0, 13 * s), m2 = pt(4 * s, 0, 10 * s), m3 = pt(0, 0, 7 * s), m4 = pt(-4 * s, 0, 10 * s);
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 13 * s);
-    ctx.lineTo(cx + 4 * s, cy - 10 * s);
-    ctx.lineTo(cx, cy - 7 * s);
-    ctx.lineTo(cx - 4 * s, cy - 10 * s);
+    ctx.moveTo(m1[0], m1[1]);
+    ctx.lineTo(m2[0], m2[1]);
+    ctx.lineTo(m3[0], m3[1]);
+    ctx.lineTo(m4[0], m4[1]);
     ctx.closePath();
     ctx.stroke();
   } else if (type === 'tree'){
@@ -4363,17 +4436,18 @@ function drawObjectShape(type, cx, cy, s, color, o){
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx, cy - 10 * s);
     ctx.stroke();
+    const t1 = pt(-9 * s, 0, 10 * s), t2 = pt(9 * s, 0, 10 * s), t3 = pt(0, 0, 26 * s);
     ctx.beginPath();
-    ctx.moveTo(cx - 9 * s, cy - 10 * s);
-    ctx.lineTo(cx + 9 * s, cy - 10 * s);
-    ctx.lineTo(cx, cy - 26 * s);
+    ctx.moveTo(t1[0], t1[1]);
+    ctx.lineTo(t2[0], t2[1]);
+    ctx.lineTo(t3[0], t3[1]);
     ctx.closePath();
     ctx.stroke();
   } else if (type === 'cube' || type === 'walker'){
     // wireframe cube, side 8s (the walker is a cube too — it just moves)
-    const a = 4 * s, c = 2 * s, top = cy - 8 * s;
-    const t = [[cx, top - c], [cx + a, top], [cx, top + c], [cx - a, top]];
-    const b = t.map(p => [p[0], p[1] + 8 * s]);
+    const a = 4 * s, c = 2 * s;
+    const t = [pt(0, -c, 8 * s), pt(a, 0, 8 * s), pt(0, c, 8 * s), pt(-a, 0, 8 * s)];
+    const b = [pt(0, -c, 0), pt(a, 0, 0), pt(0, c, 0), pt(-a, 0, 0)];
     ctx.beginPath();
     t.forEach((p, k) => k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
     ctx.closePath();
@@ -4433,14 +4507,47 @@ function heightAtF(i, j){
 // whenever it fails to shrink the residual.
 function gridPos(mx, my){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  const b = (mx - W / 2) / (C * scale) + camX / C;
-  const a0 = (my - Hh / 2) / ((C / 2) * scale) + camY / (C / 2);
-  const k = hs / (C / 2);
+  // screen coords in world units (before the height lift)
+  const rx2 = (mx - W / 2) / scale;
+  const ry2 = (my - Hh / 2) / scale;
+  // p = i - j, q = i + j. The vertical lift (h*hs) shifts exactly one of the
+  // two: which one depends on the map rotation. We iterate on the shifted
+  // coordinate while the other stays fixed.
+  let p0, q0, k, sign, iterP;
+  if (mapRotation === 0){
+    // original expressions verbatim — the float op-order is the contract, so
+    // the default (unrotated) inverse stays byte-identical
+    p0 = (mx - W / 2) / (C * scale) + camX / C;
+    q0 = (my - Hh / 2) / ((C / 2) * scale) + camY / (C / 2);
+    k = hs / (C / 2);
+    sign = 1;
+    iterP = false;
+  } else if (mapRotation === 1){
+    p0 = (camX - ry2) / C;
+    q0 = (2 * (rx2 + camY)) / C;
+    k = hs / C;
+    sign = -1;
+    iterP = true;
+  } else if (mapRotation === 2){
+    p0 = (camX - rx2) / C;
+    q0 = (2 * (camY - ry2)) / C;
+    k = hs / (C / 2);
+    sign = -1;
+    iterP = false;
+  } else {
+    p0 = (camX + ry2) / C;
+    q0 = (2 * (camY - rx2)) / C;
+    k = hs / C;
+    sign = 1;
+    iterP = true;
+  }
+  const fixed = iterP ? q0 : p0;
+  const s0 = iterP ? p0 : q0;
   const g = (s) => {
-    const i = (s + b) / 2, j = (s - b) / 2;
-    return a0 + k * heightAtF(i, j);
+    const i = (s + fixed) / 2, j = (s - fixed) / 2;
+    return s0 + sign * k * heightAtF(i, j);
   };
-  let s = a0;
+  let s = s0;
   let lambda = 1;
   let prevRes = Math.abs(g(s) - s);
   for (let iter = 0; iter < 100; iter++){
@@ -4455,7 +4562,9 @@ function gridPos(mx, my){
       if (lambda < 0.02) { s = sNew; prevRes = resNew; break; }
     }
   }
-  return { i: (s + b) / 2, j: (s - b) / 2 };
+  const p = iterP ? s : p0;
+  const q = iterP ? q0 : s;
+  return { i: (p + q) / 2, j: (q - p) / 2 };
 }
 
 // terrain tools that act on the lassoed region (no brush radius)
@@ -4594,6 +4703,13 @@ function setWater(w){
 function setWaterOpacity(v){
   waterOpacity = clamp(v, 0, 1);
   dirty = true; // water opacity changes the render
+}
+
+function setMapRotation(r){
+  mapRotation = clamp(r | 0, 0, 3);
+  document.getElementById('rotSelect').value = String(mapRotation);
+  document.getElementById('rotVal').textContent = ['N', 'E', 'S', 'W'][mapRotation];
+  dirty = true; // the projection changes the render
 }
 
 function setObjSize(s){
@@ -4742,13 +4858,12 @@ function tileCorners(i, j){
   const Wd = N + 1;
   const h00 = H[j * Wd + i], h10 = H[j * Wd + i + 1];
   const h11 = H[(j + 1) * Wd + i + 1], h01 = H[(j + 1) * Wd + i];
-  const sx = (ii, jj, h) => ((ii - jj) * C - camX) * scale + W / 2;
-  const sy = (ii, jj, h) => ((ii + jj) * (C / 2) - h * hs - camY) * scale + Hh / 2;
+  const p = (ii, jj, h) => project(ii, jj, h, W, Hh);
   return [
-    { x: sx(i, j, h00), y: sy(i, j, h00) },
-    { x: sx(i + 1, j, h10), y: sy(i + 1, j, h10) },
-    { x: sx(i + 1, j + 1, h11), y: sy(i + 1, j + 1, h11) },
-    { x: sx(i, j + 1, h01), y: sy(i, j + 1, h01) },
+    { x: p(i, j, h00)[0], y: p(i, j, h00)[1] },
+    { x: p(i + 1, j, h10)[0], y: p(i + 1, j, h10)[1] },
+    { x: p(i + 1, j + 1, h11)[0], y: p(i + 1, j + 1, h11)[1] },
+    { x: p(i, j + 1, h01)[0], y: p(i, j + 1, h01)[1] },
   ];
 }
 
@@ -4784,6 +4899,7 @@ window.__terrain = {
   setAmount,
   setWater,
   setWaterOpacity,
+  setMapRotation,
   pointInPolygon,
   lassoVertices,
   applyLasso,
@@ -4865,6 +4981,7 @@ window.__terrain = {
   get customTextures(){ return textureTypes.filter(t => t.custom).map(t => ({ id: t.id, name: t.name })); },
   get gridTransparency(){ return gridTransparency; },
   get waterOpacity(){ return waterOpacity; },
+  get mapRotation(){ return mapRotation; },
   get showGrid(){ return showGrid; },
   get showSubgrid(){ return showSubgrid; },
   get showZones(){ return showZones; },
@@ -4957,6 +5074,7 @@ function buildScene(){
     camX, camY, scale, hs,
     waterOpacity,
     showGrid, showSubgrid, showZones, gridTransparency,
+    mapRotation,
     textures,
     biomes,
     // walker `next` is transient (recomputed on load)
@@ -5049,6 +5167,8 @@ function applyScene(scene){
   waterOpacity = clamp(scene.waterOpacity, 0, 1);
   showGrid = !!scene.showGrid; showSubgrid = !!scene.showSubgrid; showZones = !!scene.showZones;
   gridTransparency = clamp(scene.gridTransparency, 0, 1);
+  // older saves predate the rotation control, so fall back to north
+  mapRotation = clamp(scene.mapRotation | 0, 0, 3);
   // custom texture types must load before textures (which validate by id)
   loadCustomTextures(scene.customTextures);
   loadTextures(scene.textures);
@@ -5148,6 +5268,7 @@ function syncSliders(){
   $('gridCheck').checked = showGrid; $('gridVal').textContent = showGrid ? 'on' : 'off';
   $('subgridCheck').checked = showSubgrid; $('subgridVal').textContent = showSubgrid ? 'on' : 'off';
   $('zonesCheck').checked = showZones; $('zonesVal').textContent = showZones ? 'on' : 'off';
+  $('rotSelect').value = String(mapRotation); $('rotVal').textContent = ['N', 'E', 'S', 'W'][mapRotation];
   // texture dialog (biome gradient colours)
   $('bgWaterLow').value = toHexInt(biomeGradients.water.low); $('bgWaterHigh').value = toHexInt(biomeGradients.water.high);
   $('bgGrassLow').value = toHexInt(biomeGradients.grassland.low); $('bgGrassHigh').value = toHexInt(biomeGradients.grassland.high);

@@ -46,6 +46,58 @@ Image pipeline:
 Images: drag & drop or paste. A procedural demo terrain renders by default,
 so the page is never empty.
 
+## Map rotation
+
+The map can be rotated so that any of the four cardinals (N, E, S, W) sits at
+the top-right edge, with **north (N) as the default**. Rotation is a
+screen-space rotation of the projection only — every piece of data (the
+heightmap, biomes, textures, objects, zones, walkers) stays in the fixed
+storage frame, and the camera pan and WASD walker directions keep operating in
+that frame. Rotating never mutates the terrain or any stored position; it only
+changes how the fixed data is drawn.
+
+The base 2:1 isometric projection maps grid coordinates (i, j) at height h to
+screen space. With the camera at (camX, camY), scale `scale` and cell size C,
+define the un-rotated (screen-space) coordinates
+
+```
+rx = (i - j) * C - camX
+ry = (i + j) * (C / 2) - camY
+```
+
+Rotation 0 (north) projects these directly, with the height offset applied to
+the screen-y axis. Rotations 1–3 apply a rigid 90° rotation to (rx, ry)
+before scaling, and apply the height offset **after** the rotation (to the
+screen-y axis), so the terrain never leans — cliffs and slopes stay vertical in
+every orientation:
+
+| rotation | top-right edge | (rx2, ry2) |
+|---|---|---|
+| 0 (N) | N (j = 0) | (rx, ry) |
+| 1 (E) | E (i = N) | (ry, −rx) |
+| 2 (S) | S (j = N) | (−rx, −ry) |
+| 3 (W) | W (i = 0) | (−ry, rx) |
+
+What follows the map on screen: every quad, cliff wall, object (cube, marker,
+walker, vegetation), zone overlay, field gradient/Hessian arrow, and the
+selected object/tile outline — object shapes are rotated in screen space with
+the height axis kept vertical, so each object keeps its tile's orientation.
+
+What stays in the storage frame: the heightmap data, biome assignments,
+textures, the (i, j) position of every object/zone, walker locomotion (WASD and
+toward-target directions are grid coordinates), and the camera pan (world
+frame). Picking is rotation-aware — `gridPos` inverts the current rotation, so
+a click always places on the tile under the cursor regardless of orientation.
+
+The control is the **rotation** select (N / E / S / W) in the **render** dialog
+(see [Dialog panels](#dialog-panels)). It is persisted in the scene
+(`mapRotation`) and restored on load — older saves that predate it fall back to
+north. It is exported as `setMapRotation` (see [Test hooks](#test-hooks)).
+
+The default (north) rendering is byte-identical to the pre-rotation code: at
+rotation 0 the projection keeps the original float operation order, so the
+existing e2e suites pass unchanged.
+
 ## Objects
 
 Four wireframe object types — cube, marker, walker, vegetation — placed on
@@ -713,8 +765,10 @@ dialog:
   wireframe gridlines themselves — when off, no gridlines are drawn regardless
   of the transparency slider), the **show subgrid** checkbox, which toggles
   the faint 3×3 subgrid lines over the terrain (see [Objects](#objects)); off
-  by default, and the **render zones** checkbox, which shows or hides the zone
-  overlays (see [Zones](#zones)); on by default.
+  by default, the **rotation** select (N / E / S / W — which cardinal sits at
+  the top-right edge; N by default, see [Map rotation](#map-rotation)), and
+  the **render zones** checkbox, which shows or hides the zone overlays (see
+  [Zones](#zones)); on by default.
 - **fields** — the fields panel (see [Fields](#fields)): the field list and
   the rank and render-mode selects. Sources are attached to objects (see
   [Objects](#objects)), not edited here.
@@ -769,7 +823,8 @@ water level, the generator parameters (`gen.seed`, `gen.noiseScale`), the light
 list and the ambient light,
 the day cycle (`dayCycle`, `dayLengthMs`, `dayPhaseMs`, `seasonAlt`, `seasonAz`),
 the camera (`camX`, `camY`, `scale`, `hs`), the render settings (`waterOpacity`,
-`showGrid`, `showSubgrid`, `showZones`, `gridTransparency`), and the object / field
+`showGrid`, `showSubgrid`, `showZones`, `gridTransparency`, `mapRotation`), and
+the object / field
 / zone stores with their selections (`objects`, `fields`, `selectedFieldId`,
 `zones`, `selectedZoneId`), the custom texture types (`customTextures`), the
 per-tile texture assignments (`textures`), and the dialog positions (`dialogPos`).
@@ -1266,7 +1321,8 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
 `N`, `pendingN`, `amount`, `water`, `genSeed`, `genNoiseScale`, `heightScale`,
-`gridTransparency`, `waterOpacity`, `setWaterOpacity`,
+`gridTransparency`, `waterOpacity`, `setWaterOpacity`, `mapRotation`,
+`setMapRotation`,
 `lassoPath`,
 `objSize`, `lights`, `ambient`, `dayCycle`, `dayLengthMs`, `dayPhaseMs`,
 `seasonAlt`, `seasonAz`, `setLight`, `addLight`, `removeLight`, `setAmbient`,
