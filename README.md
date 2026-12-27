@@ -761,7 +761,7 @@ re-copied after each change to `index.html`):
 
 ```sh
 cd ~/ai/tmp/terrain-test
-cp ../../small/terrain/index.html terrain.html
+cp ../../terrain/index.html terrain.html
 python3 -m http.server 8098 --bind 127.0.0.1 &
 google-chrome --headless=new --no-sandbox --disable-gpu \
   --window-size=1400,900 --virtual-time-budget=8000 \
@@ -783,7 +783,7 @@ region is modified while the camera does not pan. That invocation works here
 
 ```sh
 cd ~/ai/tmp/terrain-test
-cp ../../small/terrain/index.html terrain-live.html
+cp ../../terrain/index.html terrain-live.html
 python3 -m http.server 8098 --bind 127.0.0.1 &
 node lasso-e2e.js       # 7/7 assertions; exit 0 on pass
 node water-e2e.js       # 12/12 assertions; exit 0 on pass
