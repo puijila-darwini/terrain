@@ -245,15 +245,15 @@
       <input type="range" id="objVsize" min="0.33" max="1" step="0.01" value="1" title="base size as a fraction of the grid tile (1/3 to 1)">
     </div>
     <div class="row walker-ctl">
-      <label>trunk height <span class="val" id="objTrunkVal">0.50</span></label>
-      <input type="range" id="objTrunk" min="0" max="2" step="0.05" value="0.5" title="trunk height in heightmap units (0..2)">
+      <label>height <span class="val" id="objHeightVal">0.50</span></label>
+      <input type="range" id="objHeight" min="0" max="2" step="0.05" value="0.5" title="total height in heightmap units (0..2)">
     </div>
     <div class="row walker-ctl">
-      <label>foliage height <span class="val" id="objFoliageVal">0.50</span></label>
-      <input type="range" id="objFoliage" min="0" max="2" step="0.05" value="0.5" title="foliage height in heightmap units (0..2)">
+      <label>foliage/trunk (height) <span class="val" id="objHeightRatioVal">1.00</span></label>
+      <input type="range" id="objHeightRatio" min="0.25" max="8" step="0.05" value="1" title="foliage height / trunk height (0.25 to 8); above 1 the foliage is taller than the trunk">
     </div>
     <div class="row walker-ctl">
-      <label>foliage/trunk <span class="val" id="objRatioVal">1.00</span></label>
+      <label>foliage/trunk (width) <span class="val" id="objRatioVal">1.00</span></label>
       <input type="range" id="objRatio" min="0.5" max="3" step="0.05" value="1" title="foliage base width / trunk base width (0.5 to 3); above 1 the trunk is thinner than the foliage">
     </div>
     <div class="row walker-ctl">
@@ -2498,20 +2498,20 @@ document.getElementById('objVsize').addEventListener('input', () => {
     dirty = true;
   }
 });
-document.getElementById('objTrunk').addEventListener('input', () => {
+document.getElementById('objHeight').addEventListener('input', () => {
   const o = selectedObject;
   if (o && o.type === 'vegetation'){
-    o.trunkHeight = +document.getElementById('objTrunk').value;
-    document.getElementById('objTrunkVal').textContent = o.trunkHeight.toFixed(2);
+    o.height = +document.getElementById('objHeight').value;
+    document.getElementById('objHeightVal').textContent = o.height.toFixed(2);
     saveObjects();
     dirty = true;
   }
 });
-document.getElementById('objFoliage').addEventListener('input', () => {
+document.getElementById('objHeightRatio').addEventListener('input', () => {
   const o = selectedObject;
   if (o && o.type === 'vegetation'){
-    o.foliageHeight = +document.getElementById('objFoliage').value;
-    document.getElementById('objFoliageVal').textContent = o.foliageHeight.toFixed(2);
+    o.foliageHeightRatio = clamp(+document.getElementById('objHeightRatio').value, 0.25, 8);
+    document.getElementById('objHeightRatioVal').textContent = o.foliageHeightRatio.toFixed(2);
     saveObjects();
     dirty = true;
   }
@@ -2519,8 +2519,8 @@ document.getElementById('objFoliage').addEventListener('input', () => {
 document.getElementById('objRatio').addEventListener('input', () => {
   const o = selectedObject;
   if (o && o.type === 'vegetation'){
-    o.foliageRatio = clamp(+document.getElementById('objRatio').value, 0.5, 3);
-    document.getElementById('objRatioVal').textContent = o.foliageRatio.toFixed(2);
+    o.foliageWidthRatio = clamp(+document.getElementById('objRatio').value, 0.5, 3);
+    document.getElementById('objRatioVal').textContent = o.foliageWidthRatio.toFixed(2);
     saveObjects();
     dirty = true;
   }
@@ -2810,13 +2810,13 @@ function placeObject(i, j, type, size, si, sj){
     if (type === 'vegetation'){
       // the plop size slider sets the vegetation's size: a small shrub at 1,
       // a big tree at 8, linear in between (the object dialog keeps the
-      // values as per-object overrides afterwards); the foliage/trunk width
-      // ratio starts at 1 (trunk as wide as the foliage)
+      // values as per-object overrides afterwards); both foliage/trunk
+      // ratios start at 1 (trunk as wide and as tall as the foliage)
       const d = vegetationDims(objSize);
       o.vsize = d.vsize;
-      o.trunkHeight = d.trunkHeight;
-      o.foliageHeight = d.foliageHeight;
-      o.foliageRatio = 1;
+      o.height = d.height;
+      o.foliageWidthRatio = 1;
+      o.foliageHeightRatio = 1;
     }
     if (type === 'vegetation') ensureVegetationDefaults(o); // fills in what is missing (blocks)
   }
@@ -3038,20 +3038,21 @@ function updateDialog(){
   } else {
     walkerProps.style.display = 'none';
   }
-  // vegetation-only properties: base size (fraction of the grid tile), trunk
-  // and foliage height (heightmap units), and whether walkers may enter
+  // vegetation-only properties: base size (fraction of the grid tile), total
+  // height (heightmap units) split by the foliage/trunk height ratio, plus the
+  // foliage/trunk width ratio, and whether walkers may enter
   const vegetationProps = document.getElementById('vegetationProps');
   if (o.type === 'vegetation'){
     vegetationProps.style.display = 'block';
     ensureVegetationDefaults(o);
     document.getElementById('objVsize').value = o.vsize;
     document.getElementById('objVsizeVal').textContent = o.vsize.toFixed(2);
-    document.getElementById('objTrunk').value = o.trunkHeight;
-    document.getElementById('objTrunkVal').textContent = o.trunkHeight.toFixed(2);
-    document.getElementById('objFoliage').value = o.foliageHeight;
-    document.getElementById('objFoliageVal').textContent = o.foliageHeight.toFixed(2);
-    document.getElementById('objRatio').value = o.foliageRatio;
-    document.getElementById('objRatioVal').textContent = o.foliageRatio.toFixed(2);
+    document.getElementById('objHeight').value = o.height;
+    document.getElementById('objHeightVal').textContent = o.height.toFixed(2);
+    document.getElementById('objHeightRatio').value = o.foliageHeightRatio;
+    document.getElementById('objHeightRatioVal').textContent = o.foliageHeightRatio.toFixed(2);
+    document.getElementById('objRatio').value = o.foliageWidthRatio;
+    document.getElementById('objRatioVal').textContent = o.foliageWidthRatio.toFixed(2);
     document.getElementById('objBlocks').checked = o.blocks;
   } else {
     vegetationProps.style.display = 'none';
@@ -3748,26 +3749,59 @@ function ensureWalkerDefaults(o){
 }
 
 // vegetation dimensions for a plop size (1..8): size 1 is a small shrub
-// (no trunk, a whisper of foliage, 1/3-tile base), size 8 a big tree
-// (0.25 + 0.25 of height, whole-tile base), linear in between
+// (height 0.05, 1/3-tile base), size 8 a big tree (height 0.5, whole-tile
+// base), linear in between; both foliage/trunk ratios start at 1 (trunk and
+// foliage equal)
 function vegetationDims(size){
   const t = (clamp(size, 1, 8) - 1) / 7;
   return {
     vsize: 1 / 3 + (2 / 3) * t,
-    trunkHeight: 0.25 * t,
-    foliageHeight: 0.05 + 0.20 * t,
+    height: 0.05 + 0.45 * t,
+  };
+}
+
+// trunk and foliage heights derived from the total height and the
+// foliage/trunk height ratio: trunk + foliage = height
+function vegetationHeights(o){
+  const r = o.foliageHeightRatio;
+  return {
+    trunkHeight: o.height / (1 + r),
+    foliageHeight: o.height * r / (1 + r),
   };
 }
 
 // fill in vegetation properties an object may be missing (older saves, or a
-// re-typed cube). Defaults: base size = 1/3 of a grid tile (a small shrub),
-// no trunk, a whisper of foliage, blocking walkers.
+// re-typed cube). The model is one total height plus two foliage/trunk
+// ratios (width, height); the trunk/foliage split is derived. Older saves
+// with the trunk/foliage height split migrate in place. Defaults: base size
+// = 1/3 of a grid tile (a small shrub), height 0.05, ratios 1, blocking
+// walkers.
 function ensureVegetationDefaults(o){
   if (typeof o.vsize !== 'number' || o.vsize < 1 / 3 || o.vsize > 1) o.vsize = 1 / 3;
-  if (typeof o.trunkHeight !== 'number' || o.trunkHeight < 0) o.trunkHeight = 0;
-  if (typeof o.foliageHeight !== 'number' || o.foliageHeight < 0) o.foliageHeight = 0.05;
-  if (typeof o.foliageRatio !== 'number' || o.foliageRatio <= 0) o.foliageRatio = 1;
+  if (typeof o.height !== 'number' || o.height < 0){
+    // migrate from the old trunk/foliage height split: the total height is
+    // their sum
+    const oldH = (typeof o.trunkHeight === 'number' ? o.trunkHeight : 0) +
+                 (typeof o.foliageHeight === 'number' ? o.foliageHeight : 0);
+    o.height = oldH > 0 ? oldH : 0.05;
+  }
+  if (typeof o.foliageHeightRatio !== 'number' || o.foliageHeightRatio < 0){
+    // migrate from the old split; a trunk-less shrub gets a high ratio so it
+    // stays mostly foliage
+    o.foliageHeightRatio = (typeof o.trunkHeight === 'number' && o.trunkHeight > 0)
+      ? clamp((typeof o.foliageHeight === 'number' ? o.foliageHeight : 0) / o.trunkHeight, 0.25, 8)
+      : 8;
+  }
+  if (typeof o.foliageWidthRatio !== 'number' || o.foliageWidthRatio <= 0){
+    // the width ratio was stored as foliageRatio in earlier versions
+    o.foliageWidthRatio = (typeof o.foliageRatio === 'number' && o.foliageRatio > 0)
+      ? o.foliageRatio
+      : 1;
+  }
   if (typeof o.blocks !== 'boolean') o.blocks = true;
+  delete o.trunkHeight;
+  delete o.foliageHeight;
+  delete o.foliageRatio;
 }
 
 // Default light properties for plop-able objects: off by default, warm white,
@@ -4127,13 +4161,15 @@ function drawObjectShape(type, cx, cy, s, color, o){
     // two stacked green wireframe cuboids: the trunk sits on the ground, the
     // foliage on top. o.vsize is the widest base (the foliage when the
     // foliage/trunk width ratio >= 1); the other base is scaled by the ratio
-    // so the trunk reads as a thin pillar. Heights in heightmap units.
-    const v = o.vsize, r = o.foliageRatio;
+    // so the trunk reads as a thin pillar. The total height (heightmap units)
+    // splits into trunk/foliage by the foliage/trunk height ratio.
+    const v = o.vsize, r = o.foliageWidthRatio;
     const foliage = r >= 1 ? v : v * r;
     const trunk = r >= 1 ? v / r : v;
-    const hT = o.trunkHeight * hs * scale, hF = o.foliageHeight * hs * scale;
-    drawWireframeCuboid(cx, cy, C * trunk * scale, (C / 2) * trunk * scale, hT, color || OBJ_COLORS[type]);
-    drawWireframeCuboid(cx, cy - hT, C * foliage * scale, (C / 2) * foliage * scale, hF, color || OBJ_COLORS[type]);
+    const { trunkHeight: hT, foliageHeight: hF } = vegetationHeights(o);
+    const hTs = hT * hs * scale, hFs = hF * hs * scale;
+    drawWireframeCuboid(cx, cy, C * trunk * scale, (C / 2) * trunk * scale, hTs, color || OBJ_COLORS[type]);
+    drawWireframeCuboid(cx, cy - hTs, C * foliage * scale, (C / 2) * foliage * scale, hFs, color || OBJ_COLORS[type]);
   }
 }
 
