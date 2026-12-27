@@ -132,7 +132,7 @@
   #terrainDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #terrainDialog input[type=text]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #terrainDialog .seedrow button{flex:0 0 auto}
-  #terrainDialog #regenerateBtn{width:100%;margin-top:12px}
+  #terrainDialog #newTerrainBtn{width:100%;margin-top:12px}
   #terrainDialog #exportSceneBtn,#terrainDialog #importSceneBtn{width:100%;margin-top:8px}
   #terrainDialog #sceneNote{font-size:10px;margin-top:6px;line-height:1.4}
   #editDialog{right:14px;left:auto}
@@ -434,7 +434,6 @@
     <label>water <span class="val" id="waterVal">0.50</span></label>
     <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
   </div>
-  <button id="regenerateBtn" type="button">regenerate</button>
   <button id="newTerrainBtn" type="button">new terrain</button>
   <button id="exportSceneBtn" type="button">export scene</button>
   <button id="importSceneBtn" type="button">import scene…</button>
@@ -624,6 +623,7 @@ const ZMIN = 0.05, ZMAX = 10;
 
 // ---------- state ----------
 let N = 128;            // cells per side (N+1 height samples)
+let pendingN = 128;     // resolution recorded by the map-size slider; applied on "new terrain" (N must stay consistent with the heightmap)
 let hs = 60;            // height scale (px at zoom 1)
 let H = null;           // Float32Array (N+1)*(N+1), heightmap in [0, heightScale]
 let scale = 1;
@@ -2256,7 +2256,6 @@ document.getElementById('seedInput').addEventListener('change', e => setSeed(+e.
 document.getElementById('seedRandBtn').addEventListener('click', () => setSeed(Math.floor(Math.random() * 1000000)));
 document.getElementById('noiseScaleSlider').addEventListener('input', e => setNoiseScale(+e.target.value));
 document.getElementById('heightScaleSlider').addEventListener('input', e => setHeightScale(+e.target.value));
-document.getElementById('regenerateBtn').addEventListener('click', regenerate);
 document.getElementById('newTerrainBtn').addEventListener('click', newTerrain);
 document.getElementById('nameInput').addEventListener('input', e => setName(e.target.value));
 document.getElementById('exportSceneBtn').addEventListener('click', exportScene);
@@ -2615,19 +2614,10 @@ document.getElementById('objFieldFalloff').addEventListener('change', () => {
 });
 
 function setResolution(n){
-  N = clamp(n, 32, 256);
-  document.getElementById('resVal').textContent = N;
-  if (imageSrc) resample(); else makeDemo();
-  resetView();
-  updateTileDialog();
-  // zone tiles are in tile coordinates: drop tiles outside the new bounds
-  // (their i*N+j keys would otherwise collide with valid tiles) and rebuild
-  // the zone index
-  for (const z of zones){
-    z.tiles = z.tiles.filter(([i, j]) => i >= 0 && i < N && j >= 0 && j < N);
-  }
-  rebuildTileZoneMap();
-  updateZonesDialog();
+  // non-live: record the intended resolution; the grid is rebuilt when
+  // "new terrain" is pressed (N must stay consistent with the heightmap)
+  pendingN = clamp(n, 32, 256);
+  document.getElementById('resVal').textContent = pendingN;
 }
 
 function setHeight(h){
@@ -2637,28 +2627,27 @@ function setHeight(h){
 }
 
 function setSeed(seed){
+  // non-live: record the seed; the terrain is rebuilt when "new terrain" is pressed
   genSeed = Math.round(clamp(seed, 0, 999999));
   document.getElementById('seedVal').textContent = genSeed;
   document.getElementById('seedInput').value = genSeed;
-  regenerate();
 }
 
 function setNoiseScale(s){
+  // non-live: record the noise scale; the terrain is rebuilt when "new terrain" is pressed
   genNoiseScale = clamp(s, 2, 48);
   document.getElementById('noiseScaleVal').textContent = genNoiseScale;
-  regenerate();
 }
 
 function setHeightScale(s){
-  const old = heightScale;
+  // non-live: record the height scale; the heightmap is rescaled when
+  // "new terrain" is pressed
   heightScale = clamp(s, 0.2, 2);
   document.getElementById('heightScaleVal').textContent = heightScale.toFixed(2);
-  if (H) applyHeightScale(heightScale / old); // rescale the heightmap in place — edits and textures are preserved
-  resetView();
-  updateTileDialog();
 }
 
 // regenerate the terrain from its source (demo noise, or the loaded image)
+// using the current generation settings
 function regenerate(){
   if (imageSrc) resample(); else makeDemo();
   resetView();
@@ -2672,20 +2661,21 @@ function setName(name){
   saveScene();
 }
 
-// "New terrain": full reset to the default first-load state. Regenerates a
-// fresh demo terrain at the default generation settings, clears every user
-// collection (objects, zones, fields, custom textures), resets the camera, and
-// resets the scene name. Regenerate (the button above it) is the lighter
-// action — it only rebuilds the heightmap and keeps the content.
+// "New terrain": full reset. Regenerates the heightmap from its source (demo
+// noise, or the loaded image) using the current generation settings — the
+// terrain-dialog sliders are non-live and only record their values, so this
+// button is the point at which they take effect. Then clears every user
+// collection (objects, zones, fields, custom textures), and resets the
+// camera, the scene name and the water level to the defaults.
 function newTerrain(){
-  // default generation settings (the first-load state)
-  N = 128;
-  genSeed = 1337;
-  genNoiseScale = 16;
-  heightScale = 1;
+  // apply the pending resolution (N must stay consistent with the heightmap,
+  // so the slider's value only takes effect here)
+  N = pendingN;
+  pendingN = N;
   water = 0.5;
-  // regenerate the heightmap and reset the per-tile texture array
-  makeDemo();
+  // regenerate the heightmap from its source (demo noise, or the loaded image)
+  // and reset the per-tile texture array
+  regenerate();
   // clear every user collection
   clearObjects();
   loadZones([], null);
@@ -2697,9 +2687,11 @@ function newTerrain(){
   for (let i = textureTypes.length - 1; i >= 0; i--)
     if (textureTypes[i].custom) textureTypes.splice(i, 1);
   updateTextureSelect();
-  // reset the camera
+  // reset the camera, and refresh the tile dialog (it may reference an object
+  // that was just cleared)
   resetView();
-  // reset the scene name and reflect the new defaults in the dialogs
+  updateTileDialog();
+  // reset the scene name and reflect the current settings in the dialogs
   sceneName = 'New Terrain';
   syncSliders();
   saveScene();
@@ -4612,6 +4604,7 @@ window.__terrain = {
   stepOnce,
   formatSimTime,
   get N(){ return N; },
+  get pendingN(){ return pendingN; },
   get camX(){ return camX; },
   get camY(){ return camY; },
   get scale(){ return scale; },
@@ -4759,6 +4752,7 @@ function readScene(){
 // Apply a scene object to the live state.
 function applyScene(scene){
   N = scene.N;
+  pendingN = scene.N;
   // the name is new; older saves have no `name`, so fall back to the default
   sceneName = (typeof scene.name === 'string' && scene.name) ? scene.name : 'New Terrain';
   H = new Float32Array(scene.H);
@@ -4863,7 +4857,7 @@ function syncSliders(){
   const $ = id => document.getElementById(id);
   // terrain dialog
   $('nameInput').value = sceneName;
-  $('resSlider').value = N; $('resVal').textContent = N;
+  $('resSlider').value = pendingN; $('resVal').textContent = pendingN;
   $('seedInput').value = genSeed; $('seedVal').textContent = genSeed;
   $('noiseScaleSlider').value = genNoiseScale; $('noiseScaleVal').textContent = genNoiseScale;
   $('heightScaleSlider').value = heightScale; $('heightScaleVal').textContent = heightScale.toFixed(2);

@@ -628,14 +628,16 @@ dialog:
   level), the noise-generation controls — **seed** (random seed, with a *rand*
   button), **noise scale** (the value-noise cell size) and **height scale**
   (true height scaling of the heightmap data, 0.2–2, default 1) — and the
-  **regenerate** and **new terrain** buttons. *Regenerate* rebuilds the
-  heightmap from the current source (demo noise or the loaded image) and keeps
-  every collection (objects, zones, fields, custom textures, name, camera).
-  *New terrain* is a full reset to defaults: the generation parameters go back
-  to their first-load values (size 128, seed 1337, noise scale 16, height scale
-  1, water 0.5), the terrain is regenerated, all objects, zones, fields and
-  custom textures are cleared, the camera is reset, and the name goes back to
-  *"New Terrain"* (lights, day cycle and render settings are untouched).
+  **new terrain** button. The generation sliders (seed, noise scale, height
+  scale, map size) are **non-live**: moving one only records the value (and
+  updates its label); the terrain is rebuilt when **new terrain** is pressed.
+  The **water** slider stays live — it is a render parameter (the datum
+  plane), not a generation parameter. *New terrain* is a full reset: the
+  heightmap is regenerated from the current source (demo noise or the loaded
+  image) using the recorded slider values, all objects, zones, fields and
+  custom textures are cleared, the camera is reset, the water level goes back
+  to 0.5, and the name goes back to *"New Terrain"* (lights, day cycle and
+  render settings are untouched).
 - **edit** (bottom-right) — the terrain-editing panel: the four lasso tools
   (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
   **undo**.
@@ -1086,28 +1088,30 @@ no unexpected page/console errors.
 
 `generate-e2e.js` verifies the noise-generation controls: that the defaults
 (seed 1337, noise scale 16, height scale 1) reproduce the original terrain
-(the heightmap spans exactly [0, 1]); that the seed is deterministic (the same
-seed twice gives an identical heightmap, a different seed a different one) and
-that the noise scale changes the terrain cell size (deterministically); that
-**height scale** is a *true* scaling of the heightmap data — at 2 the heightmap
-spans [0, 2], every vertex is rescaled by exactly 2 (so edits and textures are
-preserved, unlike a regenerate), and the label shows "2.00"; that the water
-datum stays an absolute level (with water fixed at 0.5, the land fraction at
-height scale 2 exceeds the one at 0.5, and at 0.5 there is no land at all);
-that the sliders and seed input drive the state via their `input`/`change`
-events; that the regenerate button regenerates while preserving the height
-scale; and that the render **height** slider now lives in the render dialog
-(not the terrain one) and still drives the render scale. It also asserts no
-unexpected page/console errors.
+(the heightmap spans exactly [0, 1]); that the generation sliders are
+**non-live** — `setSeed`/`setNoiseScale`/`setHeightScale`/`setResolution`
+record their value without touching the heightmap, and only **new terrain**
+rebuilds it (the same seed + noise scale after a second "new terrain"
+reproduces the identical terrain); that **height scale** is a *true* scaling
+of the heightmap data — at 2 the heightmap spans [0, 2] after "new terrain"
+(label "2.00"), at 0.5 it spans [0, 0.5], so with water 0.5 there is no land
+at all; that the water datum stays an absolute level and its slider stays
+live (moving it does not regenerate the heightmap); that the sliders and seed
+input drive the state via their `input`/`change` events without regenerating;
+that the regenerate button is gone from the DOM while `regenerate()` (the API)
+keeps every collection; and that the render **height** slider lives in the
+render dialog (not the terrain one) and still drives the render scale. It also
+asserts no unexpected page/console errors.
 
 `name-e2e.js` verifies the scene name and the **new terrain** button: that a
 fresh load defaults the name to "New Terrain" (input, state and scene key
 agree); that typing a name persists it into the scene and survives a reload;
-that **new terrain** resets the name, the generation parameters (size 128,
-seed 1337, noise scale 16, height scale 1, water 0.5), clears all objects,
-zones, fields and custom textures, resets the camera, and regenerates the
-heightmap — and that the reset survives a reload; that the lighter **regenerate**
-button rebuilds only the heightmap and keeps every collection.
+that **new terrain** resets the name, clears all objects, zones, fields and
+custom textures, resets the camera, and regenerates the heightmap from the
+current (non-live) generation-slider values — with the water level back to
+0.5 — and that the reset survives a reload; that the regenerate button is
+gone from the DOM while `regenerate()` (the API) rebuilds only the heightmap
+and keeps every collection.
 
 `vegetation-e2e.js` verifies the vegetation object: that the plop dialog
 offers the vegetation tool and a click places a single-tile vegetation with
@@ -1195,7 +1199,7 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `setSeed`, `setNoiseScale`,
-`setHeightScale`, `regenerate`, `heightAt`, `setVertexHeight`, `heightAtF`,
+`setHeightScale`, `regenerate`, `newTerrain`, `heightAt`, `setVertexHeight`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
 `gridPos`, `tileScreenPos`, `tileCorners`, `flattenRect`, `setAmount`, `setWater`,
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
@@ -1205,7 +1209,7 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
-`N`, `amount`, `water`, `genSeed`, `genNoiseScale`, `heightScale`,
+`N`, `pendingN`, `amount`, `water`, `genSeed`, `genNoiseScale`, `heightScale`,
 `gridTransparency`, `waterOpacity`, `setWaterOpacity`,
 `lassoPath`,
 `objSize`, `lights`, `ambient`, `dayCycle`, `dayLengthMs`, `dayPhaseMs`,
