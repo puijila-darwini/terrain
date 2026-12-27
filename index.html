@@ -122,6 +122,8 @@
   #textureDialog select{background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #textureDialog input[type=text]{width:100%;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #textureDialog input[type=color]{width:100%;height:30px;padding:2px;background:transparent;border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
+  #textureDialog .biome-gradient{display:flex;gap:6px}
+  #textureDialog .biome-gradient input[type=color]{width:50%}
   #textureDialog button:disabled{opacity:0.5;cursor:default}
   #zonesDialog{right:14px;left:auto}
   #zonesDialog .row{margin-top:8px}
@@ -459,7 +461,6 @@
     <label>forest <span class="val" id="biomeForestVal">0.33</span></label>
     <input type="range" id="biomeForestSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of forest (tall vegetation) — shares are normalised">
   </div>
-  <div class="note">the land biomes come from a separate noise layer (seed + scale), not from the terrain height — water follows the datum</div>
   <button id="newTerrainBtn" type="button">new terrain</button>
   <button id="exportSceneBtn" type="button">export scene</button>
   <button id="importSceneBtn" type="button">import scene…</button>
@@ -503,6 +504,37 @@
   <div class="row">
     <label>colour</label>
     <input type="color" id="textureColor" value="#9a9a9a">
+  </div>
+  <div class="row">
+    <label>biome gradients <span class="val" title="each biome's surface is a height ramp from low (base) to high (crest)">low → high</span></label>
+  </div>
+  <div class="row">
+    <label>water</label>
+    <div class="biome-gradient">
+      <input type="color" id="bgWaterLow" value="#0a1e37" title="water, low (deep)">
+      <input type="color" id="bgWaterHigh" value="#4191a5" title="water, high (waterline)">
+    </div>
+  </div>
+  <div class="row">
+    <label>grassland</label>
+    <div class="biome-gradient">
+      <input type="color" id="bgGrassLow" value="#285a46" title="grassland, low (base)">
+      <input type="color" id="bgGrassHigh" value="#f2e6a6" title="grassland, high (crest)">
+    </div>
+  </div>
+  <div class="row">
+    <label>scrubland</label>
+    <div class="biome-gradient">
+      <input type="color" id="bgScrubLow" value="#285a46" title="scrubland, low (base)">
+      <input type="color" id="bgScrubHigh" value="#f2e6a6" title="scrubland, high (crest)">
+    </div>
+  </div>
+  <div class="row">
+    <label>forest</label>
+    <div class="biome-gradient">
+      <input type="color" id="bgForestLow" value="#285a46" title="forest, low (base)">
+      <input type="color" id="bgForestHigh" value="#f2e6a6" title="forest, high (crest)">
+    </div>
   </div>
   <div class="tools">
     <button type="button" id="textureAdd" title="add a new flat-colour texture from the name and colour above">add</button>
@@ -670,6 +702,18 @@ let genNoiseScale = 16; // noise cell size for the demo base layer (smaller = fi
 let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
 let biomeScale = 16;        // noise cell size for the biome layer (smaller = finer detail)
 let biomeWeights = { grassland: 1 / 3, scrubland: 1 / 3, forest: 1 / 3 }; // relative land-biome shares (normalised at assignment)
+// The land biomes (the three below), and water, each carry their own height
+// gradient: a linear ramp from `low` (the bottom of the height range) to
+// `high` (the top), interpolated across the B height bands — the same shape as
+// the original fixed gradient. The defaults are the original fixed gradient,
+// so a fresh scene renders byte-identically to before this feature existed.
+const LAND_BIOMES = ['grassland', 'scrubland', 'forest'];
+let biomeGradients = {
+  water:     { low: [10, 30, 55],  high: [65, 145, 165] },  // deep navy -> waterline teal
+  grassland: { low: [40, 90, 70],  high: [242, 230, 166] }, // dark green -> straw
+  scrubland: { low: [40, 90, 70],  high: [242, 230, 166] }, // same as grassland by default
+  forest:    { low: [40, 90, 70],  high: [242, 230, 166] }, // same as grassland by default
+};
 let heightScale = 1;    // true height scaling of the heightmap data (0.2..2); H ∈ [0, heightScale]
 let biomes = null;      // per-tile biome ('water'|'grassland'|'scrubland'|'forest'), index j*N+i; fixed at generation
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
@@ -917,6 +961,27 @@ function waterColor(k){
   const a = 1 - gridTransparency;
   return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
 }
+// Per-biome height-gradient colour at fraction t (0 = low end, 1 = high end),
+// returned as [r, g, b] in 0..1 (the same convention as bandColorNum /
+// waterColorNum). A land biome's t runs (b + 0.5) / B over the height bands;
+// the water gradient's t runs b / waterTop so it stays depth-graded against
+// the waterline.
+function biomeColorNum(biome, t){
+  const g = biomeGradients[biome];
+  if (!g) return null;
+  return [
+    (g.low[0] + (g.high[0] - g.low[0]) * t) / 255,
+    (g.low[1] + (g.high[1] - g.low[1]) * t) / 255,
+    (g.low[2] + (g.high[2] - g.low[2]) * t) / 255,
+  ];
+}
+// Wireframe stroke colour for a land biome's band (gridline transparency
+// driven), mirroring bandColor().
+function biomeColorStr(biome, k){
+  const c = biomeColorNum(biome, (k + 0.5) / B);
+  const a = 1 - gridTransparency;
+  return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
+}
 
 // ---------- lighting ----------
 // Unit vector from the surface toward a light at (azimuth, altitude), in
@@ -1002,16 +1067,23 @@ function render(){
 
   const { iMin, iMax, jMin, jMax } = visibleTileRange();
 
-  const bandsLand = [];
+  // Gridline paths: land edges are split per biome so each biome's wireframe
+  // can carry its own gradient colour; water edges share the single water
+  // gradient.
+  const bandsLand = {};
   const bandsWater = [];
-  for (let k = 0; k < B; k++){ bandsLand.push(new Path2D()); bandsWater.push(new Path2D()); }
+  for (const biome of LAND_BIOMES) bandsLand[biome] = [];
+  for (let k = 0; k < B; k++){
+    for (const biome of LAND_BIOMES) bandsLand[biome].push(new Path2D());
+    bandsWater.push(new Path2D());
+  }
   const boundaryLand = new Path2D();
   const boundaryWater = new Path2D();
 
   const sx = (i, j, h) => ((i - j) * C - camX) * scale + W / 2;
   const sy = (i, j, h) => ((i + j) * (C / 2) - h * hs - camY) * scale + Hh / 2;
 
-  const addEdge = (i0, j0, h0, i1, j1, h1, isBoundary) => {
+  const addEdge = (i0, j0, h0, i1, j1, h1, isBoundary, biome) => {
     const x0 = sx(i0, j0, h0), y0 = sy(i0, j0, h0);
     const x1 = sx(i1, j1, h1), y1 = sy(i1, j1, h1);
     const avg = (h0 + h1) / 2;
@@ -1022,7 +1094,8 @@ function render(){
       return;
     }
     const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
-    const p = wet ? bandsWater[b] : bandsLand[b];
+    const landBiome = biome === 'water' ? 'grassland' : biome;
+    const p = wet ? bandsWater[b] : bandsLand[landBiome][b];
     p.moveTo(x0, y0); p.lineTo(x1, y1);
   };
 
@@ -1039,7 +1112,7 @@ function render(){
   // with an up-facing normal, so every wet quad shares one uniform colour
   const waterTop = Math.max(1, Math.floor((water / heightScale) * B));
   const flatWater = waterOpacity > 0
-    ? shade(waterColorNum(waterTop), 0, 0, 1, lightDirs, null)
+    ? shade(biomeColorNum('water', 1), 0, 0, 1, lightDirs, null)
     : null;
 
   // Clip a quad (array of {i, j, h}) against the flat horizontal water plane
@@ -1147,13 +1220,19 @@ function render(){
       const x01 = sx(i, j + 1, h01), y01 = sy(i, j + 1, h01);
       const avg = (h00 + h10 + h11 + h01) / 4;
       const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
+      // This tile's biome (water-biome tiles fall back to grassland for any
+      // exposed land sliver, so a dry edge of a water tile never hits a
+      // missing gradient).
+      const tileBiome = (biomes && biomes[j * N + i]) || 'grassland';
+      const landBiome = tileBiome === 'water' ? 'grassland' : tileBiome;
       // Up-facing face normal from the height gradients (z component is 1)
       const dhI = h00 - h10, dhJ = h00 - h01;
       const inv = 1 / Math.sqrt(dhI * dhI + dhJ * dhJ + 1);
-      const landColor = shade(bandColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs, pointLights, i + 0.5, j + 0.5, avg);
-      // water colour: depth-graded bathymetry blended toward the flat
-      // surface colour as waterOpacity rises
-      const bathy = shade(waterColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs, pointLights, i + 0.5, j + 0.5, avg);
+      const landColor = shade(biomeColorNum(landBiome, (b + 0.5) / B), dhI * inv, dhJ * inv, inv, lightDirs, pointLights, i + 0.5, j + 0.5, avg);
+      // water colour: depth-graded bathymetry (the water gradient's t runs
+      // b / waterTop so it stays graded against the waterline) blended toward
+      // the flat surface colour as waterOpacity rises
+      const bathy = shade(biomeColorNum('water', b / waterTop), dhI * inv, dhJ * inv, inv, lightDirs, pointLights, i + 0.5, j + 0.5, avg);
       const waterColor = flatWater ? [
         bathy[0] + (flatWater[0] - bathy[0]) * waterOpacity,
         bathy[1] + (flatWater[1] - bathy[1]) * waterOpacity,
@@ -1201,7 +1280,7 @@ function render(){
         if (t){
           const tex = textureCanvas(textureTypeById(t), i, j);
           if (tex)
-            drawTexturePoly(abovePx, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, bandColorNum(b));
+            drawTexturePoly(abovePx, x00, y00, x10, y10, x11, y11, x01, y01, tex, landColor, biomeColorNum(landBiome, (b + 0.5) / B));
         }
       }
       if (below.length >= 3){
@@ -1213,8 +1292,8 @@ function render(){
       }
 
       // Wireframe edges (accumulated for the stroke pass)
-      addEdge(i, j, h00, i + 1, j, h10, false);                 // i-direction edge
-      addEdge(i, j, h00, i, j + 1, h01, false);                 // j-direction edge
+      addEdge(i, j, h00, i + 1, j, h10, false, tileBiome);                 // i-direction edge
+      addEdge(i, j, h00, i, j + 1, h01, false, tileBiome);                 // j-direction edge
       if (j === N - 1) addEdge(i, N, h01, i + 1, N, h11, true); // boundary (bottom)
       if (i === N - 1) addEdge(N, j, h10, N, j + 1, h11, true); // boundary (right)
     }
@@ -1236,7 +1315,7 @@ function render(){
   // submerged tiles too.
   let hBase = 1;
   for (let p = 0; p < H.length; p++) if (H[p] < hBase) hBase = H[p];
-  const drawWallSegment = (i0, j0, h0, i1, j1, h1) => {
+  const drawWallSegment = (i0, j0, h0, i1, j1, h1, biome) => {
     // Where the terrain is underwater, the wall's top edge is lifted up to the
     // water plane so the flat water surface meets the cliff face and the
     // waterline has a face to run along at the edge of the map. Straddling
@@ -1260,7 +1339,8 @@ function render(){
       // over submerged tiles.
       const avg = (h0 + h1) / 2;
       const b = Math.min(B - 1, Math.floor((avg / heightScale) * B));
-      const band = bandColorNum(b);
+      const landBiome = biome === 'water' ? 'grassland' : biome;
+      const band = biomeColorNum(landBiome, (b + 0.5) / B);
       const wallRock = [band[0] * 255, band[1] * 255, band[2] * 255];
       const rockStr = `rgb(${Math.round(wallRock[0])},${Math.round(wallRock[1])},${Math.round(wallRock[2])})`;
       // the wall is a vertical face: project each vertex at its own height
@@ -1295,13 +1375,15 @@ function render(){
       }
     }
   };
-  // i = N edge (right / lower-right): vertices (N, j) -> (N, j + 1)
+  // i = N edge (right / lower-right): vertices (N, j) -> (N, j + 1); the wall
+  // borrows the gradient of the tile it drops from (N-1, j)
   for (let j = 0; j < N; j++){
-    drawWallSegment(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N]);
+    drawWallSegment(N, j, H[j * Wd + N], N, j + 1, H[(j + 1) * Wd + N], (biomes && biomes[j * N + (N - 1)]) || 'grassland');
   }
-  // j = N edge (bottom / lower-left): vertices (i, N) -> (i + 1, N)
+  // j = N edge (bottom / lower-left): vertices (i, N) -> (i + 1, N); the wall
+  // borrows the gradient of the tile it drops from (i, N-1)
   for (let i = 0; i < N; i++){
-    drawWallSegment(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1]);
+    drawWallSegment(i, N, H[N * Wd + i], i + 1, N, H[N * Wd + i + 1], (biomes && biomes[(N - 1) * N + i]) || 'grassland');
   }
 
   // Waterline on the cliff walls: the intersection of the flat water plane with
@@ -1323,10 +1405,12 @@ function render(){
   ctx.stroke(waterline);
 
   if (showGrid){
-    for (let k = 0; k < B; k++){
-      ctx.strokeStyle = bandColor(k);
-      ctx.lineWidth = 1;
-      ctx.stroke(bandsLand[k]);
+    for (const biome of LAND_BIOMES){
+      for (let k = 0; k < B; k++){
+        ctx.strokeStyle = biomeColorStr(biome, k);
+        ctx.lineWidth = 1;
+        ctx.stroke(bandsLand[biome][k]);
+      }
     }
     for (let k = 0; k < B; k++){
       ctx.strokeStyle = waterColor(k);
@@ -2408,6 +2492,29 @@ document.getElementById('textureAdd').addEventListener('click', () => {
 document.getElementById('textureDelete').addEventListener('click', () => {
   deleteCustomTexture(selectedTextureType);
 });
+// Biome gradient colour pickers: each biome's surface is a height ramp from
+// `low` (base) to `high` (crest). The colour is stored as 0..255 ints so the
+// defaults match the original fixed gradients byte-for-byte.
+function bindBiomeGradient(id, biome, which){
+  document.getElementById(id).addEventListener('input', () => {
+    const hex = document.getElementById(id).value;
+    biomeGradients[biome][which] = [
+      parseInt(hex.slice(1, 3), 16),
+      parseInt(hex.slice(3, 5), 16),
+      parseInt(hex.slice(5, 7), 16),
+    ];
+    saveScene();
+    dirty = true;
+  });
+}
+bindBiomeGradient('bgWaterLow', 'water', 'low');
+bindBiomeGradient('bgWaterHigh', 'water', 'high');
+bindBiomeGradient('bgGrassLow', 'grassland', 'low');
+bindBiomeGradient('bgGrassHigh', 'grassland', 'high');
+bindBiomeGradient('bgScrubLow', 'scrubland', 'low');
+bindBiomeGradient('bgScrubHigh', 'scrubland', 'high');
+bindBiomeGradient('bgForestLow', 'forest', 'low');
+bindBiomeGradient('bgForestHigh', 'forest', 'high');
 updateDialogBar();
 function hexToRgb(hex){
   return [
@@ -2418,6 +2525,9 @@ function hexToRgb(hex){
 }
 function toHex(c){
   return '#' + c.map(v => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
+}
+function toHexInt(c){
+  return '#' + c.map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
 }
 function updateLightSelect(){
   const sel = document.getElementById('lightSelect');
@@ -3021,7 +3131,10 @@ function tileLandColour(i, j){
     const d = lightDir(L.azimuth, L.altitude);
     return [d[0], d[1], d[2], L.intensity, L.color[0], L.color[1], L.color[2]];
   });
-  return shade(bandColorNum(b), dhI * inv, dhJ * inv, inv, lightDirs, computePointLights(), i + 0.5, j + 0.5, avg);
+  // same per-biome gradient the render loop uses for this tile's land fill
+  const tileBiome = (biomes && biomes[j * N + i]) || 'grassland';
+  const landBiome = tileBiome === 'water' ? 'grassland' : tileBiome;
+  return shade(biomeColorNum(landBiome, (b + 0.5) / B), dhI * inv, dhJ * inv, inv, lightDirs, computePointLights(), i + 0.5, j + 0.5, avg);
 }
 
 // Human-readable age for a millisecond elapsed time (e.g. "30s", "2m", "1h 5m", "2d").
@@ -4745,6 +4858,7 @@ window.__terrain = {
   get biomeScale(){ return biomeScale; },
   get biomeWeights(){ return { grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest }; },
   get biomes(){ return biomes ? biomes.slice() : null; },
+  get biomeGradients(){ return Object.fromEntries(Object.keys(biomeGradients).map(b => [b, { low: [...biomeGradients[b].low], high: [...biomeGradients[b].high] }])); },
   get heightScale(){ return heightScale; },
   get sceneName(){ return sceneName; },
   get zones(){ return zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()), color: z.color })); },
@@ -4830,6 +4944,7 @@ function buildScene(){
     water,
     gen: { seed: genSeed, noiseScale: genNoiseScale },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
+    biomeGradients: Object.fromEntries(Object.keys(biomeGradients).map(b => [b, { low: [...biomeGradients[b].low], high: [...biomeGradients[b].high] }])),
     lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
     ambient: { level: ambient.level, color: ambient.color.slice() },
     dayCycle,
@@ -4906,6 +5021,17 @@ function applyScene(scene){
   biomeWeights.grassland = scene.biome ? scene.biome.grassland : biomeWeights.grassland;
   biomeWeights.scrubland = scene.biome ? scene.biome.scrubland : biomeWeights.scrubland;
   biomeWeights.forest = scene.biome ? scene.biome.forest : biomeWeights.forest;
+  // biome gradients are persisted; older saves predate them, so each biome
+  // falls back to the default ramp if the entry is missing or malformed
+  if (scene.biomeGradients){
+    for (const biome of Object.keys(biomeGradients)){
+      const g = scene.biomeGradients[biome];
+      if (g && Array.isArray(g.low) && Array.isArray(g.high) && g.low.length === 3 && g.high.length === 3){
+        biomeGradients[biome].low = [g.low[0], g.low[1], g.low[2]];
+        biomeGradients[biome].high = [g.high[0], g.high[1], g.high[2]];
+      }
+    }
+  }
   lights = (scene.lights || []).map(L => ({
     azimuth: clamp(L.azimuth, 0, 360),
     altitude: clamp(L.altitude, -90, 90),
@@ -5022,6 +5148,11 @@ function syncSliders(){
   $('gridCheck').checked = showGrid; $('gridVal').textContent = showGrid ? 'on' : 'off';
   $('subgridCheck').checked = showSubgrid; $('subgridVal').textContent = showSubgrid ? 'on' : 'off';
   $('zonesCheck').checked = showZones; $('zonesVal').textContent = showZones ? 'on' : 'off';
+  // texture dialog (biome gradient colours)
+  $('bgWaterLow').value = toHexInt(biomeGradients.water.low); $('bgWaterHigh').value = toHexInt(biomeGradients.water.high);
+  $('bgGrassLow').value = toHexInt(biomeGradients.grassland.low); $('bgGrassHigh').value = toHexInt(biomeGradients.grassland.high);
+  $('bgScrubLow').value = toHexInt(biomeGradients.scrubland.low); $('bgScrubHigh').value = toHexInt(biomeGradients.scrubland.high);
+  $('bgForestLow').value = toHexInt(biomeGradients.forest.low); $('bgForestHigh').value = toHexInt(biomeGradients.forest.high);
   // time dialog
   $('timeSpeed').value = timeSpeed; $('timeSpeedVal').textContent = timeSpeed.toFixed(2) + '×';
   $('dayLength').value = dayLengthMs / 1000; $('dayLengthVal').textContent = (dayLengthMs / 1000) + ' s';
@@ -5037,7 +5168,7 @@ function syncSliders(){
 // When a dialog is opened, sync its controls so they reflect the current
 // state (not stale HTML defaults after a reload).
 function syncDialog(id){
-  if (id === 'lightDialog' || id === 'terrainDialog' || id === 'renderDialog') syncSliders();
+  if (id === 'lightDialog' || id === 'terrainDialog' || id === 'renderDialog' || id === 'textureDialog') syncSliders();
 }
 
 // ---------- init ----------
