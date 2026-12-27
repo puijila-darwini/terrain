@@ -239,6 +239,43 @@ stroke itself follows the terrain on both near edges (each segment is stroked
 between its two corner heights, so the edge line is jagged with the terrain
 rather than flat).
 
+## Biomes
+
+Each tile is assigned a biome at map generation — after the water level is set,
+before anything is rendered: **water**, **grassland**, **scrubland**, **forest**.
+Land biome is a band of the tile's average height above the datum:
+
+```
+t = clamp((tileAvgH − water) / (maxH − water), 0, 1)
+t < 1/3 → grassland,  t < 2/3 → scrubland,  else → forest
+tileAvgH < water → water
+```
+
+The `biomes` array (N×N, index `j*N + i`) is fixed at generation and persisted
+in the scene: moving the water slider re-renders the water surface but does not
+reassign biomes (the water slider is a render parameter; biomes are fixed at
+generation). The tile dialog shows the biome of the selected tile.
+
+Each biome's character is auto-placed vegetation (no editing UI yet):
+
+- **grassland** — bare: no vegetation plops.
+- **scrubland** — small vegetation, scattered at p = 0.15 per tile,
+  `vegetationDims(2)`.
+- **forest** — tall vegetation, scattered at p = 0.30 per tile,
+  `vegetationDims(7)`.
+
+The scatter is seeded (`mulberry32(genSeed * 1000003 + 7)`), so it is
+deterministic per map seed, and tiles already holding an object are skipped
+(existing objects are never clobbered). The placed vegetation are real
+`vegetation` objects in the `objects` array — selectable, movable, erasable,
+and persisted like any other object.
+
+Auto-placement happens in `newTerrain()` (after `clearObjects()`) and on the
+fresh path of `loadScene()` (after `loadObjects()`); `importScene()` →
+`applyScene()` does not re-place vegetation, so imported scenes keep exactly
+the objects they carry. A scene saved before biomes existed is assigned biomes
+on load (fallback `assignBiomes()`), but its vegetation is not re-placed.
+
 ## Textures
 
 Per-tile bitmap textures: pick a texture type, lasso a region, and apply it to

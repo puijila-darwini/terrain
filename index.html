@@ -319,6 +319,7 @@
   <div class="row"><label>position <span class="val" id="tilePosVal"></span></label></div>
   <div class="row"><label>height <span class="val" id="tileHeightVal"></span></label></div>
   <div class="row"><label>water <span class="val" id="tileWaterVal"></span></label></div>
+  <div class="row"><label>biome <span class="val" id="tileBiomeVal"></span></label></div>
   <div class="row"><label>objects <span class="val" id="tileObjectsVal"></span></label></div>
   <div class="row"><label>incoming <span class="val" id="tileIncomingVal"></span></label></div>
 </div>
@@ -642,6 +643,7 @@ let water = 0.5;        // datum level in heightmap units (0..1); below = wet �
 let genSeed = 1337;     // random seed for the demo noise field
 let genNoiseScale = 16; // noise cell size for the demo base layer (smaller = finer detail)
 let heightScale = 1;    // true height scaling of the heightmap data (0.2..2); H ∈ [0, heightScale]
+let biomes = null;      // per-tile biome ('water'|'grassland'|'scrubland'|'forest'), index j*N+i; fixed at generation
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
 let textures = null;    // per-tile texture type id (string) or null, index j * N + i
 let selectedTextureType = null; // the texture type selected for painting
@@ -1879,6 +1881,7 @@ function resample(){
   textures = new Array(N * N).fill(null);
   normalize();
   applyHeightScale(heightScale);
+  assignBiomes();
   dirty = true;
   updateStatus();
 }
@@ -1901,6 +1904,7 @@ function makeDemo(){
   textures = new Array(N * N).fill(null);
   normalize();
   applyHeightScale(heightScale);
+  assignBiomes();
   dirty = true;
   updateStatus();
 }
@@ -1913,6 +1917,30 @@ function applyHeightScale(factor){
   if (!H) return;
   for (let p = 0; p < H.length; p++) H[p] *= factor;
   dirty = true;
+}
+
+// Assign a biome to every tile from the terrain height and the water datum.
+// Called right after the heightmap is scaled (see makeDemo / resample), so the
+// biome is fixed at generation and stays consistent with the auto-placed
+// vegetation. A submerged tile is water; the rest are split into land elevation
+// bands relative to the water level — grassland (lowest), scrubland (middle),
+// forest (highest). biomes is an N×N array, index j*N+i.
+function assignBiomes(){
+  if (!H) return;
+  let maxH = -Infinity;
+  for (let p = 0; p < H.length; p++) if (H[p] > maxH) maxH = H[p];
+  const range = maxH - water;
+  biomes = new Array(N * N);
+  for (let j = 0; j < N; j++){
+    for (let i = 0; i < N; i++){
+      const avg = tileAvg(i, j);
+      if (avg < water){ biomes[j * N + i] = 'water'; continue; }
+      const t = range > 1e-6 ? clamp((avg - water) / range, 0, 1) : 1;
+      if (t < 1 / 3) biomes[j * N + i] = 'grassland';
+      else if (t < 2 / 3) biomes[j * N + i] = 'scrubland';
+      else biomes[j * N + i] = 'forest';
+    }
+  }
 }
 
 function loadImage(file){
@@ -2676,8 +2704,9 @@ function newTerrain(){
   // regenerate the heightmap from its source (demo noise, or the loaded image)
   // and reset the per-tile texture array
   regenerate();
-  // clear every user collection
+  // clear every user collection, then seed the land with its biome vegetation
   clearObjects();
+  placeBiomeVegetation();
   loadZones([], null);
   updateZonesDialog();
   loadFields([], null);
@@ -3556,6 +3585,7 @@ function updateTileDialog(){
   setVal('tilePosVal', `(${i}, ${j})`);
   setVal('tileHeightVal', havg.toFixed(2));
   setVal('tileWaterVal', isWaterTile(i, j) ? 'wet' : 'land');
+  setVal('tileBiomeVal', (biomes && biomes[j * N + i]) || '—');
   const on = objectsOnTile(i, j);
   setVal('tileObjectsVal', on.length
     ? on.map(o => o.type + (o.size > 1 ? ` (${o.size}×${o.size})` : '')).join(', ')
@@ -3822,6 +3852,40 @@ function ensureFieldSourceDefaults(o){
   if (typeof o.fieldSource.strength !== 'number') o.fieldSource.strength = 1;
   if (typeof o.fieldSource.range !== 'number') o.fieldSource.range = 4;
   if (!['constant', 'linear', 'inverse', 'inverse-square'].includes(o.fieldSource.falloff)) o.fieldSource.falloff = 'inverse';
+}
+
+// Auto-place vegetation for the land biomes (fixed at generation). Grassland
+// gets none; scrubland gets small shrubs; forest gets tall trees. It is a
+// seeded scatter (not every tile), deterministic for a given seed + N, and
+// skips tiles that already carry an object so it never doubles up on a
+// manually placed object or a migrated save.
+function placeBiomeVegetation(){
+  if (!biomes || !H) return;
+  const rand = mulberry32(genSeed * 1000003 + 7);
+  const small = vegetationDims(2); // scrubland: small shrubs
+  const tall = vegetationDims(7);  // forest: tall trees
+  for (let j = 0; j < N; j++){
+    for (let i = 0; i < N; i++){
+      const biome = biomes[j * N + i];
+      if (biome === 'water' || biome === 'grassland') continue;
+      const p = biome === 'forest' ? 0.3 : 0.15;
+      if (rand() > p) continue;
+      if (findObjectAt(i, j) >= 0) continue; // leave manual/migrated objects alone
+      const d = biome === 'scrubland' ? small : tall;
+      const o = {
+        i, j, type: 'vegetation', size: 1, si: 1, sj: 1,
+        vsize: d.vsize, height: d.height,
+        foliageWidthRatio: 1, foliageHeightRatio: 1,
+        blocks: true,
+        placedAt: Date.now(),
+      };
+      ensureLightDefaults(o);
+      ensureFieldSourceDefaults(o);
+      objects.push(o);
+    }
+  }
+  dirty = true;
+  updateStatus();
 }
 
 // is tile (i, j) submerged at the current water datum? (average of the four
@@ -4709,6 +4773,7 @@ function buildScene(){
     waterOpacity,
     showGrid, showSubgrid, showZones, gridTransparency,
     textures,
+    biomes,
     // walker `next` is transient (recomputed on load)
     objects: objects.map(o => { const c = { ...o }; delete c.next; return c; }),
     fields,
@@ -4758,6 +4823,10 @@ function applyScene(scene){
   H = new Float32Array(scene.H);
   heightScale = scene.heightScale;
   water = scene.water;
+  // biomes are fixed at generation and persisted; older saves predate them,
+  // so derive them from the loaded terrain + water level in that case
+  biomes = (Array.isArray(scene.biomes) && scene.biomes.length === N * N) ? scene.biomes : null;
+  if (!biomes) assignBiomes();
   genSeed = scene.gen ? scene.gen.seed : genSeed;
   genNoiseScale = scene.gen ? scene.gen.noiseScale : genNoiseScale;
   lights = (scene.lights || []).map(L => ({
@@ -4803,6 +4872,8 @@ function loadScene(){
   loadCustomTextures();
   loadTextures();
   loadObjects();
+  // a fresh (no saved scene) terrain is seeded with its biome vegetation
+  placeBiomeVegetation();
   loadFields();
   loadZones();
   // migration (or fresh): persist the unified scene, then drop the legacy
