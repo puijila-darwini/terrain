@@ -434,7 +434,7 @@ dialog:
 - **foliage/trunk (height)** (0.25–8, default 1) — the foliage height divided
   by the trunk height. Above 1 the foliage is taller than the trunk (a tree);
   1 makes them equal; below 1 the trunk is taller than the foliage;
-- **foliage/trunk (width)** (0.5–3, default 1) — the foliage base width
+- **foliage/trunk (width)** (0.25–8, default 1) — the foliage base width
   divided by the trunk base width. Above 1 the trunk is a thinner pillar than
   the foliage (a tree); 1 makes the trunk and foliage the same width (the
   original single-box look); below 1 the trunk is wider than the foliage;
@@ -807,7 +807,7 @@ node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 21/21 assertions; exit 0 on pass
-node vegetation-e2e.js  # 45/45 assertions; exit 0 on pass
+node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1118,7 +1118,8 @@ linearly (size 4 = the midpoint, size 8 = big tree with base size 1, height
 pixels, `#4CAF50`); that the object dialog shows the vegetation properties and
 the light block (it is plop-able) and each control writes back (base size,
 height, height ratio, width ratio) with the base size clamped to [1/3, 1],
-the height ratio clamped to [0.25, 8] and the width ratio clamped to [0.5, 3];
+the height ratio clamped to [0.25, 8] and the width ratio clamped to
+[0.25, 8]; the numeric display of each slider follows it;
 that unchecking **blocks walkers** clears the flag; that a toward walker aimed
 at the vegetation's tile never enters it while it blocks and reaches it once
 it is unblocked; that all properties survive a reload; and that re-typing a
