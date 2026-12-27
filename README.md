@@ -243,18 +243,37 @@ rather than flat).
 
 Each tile is assigned a biome at map generation — after the water level is set,
 before anything is rendered: **water**, **grassland**, **scrubland**, **forest**.
-Land biome is a band of the tile's average height above the datum:
+Water follows the datum: a tile whose average height is below the water level
+is water. The land biomes come from a **separate noise layer** — a value-noise
+field with its own seed and cell size, independent of the terrain height — so
+biome layout does not correlate with elevation. For each land tile, the noise
+is averaged over the tile's four corners, and the value is split by the relative
+shares of the three land biomes:
 
 ```
-t = clamp((tileAvgH − water) / (maxH − water), 0, 1)
-t < 1/3 → grassland,  t < 2/3 → scrubland,  else → forest
-tileAvgH < water → water
+n = noise at the tile (averaged over its four corners), in [0, 1]
+g = grassland share,  s = (grassland + scrubland) share   (shares normalised)
+n < g → grassland,  n < s → scrubland,  else → forest
 ```
+
+The biome layer's own parameters live in the terrain dialog (all non-live —
+they take effect when **new terrain** is pressed, like the other generation
+knobs):
+
+- **biome seed** — random seed for the biome noise field (with a `rand` button).
+- **biome scale** — noise cell size for the biome layer (smaller = finer
+  detail), same 2–48 range as the terrain noise scale.
+- **grassland / scrubland / forest** — relative shares of the three land
+  biomes (0–1 each); only their ratio matters since they are normalised on
+  assignment (all-zero falls back to equal shares).
 
 The `biomes` array (N×N, index `j*N + i`) is fixed at generation and persisted
-in the scene: moving the water slider re-renders the water surface but does not
-reassign biomes (the water slider is a render parameter; biomes are fixed at
-generation). The tile dialog shows the biome of the selected tile.
+in the scene, along with the biome seed, scale and shares: moving the water
+slider re-renders the water surface but does not reassign biomes (the water
+slider is a render parameter; biomes are fixed at generation). The tile dialog
+shows the biome of the selected tile. A scene saved before biomes existed is
+assigned biomes on load (fallback `assignBiomes()`), and pre-biome saves keep
+the current biome-layer defaults.
 
 Each biome's character is auto-placed vegetation (no editing UI yet):
 

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230B1F1A'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%23F2E6A6'/%3E%3C/svg%3E">
 <title>Terrain — luminosity to isometric wireframe</title>
 <style>
   :root{
@@ -435,6 +436,30 @@
     <label>water <span class="val" id="waterVal">0.50</span></label>
     <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
   </div>
+  <div class="row">
+    <label>biome seed <span class="val" id="biomeSeedVal">987654</span></label>
+    <div class="seedrow">
+      <input type="number" id="biomeSeedInput" min="0" max="999999" value="987654">
+      <button id="biomeSeedRandBtn" type="button" title="random seed">rand</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>biome scale <span class="val" id="biomeScaleVal">16</span></label>
+    <input type="range" id="biomeScaleSlider" min="2" max="48" step="2" value="16" title="biome noise cell size (smaller = finer detail)">
+  </div>
+  <div class="row">
+    <label>grassland <span class="val" id="biomeGrassVal">0.33</span></label>
+    <input type="range" id="biomeGrassSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of grassland (bare) — shares are normalised">
+  </div>
+  <div class="row">
+    <label>scrubland <span class="val" id="biomeScrubVal">0.33</span></label>
+    <input type="range" id="biomeScrubSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of scrubland (small vegetation) — shares are normalised">
+  </div>
+  <div class="row">
+    <label>forest <span class="val" id="biomeForestVal">0.33</span></label>
+    <input type="range" id="biomeForestSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of forest (tall vegetation) — shares are normalised">
+  </div>
+  <div class="note">the land biomes come from a separate noise layer (seed + scale), not from the terrain height — water follows the datum</div>
   <button id="newTerrainBtn" type="button">new terrain</button>
   <button id="exportSceneBtn" type="button">export scene</button>
   <button id="importSceneBtn" type="button">import scene…</button>
@@ -642,6 +667,9 @@ let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
 let genSeed = 1337;     // random seed for the demo noise field
 let genNoiseScale = 16; // noise cell size for the demo base layer (smaller = finer detail)
+let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
+let biomeScale = 16;        // noise cell size for the biome layer (smaller = finer detail)
+let biomeWeights = { grassland: 1 / 3, scrubland: 1 / 3, forest: 1 / 3 }; // relative land-biome shares (normalised at assignment)
 let heightScale = 1;    // true height scaling of the heightmap data (0.2..2); H ∈ [0, heightScale]
 let biomes = null;      // per-tile biome ('water'|'grassland'|'scrubland'|'forest'), index j*N+i; fixed at generation
 let gridTransparency = 0; // wireframe edge transparency (0 = opaque, 1 = invisible)
@@ -1919,25 +1947,32 @@ function applyHeightScale(factor){
   dirty = true;
 }
 
-// Assign a biome to every tile from the terrain height and the water datum.
-// Called right after the heightmap is scaled (see makeDemo / resample), so the
-// biome is fixed at generation and stays consistent with the auto-placed
-// vegetation. A submerged tile is water; the rest are split into land elevation
-// bands relative to the water level — grassland (lowest), scrubland (middle),
-// forest (highest). biomes is an N×N array, index j*N+i.
+// Assign a biome to every tile from the water datum and a dedicated biome
+// noise layer — independent of the terrain height. Called right after the
+// heightmap is scaled (see makeDemo / resample), so the biome is fixed at
+// generation and stays consistent with the auto-placed vegetation. A submerged
+// tile is water; the land biomes come from the noise layer (the noise averaged
+// over each tile's four corners), split by the relative weights of the three
+// land biomes — grassland (lowest share), scrubland (middle), forest (highest).
+// biomes is an N×N array, index j*N+i.
 function assignBiomes(){
   if (!H) return;
-  let maxH = -Infinity;
-  for (let p = 0; p < H.length; p++) if (H[p] > maxH) maxH = H[p];
-  const range = maxH - water;
+  const Wd = N + 1;
+  const n = valueNoise(Wd, Wd, biomeSeed, biomeScale);
+  const w = biomeWeights;
+  const ws = w.grassland + w.scrubland + w.forest;
+  // the shares are normalised, so only their ratio matters (all-zero falls back
+  // to equal shares)
+  const g = ws > 0 ? w.grassland / ws : 1 / 3;
+  const s = ws > 0 ? (w.grassland + w.scrubland) / ws : 2 / 3;
   biomes = new Array(N * N);
   for (let j = 0; j < N; j++){
     for (let i = 0; i < N; i++){
       const avg = tileAvg(i, j);
       if (avg < water){ biomes[j * N + i] = 'water'; continue; }
-      const t = range > 1e-6 ? clamp((avg - water) / range, 0, 1) : 1;
-      if (t < 1 / 3) biomes[j * N + i] = 'grassland';
-      else if (t < 2 / 3) biomes[j * N + i] = 'scrubland';
+      const nv = (n[j * Wd + i] + n[j * Wd + i + 1] + n[(j + 1) * Wd + i + 1] + n[(j + 1) * Wd + i]) / 4;
+      if (nv < g) biomes[j * N + i] = 'grassland';
+      else if (nv < s) biomes[j * N + i] = 'scrubland';
       else biomes[j * N + i] = 'forest';
     }
   }
@@ -2283,6 +2318,12 @@ document.getElementById('heightSlider').addEventListener('input', e => setHeight
 document.getElementById('seedInput').addEventListener('change', e => setSeed(+e.target.value));
 document.getElementById('seedRandBtn').addEventListener('click', () => setSeed(Math.floor(Math.random() * 1000000)));
 document.getElementById('noiseScaleSlider').addEventListener('input', e => setNoiseScale(+e.target.value));
+document.getElementById('biomeSeedInput').addEventListener('change', e => setBiomeSeed(+e.target.value));
+document.getElementById('biomeSeedRandBtn').addEventListener('click', () => setBiomeSeed(Math.floor(Math.random() * 1000000)));
+document.getElementById('biomeScaleSlider').addEventListener('input', e => setBiomeScale(+e.target.value));
+document.getElementById('biomeGrassSlider').addEventListener('input', e => setBiomeWeight('grassland', +e.target.value));
+document.getElementById('biomeScrubSlider').addEventListener('input', e => setBiomeWeight('scrubland', +e.target.value));
+document.getElementById('biomeForestSlider').addEventListener('input', e => setBiomeWeight('forest', +e.target.value));
 document.getElementById('heightScaleSlider').addEventListener('input', e => setHeightScale(+e.target.value));
 document.getElementById('newTerrainBtn').addEventListener('click', newTerrain);
 document.getElementById('nameInput').addEventListener('input', e => setName(e.target.value));
@@ -2665,6 +2706,27 @@ function setNoiseScale(s){
   // non-live: record the noise scale; the terrain is rebuilt when "new terrain" is pressed
   genNoiseScale = clamp(s, 2, 48);
   document.getElementById('noiseScaleVal').textContent = genNoiseScale;
+}
+
+function setBiomeSeed(seed){
+  // non-live: record the biome seed; the biomes are re-assigned when "new terrain" is pressed
+  biomeSeed = Math.round(clamp(seed, 0, 999999));
+  document.getElementById('biomeSeedVal').textContent = biomeSeed;
+  document.getElementById('biomeSeedInput').value = biomeSeed;
+}
+
+function setBiomeScale(s){
+  // non-live: record the biome noise scale; the biomes are re-assigned when "new terrain" is pressed
+  biomeScale = clamp(s, 2, 48);
+  document.getElementById('biomeScaleVal').textContent = biomeScale;
+}
+
+function setBiomeWeight(biome, v){
+  // non-live: record a land-biome weight; the biomes are re-assigned when
+  // "new terrain" is pressed (the shares are normalised on assignment)
+  biomeWeights[biome] = clamp(v, 0, 1);
+  const valId = biome === 'grassland' ? 'biomeGrassVal' : biome === 'scrubland' ? 'biomeScrubVal' : 'biomeForestVal';
+  document.getElementById(valId).textContent = biomeWeights[biome].toFixed(2);
 }
 
 function setHeightScale(s){
@@ -4586,6 +4648,9 @@ window.__terrain = {
   setHeight,
   setSeed,
   setNoiseScale,
+  setBiomeSeed,
+  setBiomeScale,
+  setBiomeWeight,
   setHeightScale,
   regenerate,
   heightAt,
@@ -4676,6 +4741,10 @@ window.__terrain = {
   get water(){ return water; },
   get genSeed(){ return genSeed; },
   get genNoiseScale(){ return genNoiseScale; },
+  get biomeSeed(){ return biomeSeed; },
+  get biomeScale(){ return biomeScale; },
+  get biomeWeights(){ return { grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest }; },
+  get biomes(){ return biomes ? biomes.slice() : null; },
   get heightScale(){ return heightScale; },
   get sceneName(){ return sceneName; },
   get zones(){ return zones.map(z => ({ id: z.id, name: z.name, tiles: z.tiles.map(t => t.slice()), color: z.color })); },
@@ -4760,6 +4829,7 @@ function buildScene(){
     heightScale,
     water,
     gen: { seed: genSeed, noiseScale: genNoiseScale },
+    biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
     ambient: { level: ambient.level, color: ambient.color.slice() },
     dayCycle,
@@ -4829,6 +4899,13 @@ function applyScene(scene){
   if (!biomes) assignBiomes();
   genSeed = scene.gen ? scene.gen.seed : genSeed;
   genNoiseScale = scene.gen ? scene.gen.noiseScale : genNoiseScale;
+  // the biome noise-layer parameters are persisted; older saves predate them,
+  // in which case the current defaults (and slider values) are kept
+  biomeSeed = scene.biome ? scene.biome.seed : biomeSeed;
+  biomeScale = scene.biome ? scene.biome.scale : biomeScale;
+  biomeWeights.grassland = scene.biome ? scene.biome.grassland : biomeWeights.grassland;
+  biomeWeights.scrubland = scene.biome ? scene.biome.scrubland : biomeWeights.scrubland;
+  biomeWeights.forest = scene.biome ? scene.biome.forest : biomeWeights.forest;
   lights = (scene.lights || []).map(L => ({
     azimuth: clamp(L.azimuth, 0, 360),
     altitude: clamp(L.altitude, -90, 90),
@@ -4931,6 +5008,11 @@ function syncSliders(){
   $('resSlider').value = pendingN; $('resVal').textContent = pendingN;
   $('seedInput').value = genSeed; $('seedVal').textContent = genSeed;
   $('noiseScaleSlider').value = genNoiseScale; $('noiseScaleVal').textContent = genNoiseScale;
+  $('biomeSeedInput').value = biomeSeed; $('biomeSeedVal').textContent = biomeSeed;
+  $('biomeScaleSlider').value = biomeScale; $('biomeScaleVal').textContent = biomeScale;
+  $('biomeGrassSlider').value = biomeWeights.grassland; $('biomeGrassVal').textContent = biomeWeights.grassland.toFixed(2);
+  $('biomeScrubSlider').value = biomeWeights.scrubland; $('biomeScrubVal').textContent = biomeWeights.scrubland.toFixed(2);
+  $('biomeForestSlider').value = biomeWeights.forest; $('biomeForestVal').textContent = biomeWeights.forest.toFixed(2);
   $('heightScaleSlider').value = heightScale; $('heightScaleVal').textContent = heightScale.toFixed(2);
   $('waterSlider').value = water; $('waterVal').textContent = water.toFixed(2);
   // render dialog
