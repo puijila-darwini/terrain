@@ -267,6 +267,17 @@ skips zero-area (degenerate) polygons — a shoelace-area check (`|area| <
 `above` polygon, and stroking it in rock colour at line width 2 would leak a
 faint line onto the flat water surface.
 
+When the water is one uniform colour (opacity 1 and no field tint) the
+submerged polygons of all tiles are accumulated and filled as **one path**
+after the land loop — the union of every submerged tile. A single fill has no
+internal edges, so the anti-aliased seams between adjacent per-tile water
+fills can no longer show the page background as a faint dark-green grid
+between the tiles on a flat surface (visible once zoomed in, 2026-12-28). The
+path's outer edge is the waterline and stays un-stroked, so the waterline
+keeps its geometric chord exactly as with the per-tile fills. Non-uniform
+water (opacity < 1 or a selected field) keeps the per-tile fills, since its
+colour varies tile by tile.
+
 The cliff walls are clipped against the same plane: above the waterline they
 render as rock in the terrain's band colour, unshaded — the wall borrows the
 underlying tile's band colour directly (no normal-based lighting, so the

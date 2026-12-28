@@ -1244,6 +1244,18 @@ function render(){
     ? shade(biomeColorNum('water', 1), 0, 0, 1, lightDirs, null)
     : null;
 
+  // When the water is a single uniform colour (waterOpacity = 1 and no field
+  // tint), every submerged tile shares the same water colour, so the whole
+  // water surface can be drawn as one path. A single fill has no internal
+  // edges, so the anti-aliased seams between adjacent tiles never show the
+  // page background — the dark "grid" that otherwise appears across a flat
+  // water surface when the gridlines are off. The outer edge of that path is
+  // the waterline, left un-stroked so it stays on the geometric chord.
+  const waterUniform = waterOpacity === 1 && !fieldData;
+  const flatWaterStr = flatWater
+    ? `rgb(${Math.round(flatWater[0])},${Math.round(flatWater[1])},${Math.round(flatWater[2])})`
+    : '';
+
   // Clip a quad (array of {i, j, h}) against the flat horizontal water plane
   // at height `water`, returning the above (land) and below (water) polygons
   // as arrays of {i, j, h}. The water is a plane, not a surface that follows
@@ -1333,6 +1345,10 @@ function render(){
   // camera's frame) and read each tile's heights from the world through
   // tileWorldAt, so the rotation never touches the height term.
   const sMin = iMin + jMin, sMax = iMax + jMax;
+  // Submerged tiles' water polygons, accumulated so that when the water is a
+  // single uniform colour (waterUniform) the whole surface is filled as one
+  // path after the loop — no seams between adjacent tiles.
+  const waterPolys = [];
   for (let s = sMin; s <= sMax; s++){
     // display tile (di, dj) with dj = s − di is valid for di ∈ [iMin, iMax) and
     // dj ∈ [jMin, jMax): di ≥ s − (jMax − 1) and di ≤ s − jMin
@@ -1424,7 +1440,14 @@ function render(){
         // this is what makes the waterline run straight along the far edges
         // too, not just the near ones with their lifted walls
         const belowPx = below.map(v => ({ x: sx(v.i, v.j, water), y: sy(v.i, v.j, water) }));
-        fillPoly(belowPx, waterStr, false);
+        if (waterUniform){
+          // Accumulate the flat water surface as one path and fill it after
+          // the loop: a single fill has no internal edges, so the seams
+          // between adjacent submerged tiles never show the page background.
+          waterPolys.push(belowPx);
+        } else {
+          fillPoly(belowPx, waterStr, false);
+        }
       }
 
       // Wireframe edges (accumulated for the stroke pass)
@@ -1437,6 +1460,24 @@ function render(){
       if (nearEdgeSet.has('i=' + N) && i === N - 1) addEdge(N, j, h10, N, j + 1, h11, true); // boundary (right)
       if (nearEdgeSet.has('i=0') && i === 0) addEdge(0, j, h00, 0, j + 1, h01, true); // boundary (left)
     }
+  }
+
+  // Fill the flat water surface. When the water is a single uniform colour it
+  // was accumulated as waterPolys (above) and is drawn here as one path — the
+  // union of all submerged tiles. Filling the union in a single pass removes
+  // the internal edges between adjacent tiles, so no background shows through
+  // the seams (the dark grid on a flat water surface). The path's outer edge
+  // is the waterline; it is un-stroked, so the waterline stays on its
+  // geometric chord exactly as with the per-tile fills.
+  if (waterUniform && waterPolys.length){
+    ctx.beginPath();
+    for (const poly of waterPolys){
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let k = 1; k < poly.length; k++) ctx.lineTo(poly[k].x, poly[k].y);
+      ctx.closePath();
+    }
+    ctx.fillStyle = flatWaterStr;
+    ctx.fill();
   }
 
   // Side walls (cliffs) on the two near edges of the block (i = N and j = N),
