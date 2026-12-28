@@ -1057,10 +1057,13 @@ function shade(base, nx, ny, nz, lightDirs, pointLights, px, py, pz){
 // the render loop and the field overlays.
 function visibleTileRange(){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
-  // viewport in world coords (the -heightScale*hs on wy0 lets lifted cells at
-  // the top edge stay in view)
+  // viewport in world coords. The ±heightScale*hs margins account for the
+  // terrain lift (a tile's top edge sits up to heightScale*hs above its base):
+  // at the bottom edge a lifted tile's top can still sit on screen, so wy1 is
+  // extended by +heightScale*hs; at the top edge a lifted tile only moves
+  // further off-screen, so wy0 is extended by -heightScale*hs for safety.
   const wx0 = (-W / 2) / scale + camX, wx1 = (W / 2) / scale + camX;
-  const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY;
+  const wy0 = (-Hh / 2) / scale + camY - heightScale * hs, wy1 = (Hh / 2) / scale + camY + heightScale * hs;
   // a = i + j, b = i - j
   const a0 = (2 * wy0) / C, a1 = (2 * wy1) / C;
   const b0 = wx0 / C, b1 = wx1 / C;
