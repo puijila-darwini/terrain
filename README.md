@@ -49,39 +49,40 @@ so the page is never empty.
 ## Map rotation
 
 The map can be rotated so that any of the four cardinals (N, E, S, W) sits at
-the top-right edge, with **north (N) as the default**. Rotation is a
-screen-space rotation of the projection only — every piece of data (the
-heightmap, biomes, textures, objects, zones, walkers) stays in the fixed
+the top-right edge, with **north (N) as the default**. Rotation is a rotation
+of the *world* before the fixed isometric projection — every piece of data
+(the heightmap, biomes, textures, objects, zones, walkers) stays in the fixed
 storage frame, and the camera pan and WASD walker directions keep operating in
 that frame. Rotating never mutates the terrain or any stored position; it only
-changes how the fixed data is drawn.
+changes how the fixed data is drawn. Because the height offset is applied to
+the (un-rotated) vertical axis after the turn, the diamond keeps its shape and
+cliffs and slopes stay vertical in every orientation — it reads as a camera
+turn, not a screen-space stretch.
 
 The base 2:1 isometric projection maps grid coordinates (i, j) at height h to
-screen space. With the camera at (camX, camY), scale `scale` and cell size C,
-define the un-rotated (screen-space) coordinates
+screen space. The rotation first re-expresses the world tile (i, j) as a
+display tile (di, dj) — a rigid 90° turn of the grid that permutes and flips
+the axes:
 
-```
-rx = (i - j) * C - camX
-ry = (i + j) * (C / 2) - camY
-```
-
-Rotation 0 (north) projects these directly, with the height offset applied to
-the screen-y axis. Rotations 1–3 apply a rigid 90° rotation to (rx, ry)
-before scaling, and apply the height offset **after** the rotation (to the
-screen-y axis), so the terrain never leans — cliffs and slopes stay vertical in
-every orientation:
-
-| rotation | top-right edge | (rx2, ry2) |
+| rotation | top-right edge | (di, dj) |
 |---|---|---|
-| 0 (N) | N (j = 0) | (rx, ry) |
-| 1 (E) | E (i = N) | (ry, −rx) |
-| 2 (S) | S (j = N) | (−rx, −ry) |
-| 3 (W) | W (i = 0) | (−ry, rx) |
+| 0 (N) | N (j = 0) | (i, j) |
+| 1 (E) | E (i = N) | (j, N − i) |
+| 2 (S) | S (j = N) | (N − i, N − j) |
+| 3 (W) | W (i = 0) | (N − j, i) |
+
+The fixed projection is then applied to the display coordinates, with the
+height offset on the vertical axis only (camera at (camX, camY), cell size C):
+
+```
+sx = (di − dj) * C − camX
+sy = (di + dj) * (C / 2) − h * hs − camY
+```
 
 What follows the map on screen: every quad, cliff wall, object (cube, marker,
 walker, vegetation), zone overlay, field gradient/Hessian arrow, and the
-selected object/tile outline — object shapes are rotated in screen space with
-the height axis kept vertical, so each object keeps its tile's orientation.
+selected object/tile outline — each is re-projected at its rotated tile position
+and keeps its isometric appearance, so the whole scene turns as one.
 
 What stays in the storage frame: the heightmap data, biome assignments,
 textures, the (i, j) position of every object/zone, walker locomotion (WASD and
