@@ -303,29 +303,36 @@ parameters are non-live generation controls in the **terrain** dialog:
 - **lacunarity** (1–4, step 0.5, default 2) — the frequency multiplier between
   octaves.
 
-**Corner constraints** — each of the four corners is set to *all water*,
-*all land*, or *freeform* (the default). The constraint is applied to the
-normalised [0, 1] heightmap — the same space the water datum lives in: a
-*water* corner blends toward 0, a *land* corner blends toward 1, *freeform* is
-untouched. The blend falls off smoothly (smoothstep) from the corner out to
-the **corner radius** (a fraction of the map, 0.1–0.75, default 0.35).
+**Edge constraints** — each of the four compass edges (N/E/S/W) is set to
+*all water*, *all land*, or *freeform* (the default). The constraint is applied
+to the normalised [0, 1] heightmap — the same space the water datum lives in: a
+*water* edge blends toward 0, a *land* edge blends toward 1, *freeform* is
+untouched. The blend falls off smoothly (smoothstep) from the edge out to the
+**edge radius** (a fraction of the map, 0.1–0.75, default 0.35), using the
+distance to the edge in tiles (N is `j`, E is `N−i`, S is `N−j`, W is `i`). The
+four edges are applied sequentially N → E → S → W.
 
-**River** — an optional always-wet channel along the straight line between the
-**enter** and **exit** corners (each `nw`/`ne`/`sw`/`se`). The bed is kept just
-below the water datum so the channel always reads as water (in normalised
-space the bed is `water / heightScale − 0.05`), the **width** (in tiles, 1–20,
-default 4) sets the channel width, and the **depth** (normalised units, 0–1,
-default 0.5) carves the valley; the outer half of the width falls off smoothly
-toward the surrounding terrain.
+**River** — an optional always-wet channel along the straight line between an
+**enter** point and an **exit** point, each on one of the four compass edges
+(N/E/S/W). Each end sits at an offset along its edge — the **enter offset** and
+**exit offset** (fractions 0–1, default 0.5 = the middle of the edge). The bed
+is kept just below the water datum so the channel always reads as water (in
+normalised space the bed is `water / heightScale − 0.05`), the **width** (in
+tiles, 1–20, default 4) sets the channel width, and the **depth** (normalised
+units, 0–1, default 0.5) carves the valley; the outer half of the width falls
+off smoothly toward the surrounding terrain. The **slope** (0–1, default 0.25)
+drops the bed longitudinally along the channel — the enter end (t = 0) is at
+the full bed depth and the exit end (t = 1) at `bed × (1 − slope)` — so the
+channel reads as a valley (the exit end deepest, the channel always wet).
 
-The demo-noise pipeline for **new terrain** is: fBm → normalise → corner
-constraints → river → height scale → biome assignment. Corner constraints and
-the river apply to the demo noise only — an image-based terrain (`resample`)
-is untouched by them. All of these parameters are non-live: they record on
-slider change and are applied when **new terrain** is pressed. Because the
-water datum is an absolute level in the scaled height units, a *land* corner
-can be submerged when the height scale falls below the water level — the same
-semantics as the rest of the map.
+The demo-noise pipeline for **new terrain** is: fBm → normalise → edge
+constraints → river → height scale → biome assignment. Edge constraints and the
+river apply to the demo noise only — an image-based terrain (`resample`) is
+untouched by them. All of these parameters are non-live: they record on slider
+change and are applied when **new terrain** is pressed. Because the water datum
+is an absolute level in the scaled height units, a *land* edge can be submerged
+when the height scale falls below the water level — the same semantics as the
+rest of the map.
 
 ## Water
 
@@ -892,13 +899,15 @@ dialog:
   level), the noise-generation controls — **seed** (random seed, with a *rand*
   button), **noise scale** (the value-noise cell size), the fBm parameters
   (**octaves**, **persistence**, **lacunarity**) and **height scale** (true
-  height scaling of the heightmap data, 0.2–2, default 1) — the **corner**
-  selects (all water / all land / freeform) with a single **corner radius**
-  slider, and the **river** controls (on/off, enter/exit corner, **width**,
-  **depth**) — and the **new terrain** button. The generation sliders (seed,
-  noise scale, octaves, persistence, lacunarity, height scale, corner radius,
-  river width/depth, map size, water) and the corner/river selects are
-  **non-live**: moving one only records the value (and updates its label); the
+  height scaling of the heightmap data, 0.2–2, default 1) — the **edge**
+  selects (N/E/S/W, each all water / all land / freeform) with a single
+  **edge radius** slider, and the **river** controls (on/off, enter/exit edge,
+  **enter offset**, **exit offset**, **width**, **depth**, **slope**) — and
+  the **new terrain** button. The generation sliders (seed,
+  noise scale, octaves, persistence, lacunarity, height scale, edge radius,
+  river width/depth/slope/offsets, map size, water) and the edge/river
+  selects are **non-live**: moving one only records the value (and updates
+  its label); the
   terrain is rebuilt when **new terrain** is
   pressed. *New terrain* is a full reset: the
   heightmap is regenerated from the current source (demo noise or the loaded
@@ -983,8 +992,8 @@ reload.
 `H` (an `(N+1)×(N+1)` Float32Array), the scene `name` (default *"New Terrain"*;
 older saves without one fall back to the default on load), `heightScale`, the
 water level, the generator parameters (`gen.seed`, `gen.noiseScale`,
-`gen.octaves`, `gen.persistence`, `gen.lacunarity`, `gen.corners`,
-`gen.cornerRadius`, `gen.river`), the light
+`gen.octaves`, `gen.persistence`, `gen.lacunarity`, `gen.edgeModes`,
+`gen.edgeRadius`, `gen.river`), the light
 list and the ambient light,
 the day cycle (`dayCycle`, `dayLengthMs`, `dayPhaseMs`, `seasonAlt`, `seasonAz`),
 the camera (`camX`, `camY`, `scale`, `hs`), the render settings (`waterOpacity`,
@@ -1391,22 +1400,27 @@ asserts no unexpected page/console errors.
 
 `gen-features-e2e.js` verifies the heightmap-generation extensions (see
 [Heightmap generation](#heightmap-generation)): the defaults (octaves 3,
-persistence 0.5, lacunarity 2, all corners freeform, corner radius 0.35,
-river off with enter `nw` / exit `se`, width 4, depth 0.5); that all the new
+persistence 0.5, lacunarity 2, all edges freeform, edge radius 0.35,
+river off with enter `n` / exit `s`, width 4, depth 0.5, slope 0.25,
+enter/exit offset 0.5); that all the new
 setters record their values non-live (the heightmap is unchanged until
 **new terrain**); that the sliders and selects drive the state (octaves via
-`input`, corner modes via `change`, the river checkbox) and update their
-readouts; that a **water** corner drives its corner vertex to 0 and keeps the
+`input`, edge modes via `change`, the river checkbox, the offset and slope
+sliders) and update their
+readouts; that a **water** edge drives its edge row to 0 and keeps the
 region within the radius below the datum while leaving the terrain outside
-the radius bit-identical to the baseline, that a **land** corner drives its
-vertex to 1 and keeps the region above the datum, and that a larger corner
+the radius bit-identical to the baseline, that a **land** edge drives its
+edge row to 1 and keeps the region above the datum, and that a larger edge
 radius drains more tiles; that the **river** keeps every centreline vertex
 below the datum, leaves the off-channel terrain bit-identical to the baseline,
-and marks the channel tiles as the water biome (for both the `nw`→`se` and
-`ne`→`sw` routes, so the routing is correct); that a wider river wets more
-tiles and a deeper river lowers the channel floor (centreline mean); that the
+and marks the channel tiles as the water biome (for both the `n`→`s` and
+`e`→`w` routes, so the routing is correct); that the enter/exit offsets
+place the channel at different points along the edges (and leave the rest of
+the map unchanged), that a wider river wets more
+tiles and a deeper river lowers the channel floor (centreline mean), and that
+a steeper slope lowers the whole channel (a valley); that the
 fBm parameters change the terrain and that the same parameters reproduce the
-same terrain; and that a reload restores the corner modes, corner radius,
+same terrain; and that a reload restores the edge modes, edge radius,
 river settings, fBm parameters and the heightmap exactly, and syncs the DOM
 sliders. It also asserts no unexpected page/console errors.
 
@@ -1555,8 +1569,9 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 
 `window.__terrain` exposes `setSource`, `loadImage`, `makeDemo`,
 `resetView`, `setResolution`, `setHeight`, `setSeed`, `setNoiseScale`,
-`setOctaves`, `setPersistence`, `setLacunarity`, `setCorner`, `setCornerRadius`,
-`setRiverOn`, `setRiverCorner`, `setRiverWidth`, `setRiverDepth`,
+`setOctaves`, `setPersistence`, `setLacunarity`, `setEdge`, `setEdgeRadius`,
+`setRiverOn`, `setRiverEdge`, `setRiverWidth`, `setRiverDepth`,
+`setRiverSlope`, `setRiverOffset`,
 `setHeightScale`, `regenerate`, `newTerrain`, `heightAt`, `setVertexHeight`, `heightAtF`,
 `placeObject`, `removeObject`, `clearObjects`, `setTool`, `pickTile`,
 `gridPos`, `tileScreenPos`, `tileCorners`, `flattenRect`, `setAmount`, `setWater`,
@@ -1569,8 +1584,9 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
 `N`, `pendingN`, `amount`, `water`, `genSeed`, `genNoiseScale`, `heightScale`,
-`genOctaves`, `genPersistence`, `genLacunarity`, `cornerModes`, `cornerRadius`,
-`riverOn`, `riverEnter`, `riverExit`, `riverWidth`, `riverDepth`, `heightmap`,
+`genOctaves`, `genPersistence`, `genLacunarity`, `edgeModes`, `edgeRadius`,
+`riverOn`, `riverEnter`, `riverExit`, `riverWidth`, `riverDepth`,
+`riverSlope`, `riverEnterOffset`, `riverExitOffset`, `heightmap`,
 `gridTransparency`, `waterOpacity`, `setWaterOpacity`, `mapRotation`,
 `setMapRotation`,
 `lassoPath`,
