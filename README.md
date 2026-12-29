@@ -184,8 +184,11 @@ Old saves whose objects predate the type system (no `types` field) migrate to
 the defaults on load. The types persist with the object in the scene. The
 object dialog shows the four tiers as cascading selects (shown only for
 plop-able objects; the tree is not plop-able so it never shows one).
-The only non-GENERIC primary is `LANDSCAPING`, with two secondaries:
-`VEGETATION` and `MINERAL`. Vegetation is classified as `LANDSCAPING` →
+The non-GENERIC primaries are `LANDSCAPING`, with two secondaries
+(`VEGETATION` and `MINERAL`), and `LUDIC`, with one secondary (`MARKER`).
+`LUDIC` is the extra-diegetic category: objects that exist in the scene but do
+not belong to its fiction — for now just the marker, which is classified
+`LUDIC` → `MARKER` → `UNDEFINED` → `UNDEFINED` on placement. Vegetation is classified as `LANDSCAPING` →
 `VEGETATION`, and its tertiary is derived from plop size by
 `vegetationTertiaryBySize` — size 1 = HERB, sizes 2–5 = SHRUB, sizes 6–8 =
 TREE (quaternary is always UNDEFINED). Both the plop path and the biome
@@ -1036,7 +1039,7 @@ node name-e2e.js         # 24/24 assertions; exit 0 on pass
 node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
 node mineral-e2e.js     # 28/28 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
-node types-e2e.js       # 36/36 assertions; exit 0 on pass
+node types-e2e.js       # 41/41 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1378,20 +1381,23 @@ single tile with the current plop size's dimensions, classified COBBLE at
 size 1. It also asserts no unexpected page/console errors.
 
 `types-e2e.js` verifies the four-tier type system: that the served
-`types.json` parses with the expected hierarchy (the GENERIC primary and the
+`types.json` parses with the expected hierarchy (the GENERIC primary, the
 LANDSCAPING → VEGETATION → HERB/SHRUB/TREE and LANDSCAPING → MINERAL →
-COBBLE/BOULDER/CAIRN branches, each tertiary carrying quaternary
-[UNDEFINED, GENERIC]); that a freshly placed cube gets the default
-types (GENERIC/UNDEFINED×3) and the object dialog shows a data-driven type
-block whose per-tier options are exactly the valid values under the chosen
-parents; that changing a tier updates the stored type and persists it; that
-an invalid tier value is reset to the tier default by `normalizeTypes` (so a
-type can never take a value that does not exist under its parents); that the
-types survive a reload and that an old save without a `types` field migrates
-to the defaults; that plop-able vegetation at sizes 1, 3 and 8 is classified
-HERB, SHRUB and TREE under LANDSCAPING/VEGETATION; and that biome
-auto-placement classifies every placed vegetation by its biome (scrubland →
-SHRUB, forest → TREE). It also asserts no unexpected page/console errors.
+COBBLE/BOULDER/CAIRN branches, and the LUDIC → MARKER → UNDEFINED branch,
+each tertiary carrying quaternary [UNDEFINED, GENERIC]); that a freshly placed
+cube gets the default types (GENERIC/UNDEFINED×3) and the object dialog shows
+a data-driven type block whose per-tier options are exactly the valid values
+under the chosen parents; that changing a tier updates the stored type and
+persists it; that an invalid tier value is reset to the tier default by
+`normalizeTypes` (so a type can never take a value that does not exist under
+its parents); that the types survive a reload and that an old save without a
+`types` field migrates to the defaults; that plop-able vegetation at sizes 1,
+3 and 8 is classified HERB, SHRUB and TREE under LANDSCAPING/VEGETATION; that
+biome auto-placement classifies every placed vegetation by its biome (scrubland
+→ SHRUB, forest → TREE); and that a freshly placed marker gets
+LUDIC/MARKER/UNDEFINED/UNDEFINED with the type block's per-tier options
+(MARKER / UNDEFINED / [UNDEFINED, GENERIC]). It also asserts no unexpected
+page/console errors.
 
 `zones-e2e.js` verifies the zone primitive: the dialog is closed by default
 and the bar opens/closes it; **add** creates a named zone (an empty name gets

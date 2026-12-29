@@ -3324,6 +3324,14 @@ const TYPE_DATA_DEFAULT = {
           { value: 'CAIRN', quaternary: ['UNDEFINED', 'GENERIC'] },
         ] },
       ]
+    },
+    {
+      value: 'LUDIC',
+      secondary: [
+        { value: 'MARKER', tertiary: [
+          { value: 'UNDEFINED', quaternary: ['UNDEFINED', 'GENERIC'] },
+        ] },
+      ]
     }
   ]
 };
@@ -3553,6 +3561,17 @@ function placeObject(i, j, type, size, si, sj){
       normalizeTypes(o);
     }
     if (type === 'mineral') ensureMineralDefaults(o);
+    if (type === 'marker'){
+      // a marker is extra-diegetic (LUDIC): it does not belong to the
+      // scene's fiction, it is a flag pinned to a tile
+      o.types = {
+        primary: 'LUDIC',
+        secondary: 'MARKER',
+        tertiary: 'UNDEFINED',
+        quaternary: 'UNDEFINED',
+      };
+      normalizeTypes(o);
+    }
   }
   // if the selected object was erased, drop the selection
   if (selectedObject && !objects.includes(selectedObject)) deselect();
