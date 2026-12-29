@@ -2572,12 +2572,32 @@ canvas.addEventListener('wheel', e => {
   updateStatus();
 }, { passive: false });
 
-// WASD directions for wasd-control walkers, in (di, dj) grid coords. The
-// i-axis is A/D (left/right) and the j-axis is W/S (up/down); in the
-// isometric projection that renders as W = j-1 (up-right), S = j+1
-// (down-left), A = i-1 (up-left), D = i+1 (down-right).
-const WASD_DIRS = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0] };
-// the direction key currently held (for wasd-control walkers), or null
+// WASD directions for wasd-control walkers, in (di, dj) grid coords, computed
+// from the current map rotation so each key keeps a fixed screen direction:
+// W = up-right, A = up-left, S = down-left, D = down-right on screen. The
+// screen axes are sx ∝ (d0-d1) and sy ∝ (d0+d1) where d = displayAt(i, j), so
+// for each key we pick the single cardinal grid step whose screen displacement
+// matches the desired direction (exactly one cardinal step does).
+function wasdDirs(){
+  const want = { w: [1, -1], a: [-1, -1], s: [-1, 1], d: [1, 1] }; // [sx, sy]
+  const origin = displayAt(0, 0);
+  const out = {};
+  for (const key of Object.keys(want)){
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]){
+      const d = displayAt(di, dj);
+      const d0 = d[0] - origin[0];
+      const d1 = d[1] - origin[1];
+      if (Math.sign(d0 - d1) === want[key][0] && Math.sign(d0 + d1) === want[key][1]){
+        out[key] = [di, dj];
+        break;
+      }
+    }
+  }
+  return out;
+}
+// the direction key currently held (for wasd-control walkers), or null — stored
+// as the key (not the grid vector) so it re-resolves against the current map
+// rotation each tick
 let wasdDir = null;
 
 // true when the event target is an element the user is typing into — WASD
@@ -2625,16 +2645,15 @@ window.addEventListener('keydown', e => {
   // wasd-control: a key press steps the wasd-control walker(s) immediately;
   // holding the key sets wasdDir so stepWalkers keeps stepping each tick
   const k = e.key.toLowerCase();
-  const dir = WASD_DIRS[k];
+  const dir = wasdDirs()[k];
   if (dir && !wasdIsTyping(e) && !e.repeat){
-    wasdDir = dir;
+    wasdDir = k;
     wasdStepWalkers(dir);
   }
 });
 window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
-  const dir = WASD_DIRS[k];
-  if (dir && wasdDir && wasdDir[0] === dir[0] && wasdDir[1] === dir[1]) wasdDir = null;
+  if (wasdDirs()[k] && wasdDir === k) wasdDir = null;
 });
 
 // ---------- wiring ----------
@@ -4141,8 +4160,10 @@ function stepWalkers(now){
     }
     if (o.locomotion === 'wasdControl'){
       // hold-key control: step in the held direction only while the user
-      // holds w/a/s/d; otherwise hold position (empty dirs → no step)
-      dirs = wasdDir ? [wasdDir] : [];
+      // holds w/a/s/d; otherwise hold position (empty dirs → no step). Resolve
+      // the held key against the current map rotation so movement is
+      // screen-relative.
+      dirs = wasdDir ? [wasdDirs()[wasdDir]] : [];
     } else if (o.locomotion === 'toward'){
       // the target is the centre sub-tile (si/sj = 1) of (targetI, targetJ),
       // where the target marker is drawn; compare in linear sub-grid coords

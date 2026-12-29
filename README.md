@@ -52,9 +52,11 @@ The map can be rotated so that any of the four cardinals (N, E, S, W) sits at
 the top-right edge, with **north (N) as the default**. Rotation is a rotation
 of the *world* before the fixed isometric projection — every piece of data
 (the heightmap, biomes, textures, objects, zones, walkers) stays in the fixed
-storage frame, and the camera pan and WASD walker directions keep operating in
-that frame. Rotating never mutates the terrain or any stored position; it only
-changes how the fixed data is drawn. Because the height offset is applied to
+storage frame, and the camera pan keeps operating in that frame. WASD keys are
+the exception: they are screen-relative (resolved against the current rotation),
+so W/A/S/D keep a fixed screen direction at every orientation (see [Walker
+locomotion](#walker-locomotion)). Rotating never mutates the terrain or any
+stored position; it only changes how the fixed data is drawn. Because the height offset is applied to
 the (un-rotated) vertical axis after the turn, the diamond keeps its shape and
 cliffs and slopes stay vertical in every orientation — it reads as a camera
 turn, not a screen-space stretch.
@@ -85,9 +87,11 @@ selected object/tile outline — each is re-projected at its rotated tile positi
 and keeps its isometric appearance, so the whole scene turns as one.
 
 What stays in the storage frame: the heightmap data, biome assignments,
-textures, the (i, j) position of every object/zone, walker locomotion (WASD and
-toward-target directions are grid coordinates), and the camera pan (world
-frame). Picking is rotation-aware — `gridPos` inverts the current rotation, so
+textures, the (i, j) position of every object/zone, walker toward-target
+locomotion (grid coordinates), and the camera pan (world frame). WASD keys are
+the one exception — they are screen-relative, resolved against the current
+rotation, so W/A/S/D keep a fixed screen direction at every orientation (see
+[Walker locomotion](#walker-locomotion)). Picking is rotation-aware — `gridPos` inverts the current rotation, so
 a click always places on the tile under the cursor regardless of orientation.
 
 The control is the **rotation** select (N / E / S / W) in the **render** dialog
@@ -481,9 +485,11 @@ second) is unchanged while the motion is smoother.
 - **wasd-control** — holds position until the user presses W/A/S/D, then
   steps one sub-tile in the pressed direction, and keeps stepping one
   sub-tile per clock tick while the key is held (a single tap is one
-  sub-tile). The mapping is W/S on the j-axis (W = up-right, S = down-left)
-  and A/D on the i-axis (A = up-left, D = down-right), and habitat rules
-  apply as in every other state — an out-of-element walker holds position.
+  sub-tile). The mapping is **screen-relative**: W = up-right, A = up-left,
+  S = down-left, D = down-right on screen, regardless of map rotation — the
+  grid step is resolved against the current rotation each tick (at north,
+  that is W/S on the j-axis and A/D on the i-axis). Habitat rules apply as in
+  every other state — an out-of-element walker holds position.
 
 The step clocks all live on the global simulation clock (see **Time**): pause
 freezes every walker in place and the global speed scales the whole world at
@@ -940,7 +946,7 @@ node texture-e2e.js       # 41/41 assertions; exit 0 on pass
 node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
-node wasd-e2e.js        # 19/19 assertions; exit 0 on pass
+node wasd-e2e.js        # 20/20 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
@@ -1040,15 +1046,19 @@ a toward walker in bright purple (#A67BDC), a random walker in base purple
 `wasd-e2e.js` verifies the wasd-control locomotion state: that the walker is
 stationary with no key held (the clock ticking does not move it), that a
 single press of each of W/A/S/D steps exactly one sub-tile in the mapped
-direction (W = j−1, A = i−1, S = j+1, D = i+1), that holding a key keeps
-stepping at the step-clock rate (a tick before due is skipped, one at/after
-due fires), and that releasing the key stops it. Habitat is checked twice:
-an amphibian wasd-control walker moves on water, and a terrestrial walker is
-held — both while out of element (standing on water) and when a press would
-step it from a land tile into a wet one. It also checks the dialog: the
-locomotion select offers wasd-control and stores it, the wasd hint row is
-visible only in wasd-control mode (and the target row hidden), and switching
-to toward swaps them back.
+direction (W = j−1, A = i−1, S = j+1, D = i+1 at north), that holding a key
+keeps stepping at the step-clock rate (a tick before due is skipped, one
+at/after due fires), and that releasing the key stops it. It then verifies the
+screen-relative mapping at every map rotation: for each of the four rotations,
+each of W/A/S/D moves the walker in its fixed screen direction (W = up-right,
+A = up-left, S = down-left, D = down-right) — the walker's screen position
+(at constant height) before and after a single press is compared. Habitat is
+checked twice: an amphibian wasd-control walker moves on water, and a
+terrestrial walker is held — both while out of element (standing on water) and
+when a press would step it from a land tile into a wet one. It also checks the
+dialog: the locomotion select offers wasd-control and stores it, the wasd hint
+row is visible only in wasd-control mode (and the target row hidden), and
+switching to toward swaps them back.
 
 `move-e2e.js` verifies move mode and dialog erase: it places a size-1 cube,
 selects it, and confirms the dialog shows the move button; it starts move mode
