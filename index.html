@@ -100,6 +100,9 @@
   /* the object dialog is bottom-anchored and can outgrow the viewport; cap it so
      it never climbs into the control card, scrolling its own content instead */
   #objectDialog{max-height:calc(100vh - 300px);overflow-y:auto}
+  /* the terrain dialog is bottom-anchored too (and grew tall with the fBm,
+     corner and river controls); same cap so its head stays in view */
+  #terrainDialog{max-height:calc(100vh - 300px);overflow-y:auto}
   .objdialog .cardhead{margin-bottom:4px;cursor:grab;user-select:none;-webkit-user-select:none}
   .objdialog .cardhead:active,.objdialog.dragging .cardhead{cursor:grabbing}
   .objdialog.dragging{z-index:12}
@@ -142,6 +145,10 @@
   #terrainDialog input[type=number]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #terrainDialog input[type=text]{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #terrainDialog .seedrow button{flex:0 0 auto}
+  #terrainDialog .cornerrow{display:flex;gap:6px}
+  #terrainDialog .cornerrow label{flex:1;display:flex;align-items:center;gap:4px}
+  #terrainDialog .cornerrow select{flex:0 0 auto;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #terrainDialog input[type=checkbox]{width:14px;height:14px;margin-left:2px}
   #terrainDialog #newTerrainBtn{width:100%;margin-top:12px}
   #terrainDialog #exportSceneBtn,#terrainDialog #importSceneBtn{width:100%;margin-top:8px}
   #terrainDialog #sceneNote{font-size:10px;margin-top:6px;line-height:1.4}
@@ -455,12 +462,55 @@
     <input type="range" id="noiseScaleSlider" min="2" max="48" step="2" value="16" title="noise cell size (smaller = finer detail)">
   </div>
   <div class="row">
+    <label>octaves <span class="val" id="octavesVal">3</span></label>
+    <input type="range" id="octavesSlider" min="1" max="8" step="1" value="3" title="noise octaves (more = finer detail)">
+  </div>
+  <div class="row">
+    <label>persistence <span class="val" id="persistenceVal">0.50</span></label>
+    <input type="range" id="persistenceSlider" min="0" max="1" step="0.05" value="0.5" title="amplitude of each octave relative to the previous (lower = finer detail dominates)">
+  </div>
+  <div class="row">
+    <label>lacunarity <span class="val" id="lacunarityVal">2.00</span></label>
+    <input type="range" id="lacunaritySlider" min="1" max="4" step="0.5" value="2" title="frequency multiplier per octave">
+  </div>
+  <div class="row">
     <label>height scale <span class="val" id="heightScaleVal">1.00</span></label>
     <input type="range" id="heightScaleSlider" min="0.2" max="2" step="0.05" value="1" title="true height scaling of the heightmap data (not the render height)">
   </div>
   <div class="row">
     <label>water <span class="val" id="waterVal">0.50</span></label>
     <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
+  </div>
+  <div class="row">
+    <label>corners (water / land / freeform) <span class="val" id="cornersVal">free / free / free / free</span></label>
+    <div class="cornerrow">
+      <label>NW <select id="cornerNW"></select></label>
+      <label>NE <select id="cornerNE"></select></label>
+      <label>SW <select id="cornerSW"></select></label>
+      <label>SE <select id="cornerSE"></select></label>
+    </div>
+  </div>
+  <div class="row">
+    <label>corner radius <span class="val" id="cornerRadiusVal">0.35</span></label>
+    <input type="range" id="cornerRadiusSlider" min="0.1" max="0.75" step="0.05" value="0.35" title="how far the corner constraint spreads (fraction of the map)">
+  </div>
+  <div class="row">
+    <label>river <span class="val" id="riverVal">off</span></label>
+    <input type="checkbox" id="riverOn">
+  </div>
+  <div class="row">
+    <div class="cornerrow">
+      <label>enters from <select id="riverEnter"></select></label>
+      <label>exits at <select id="riverExit"></select></label>
+    </div>
+  </div>
+  <div class="row">
+    <label>river width <span class="val" id="riverWidthVal">4</span></label>
+    <input type="range" id="riverWidthSlider" min="1" max="20" step="1" value="4" title="river width in tiles">
+  </div>
+  <div class="row">
+    <label>river depth <span class="val" id="riverDepthVal">0.50</span></label>
+    <input type="range" id="riverDepthSlider" min="0" max="1" step="0.05" value="0.5" title="how deep the valley is (normalised height)">
   </div>
   <div class="row">
     <label>biome seed <span class="val" id="biomeSeedVal">987654</span></label>
@@ -763,6 +813,22 @@ let water = 0.5;        // datum level in heightmap units (0..1); below = wet �
 let pendingWater = 0.5; // water level recorded by the water slider; applied on "new terrain" (the datum is fixed at generation, like the other terrain-dialog sliders)
 let genSeed = 1337;     // random seed for the demo noise field
 let genNoiseScale = 16; // noise cell size for the demo base layer (smaller = finer detail)
+let genOctaves = 3;        // fBm octaves (1..8) — more octaves = more fine detail
+let genPersistence = 0.5;  // fBm amplitude decay per octave (0..1) — lower = finer detail dominates
+let genLacunarity = 2;     // fBm frequency multiplier per octave (1..4)
+// per-corner water/land/freeform constraint: 'water' (all water), 'land'
+// (all land), 'free' (no constraint). The constraint spreads out from the
+// corner to cornerRadius (a fraction of the map) with a smooth falloff.
+let cornerModes = { nw: 'free', ne: 'free', sw: 'free', se: 'free' };
+let cornerRadius = 0.35;   // how far the corner constraint spreads (0.1..0.75 of the map)
+// river: a straight channel between the enter and exit corners, kept just
+// below the water datum so it always reads as water; width in tiles, depth
+// in normalised height units
+let riverOn = false;
+let riverEnter = 'nw';     // the corner the river enters from ('nw'|'ne'|'sw'|'se')
+let riverExit = 'se';      // the corner the river exits from
+let riverWidth = 4;        // river width in tiles (1..20)
+let riverDepth = 0.5;      // river depth in normalised height units (0..1)
 let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
 let biomeScale = 16;        // noise cell size for the biome layer (smaller = finer detail)
 let biomeWeights = { grassland: 1 / 3, scrubland: 1 / 3, forest: 1 / 3 }; // relative land-biome shares (normalised at assignment)
@@ -2241,20 +2307,20 @@ function resample(){
 function makeDemo(){
   undoStack.length = 0;
   const w = N + 1, h = N + 1;
-  const n1 = valueNoise(w, h, genSeed, genNoiseScale);
-  // the detail layer is a fixed high-frequency texture (seed 4242) whose cell
-  // size tracks the base noise scale (base/3.2), so the default (16) reproduces
-  // the original terrain exactly
-  const n2 = valueNoise(w, h, 4242, Math.max(2, Math.round(genNoiseScale / 3.2)));
+  // fractal Brownian motion: value noise summed across octaves (the
+  // octaves/persistence/lacunarity sliders are non-live generation params)
+  const n = fbm(w, h, genSeed, genNoiseScale, genOctaves, genPersistence, genLacunarity);
   H = new Float32Array(w * h);
-  for (let p = 0; p < w * h; p++){
-    H[p] = clamp(0.45 + 0.40 * n1[p] + 0.15 * n2[p], 0, 1);
-  }
+  for (let p = 0; p < w * h; p++) H[p] = n[p];
   imageSrc = null;
   dims = null;
   label = 'demo terrain';
   textures = new Array(N * N).fill(null);
   normalize();
+  // corner constraints and the river are applied to the normalised heightmap,
+  // so they are measured in the same [0,1] space as the water datum
+  applyCornerConstraints();
+  applyRiver();
   applyHeightScale(heightScale);
   assignBiomes();
   dirty = true;
@@ -2351,6 +2417,106 @@ function valueNoise(w, h, seed, cell){
     }
   }
   return out;
+}
+
+// Fractal Brownian motion: value noise summed across octaves, each octave
+// scaled by persistence (amplitude decay) and its cell size divided by
+// lacunarity (frequency multiplier); the sum is normalised to [0,1].
+function fbm(w, h, seed, cell, octaves, persistence, lacunarity){
+  let sum = null;
+  let norm = 0;
+  let amp = 1;
+  for (let o = 0; o < octaves; o++){
+    const layer = valueNoise(w, h, seed + o * 1000003, Math.max(2, Math.round(cell / Math.pow(lacunarity, o))));
+    if (!sum) sum = new Float32Array(w * h);
+    for (let p = 0; p < w * h; p++) sum[p] += amp * layer[p];
+    norm += amp;
+    amp *= persistence;
+  }
+  if (norm > 0) for (let p = 0; p < w * h; p++) sum[p] /= norm;
+  return sum;
+}
+
+// Smoothstep: 0→1, ease-in-out (the same curve as the value-noise interpolation)
+function smoothstep(t){
+  t = clamp(t, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+// Grid vertex position (on the N×N vertex lattice) of a corner
+function cornerPos(corner, n){
+  if (corner === 'ne') return [n, 0];
+  if (corner === 'sw') return [0, n];
+  if (corner === 'se') return [n, n];
+  return [0, 0]; // nw
+}
+
+// Distance from a grid point to the segment between two grid points
+function distToSegment(px, py, ax, ay, bx, by){
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = clamp(t, 0, 1);
+  const cx = ax + t * dx, cy = ay + t * dy;
+  return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
+}
+
+// Per-corner water/land constraints, applied to the normalised heightmap
+// ([0,1] space, where the water datum lives): a 'water' corner blends toward
+// 0, a 'land' corner blends toward 1, 'free' corners are untouched. The
+// constraint falls off smoothly from the corner out to cornerRadius.
+function applyCornerConstraints(){
+  if (!H) return;
+  const W = N + 1;
+  const rad = N * cornerRadius;
+  if (rad <= 0) return;
+  const corners = ['nw', 'ne', 'sw', 'se'];
+  const active = corners.filter(c => cornerModes[c] !== 'free');
+  if (!active.length) return;
+  for (let y = 0; y < W; y++){
+    for (let x = 0; x < W; x++){
+      let h = H[y * W + x];
+      for (const c of active){
+        const [ax, ay] = cornerPos(c, N);
+        const d = Math.sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay)) / rad;
+        if (d >= 1) continue;
+        const f = 1 - smoothstep(d); // 1 at the corner, 0 at the radius
+        if (cornerModes[c] === 'water') h = h * (1 - f);
+        else h = h * (1 - f) + f;    // land: blend toward 1
+      }
+      H[y * W + x] = h;
+    }
+  }
+}
+
+// Carve a river along the straight line between the enter and exit corners.
+// The channel is clamped just below the water datum (the bed stays wet), and
+// the outer half of the width falls off smoothly toward the surrounding
+// terrain by riverDepth.
+function applyRiver(){
+  if (!H || !riverOn) return;
+  const W = N + 1;
+  const [ax, ay] = cornerPos(riverEnter, N);
+  const [bx, by] = cornerPos(riverExit, N);
+  const halfW = riverWidth / 2;
+  if (halfW < 0.5) return;
+  // the water datum is an absolute level in the scaled heightmap units, so in
+  // this normalised space the waterline sits at water / heightScale; the bed
+  // is kept just below it so the channel always reads as water
+  const bed = Math.max(0, water / heightScale - 0.05);
+  for (let y = 0; y < W; y++){
+    for (let x = 0; x < W; x++){
+      const d = distToSegment(x, y, ax, ay, bx, by);
+      if (d >= halfW) continue;
+      const t = d / halfW;             // 0 at the centreline, 1 at the edge
+      const fall = 1 - smoothstep(t);  // 1 at the centreline, 0 at the edge
+      let h = H[y * W + x];
+      h -= riverDepth * fall;
+      if (h < 0) h = 0;
+      if (fall > 0.5 && h > bed) h = bed; // keep the channel wet
+      H[y * W + x] = h;
+    }
+  }
 }
 
 // ---------- status / view ----------
@@ -2717,6 +2883,19 @@ document.getElementById('heightSlider').addEventListener('input', e => setHeight
 document.getElementById('seedInput').addEventListener('change', e => setSeed(+e.target.value));
 document.getElementById('seedRandBtn').addEventListener('click', () => setSeed(Math.floor(Math.random() * 1000000)));
 document.getElementById('noiseScaleSlider').addEventListener('input', e => setNoiseScale(+e.target.value));
+document.getElementById('octavesSlider').addEventListener('input', e => setOctaves(+e.target.value));
+document.getElementById('persistenceSlider').addEventListener('input', e => setPersistence(+e.target.value));
+document.getElementById('lacunaritySlider').addEventListener('input', e => setLacunarity(+e.target.value));
+document.getElementById('cornerNW').addEventListener('change', e => setCorner('nw', e.target.value));
+document.getElementById('cornerNE').addEventListener('change', e => setCorner('ne', e.target.value));
+document.getElementById('cornerSW').addEventListener('change', e => setCorner('sw', e.target.value));
+document.getElementById('cornerSE').addEventListener('change', e => setCorner('se', e.target.value));
+document.getElementById('cornerRadiusSlider').addEventListener('input', e => setCornerRadius(+e.target.value));
+document.getElementById('riverOn').addEventListener('change', e => setRiverOn(e.target.checked));
+document.getElementById('riverEnter').addEventListener('change', e => setRiverCorner('enter', e.target.value));
+document.getElementById('riverExit').addEventListener('change', e => setRiverCorner('exit', e.target.value));
+document.getElementById('riverWidthSlider').addEventListener('input', e => setRiverWidth(+e.target.value));
+document.getElementById('riverDepthSlider').addEventListener('input', e => setRiverDepth(+e.target.value));
 document.getElementById('biomeSeedInput').addEventListener('change', e => setBiomeSeed(+e.target.value));
 document.getElementById('biomeSeedRandBtn').addEventListener('click', () => setBiomeSeed(Math.floor(Math.random() * 1000000)));
 document.getElementById('biomeScaleSlider').addEventListener('input', e => setBiomeScale(+e.target.value));
@@ -3182,6 +3361,83 @@ function setNoiseScale(s){
   // non-live: record the noise scale; the terrain is rebuilt when "new terrain" is pressed
   genNoiseScale = clamp(s, 2, 48);
   document.getElementById('noiseScaleVal').textContent = genNoiseScale;
+}
+
+function setOctaves(o){
+  // non-live: record the fBm octaves; the terrain is rebuilt when "new terrain" is pressed
+  genOctaves = clamp(Math.round(o), 1, 8);
+  document.getElementById('octavesVal').textContent = genOctaves;
+}
+
+function setPersistence(p){
+  // non-live: record the fBm persistence; the terrain is rebuilt when "new terrain" is pressed
+  genPersistence = clamp(p, 0, 1);
+  document.getElementById('persistenceVal').textContent = genPersistence.toFixed(2);
+}
+
+function setLacunarity(l){
+  // non-live: record the fBm lacunarity; the terrain is rebuilt when "new terrain" is pressed
+  genLacunarity = clamp(l, 1, 4);
+  document.getElementById('lacunarityVal').textContent = genLacunarity.toFixed(2);
+}
+
+function cornerId(corner){
+  return 'corner' + corner.toUpperCase();
+}
+
+// the corner readout, e.g. "water / free / free / free"
+function updateCornersVal(){
+  document.getElementById('cornersVal').textContent =
+    ['nw', 'ne', 'sw', 'se'].map(c => cornerModes[c]).join(' / ');
+}
+
+function setCorner(corner, mode){
+  // non-live: record the corner constraint; the terrain is rebuilt when "new terrain" is pressed
+  if (mode !== 'water' && mode !== 'land' && mode !== 'free') return;
+  cornerModes[corner] = mode;
+  document.getElementById(cornerId(corner)).value = mode;
+  updateCornersVal();
+}
+
+function setCornerRadius(r){
+  // non-live: record the corner radius; the terrain is rebuilt when "new terrain" is pressed
+  cornerRadius = clamp(r, 0.1, 0.75);
+  document.getElementById('cornerRadiusVal').textContent = cornerRadius.toFixed(2);
+}
+
+function setRiverOn(on){
+  // non-live: record the river switch; the terrain is rebuilt when "new terrain" is pressed
+  riverOn = !!on;
+  document.getElementById('riverVal').textContent = riverOn ? 'on' : 'off';
+}
+
+function setRiverCorner(which, corner){
+  // non-live: record the river enter/exit corner
+  if (corner !== 'nw' && corner !== 'ne' && corner !== 'sw' && corner !== 'se') return;
+  if (which === 'enter') riverEnter = corner; else riverExit = corner;
+  document.getElementById(which === 'enter' ? 'riverEnter' : 'riverExit').value = corner;
+}
+
+function setRiverWidth(w){
+  // non-live: record the river width; the terrain is rebuilt when "new terrain" is pressed
+  riverWidth = clamp(Math.round(w), 1, 20);
+  document.getElementById('riverWidthVal').textContent = riverWidth;
+}
+
+function setRiverDepth(d){
+  // non-live: record the river depth; the terrain is rebuilt when "new terrain" is pressed
+  riverDepth = clamp(d, 0, 1);
+  document.getElementById('riverDepthVal').textContent = riverDepth.toFixed(2);
+}
+
+// populate the corner selects (corner modes + river enter/exit corners)
+function fillCornerSelects(){
+  const modeOpts = '<option value="free">freeform</option><option value="water">water</option><option value="land">land</option>';
+  for (const id of ['cornerNW', 'cornerNE', 'cornerSW', 'cornerSE'])
+    document.getElementById(id).innerHTML = modeOpts;
+  const cornerOpts = '<option value="nw">NW</option><option value="ne">NE</option><option value="sw">SW</option><option value="se">SE</option>';
+  for (const id of ['riverEnter', 'riverExit'])
+    document.getElementById(id).innerHTML = cornerOpts;
 }
 
 function setBiomeSeed(seed){
@@ -5436,6 +5692,15 @@ window.__terrain = {
   setHeight,
   setSeed,
   setNoiseScale,
+  setOctaves,
+  setPersistence,
+  setLacunarity,
+  setCorner,
+  setCornerRadius,
+  setRiverOn,
+  setRiverCorner,
+  setRiverWidth,
+  setRiverDepth,
   setBiomeSeed,
   setBiomeScale,
   setBiomeWeight,
@@ -5526,6 +5791,7 @@ window.__terrain = {
   get N(){ return N; },
   get pendingN(){ return pendingN; },
   get pendingWater(){ return pendingWater; },
+  get heightmap(){ return H ? H.slice() : null; },
   get camX(){ return camX; },
   get camY(){ return camY; },
   get scale(){ return scale; },
@@ -5534,6 +5800,16 @@ window.__terrain = {
   get mapRotation(){ return mapRotation; },
   get genSeed(){ return genSeed; },
   get genNoiseScale(){ return genNoiseScale; },
+  get genOctaves(){ return genOctaves; },
+  get genPersistence(){ return genPersistence; },
+  get genLacunarity(){ return genLacunarity; },
+  get cornerModes(){ return { nw: cornerModes.nw, ne: cornerModes.ne, sw: cornerModes.sw, se: cornerModes.se }; },
+  get cornerRadius(){ return cornerRadius; },
+  get riverOn(){ return riverOn; },
+  get riverEnter(){ return riverEnter; },
+  get riverExit(){ return riverExit; },
+  get riverWidth(){ return riverWidth; },
+  get riverDepth(){ return riverDepth; },
   get biomeSeed(){ return biomeSeed; },
   get biomeScale(){ return biomeScale; },
   get biomeWeights(){ return { grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest }; },
@@ -5622,7 +5898,7 @@ function buildScene(){
     H: H ? Array.from(H) : null,
     heightScale,
     water,
-    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater },
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, corners: { nw: cornerModes.nw, ne: cornerModes.ne, sw: cornerModes.sw, se: cornerModes.se }, cornerRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth } },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     biomeGradients: Object.fromEntries(Object.keys(biomeGradients).map(b => [b, { low: [...biomeGradients[b].low], high: [...biomeGradients[b].high] }])),
     lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
@@ -5698,6 +5974,27 @@ function applyScene(scene){
   if (!biomes) assignBiomes();
   genSeed = scene.gen ? scene.gen.seed : genSeed;
   genNoiseScale = scene.gen ? scene.gen.noiseScale : genNoiseScale;
+  // the fBm, corner and river parameters are persisted; older saves predate
+  // them, so the current defaults (and slider values) are kept in that case
+  if (scene.gen){
+    if (typeof scene.gen.octaves === 'number') genOctaves = clamp(Math.round(scene.gen.octaves), 1, 8);
+    if (typeof scene.gen.persistence === 'number') genPersistence = clamp(scene.gen.persistence, 0, 1);
+    if (typeof scene.gen.lacunarity === 'number') genLacunarity = clamp(scene.gen.lacunarity, 1, 4);
+    if (scene.gen.corners && typeof scene.gen.corners === 'object'){
+      for (const c of ['nw', 'ne', 'sw', 'se']){
+        if (scene.gen.corners[c] === 'water' || scene.gen.corners[c] === 'land' || scene.gen.corners[c] === 'free')
+          cornerModes[c] = scene.gen.corners[c];
+      }
+    }
+    if (typeof scene.gen.cornerRadius === 'number') cornerRadius = clamp(scene.gen.cornerRadius, 0.1, 0.75);
+    if (scene.gen.river && typeof scene.gen.river === 'object'){
+      riverOn = !!scene.gen.river.on;
+      if (scene.gen.river.enter === 'nw' || scene.gen.river.enter === 'ne' || scene.gen.river.enter === 'sw' || scene.gen.river.enter === 'se') riverEnter = scene.gen.river.enter;
+      if (scene.gen.river.exit === 'nw' || scene.gen.river.exit === 'ne' || scene.gen.river.exit === 'sw' || scene.gen.river.exit === 'se') riverExit = scene.gen.river.exit;
+      if (typeof scene.gen.river.width === 'number') riverWidth = clamp(Math.round(scene.gen.river.width), 1, 20);
+      if (typeof scene.gen.river.depth === 'number') riverDepth = clamp(scene.gen.river.depth, 0, 1);
+    }
+  }
   // the biome noise-layer parameters are persisted; older saves predate them,
   // in which case the current defaults (and slider values) are kept
   biomeSeed = scene.biome ? scene.biome.seed : biomeSeed;
@@ -5826,6 +6123,17 @@ function syncSliders(){
   $('biomeForestSlider').value = biomeWeights.forest; $('biomeForestVal').textContent = biomeWeights.forest.toFixed(2);
   $('heightScaleSlider').value = heightScale; $('heightScaleVal').textContent = heightScale.toFixed(2);
   $('waterSlider').value = pendingWater; $('waterVal').textContent = pendingWater.toFixed(2);
+  $('octavesSlider').value = genOctaves; $('octavesVal').textContent = genOctaves;
+  $('persistenceSlider').value = genPersistence; $('persistenceVal').textContent = genPersistence.toFixed(2);
+  $('lacunaritySlider').value = genLacunarity; $('lacunarityVal').textContent = genLacunarity.toFixed(2);
+  $('cornerNW').value = cornerModes.nw; $('cornerNE').value = cornerModes.ne;
+  $('cornerSW').value = cornerModes.sw; $('cornerSE').value = cornerModes.se;
+  updateCornersVal();
+  $('cornerRadiusSlider').value = cornerRadius; $('cornerRadiusVal').textContent = cornerRadius.toFixed(2);
+  $('riverOn').checked = riverOn; $('riverVal').textContent = riverOn ? 'on' : 'off';
+  $('riverEnter').value = riverEnter; $('riverExit').value = riverExit;
+  $('riverWidthSlider').value = riverWidth; $('riverWidthVal').textContent = riverWidth;
+  $('riverDepthSlider').value = riverDepth; $('riverDepthVal').textContent = riverDepth.toFixed(2);
   // render dialog
   $('heightSlider').value = hs; $('heightVal').textContent = hs;
   $('gridTransSlider').value = gridTransparency; $('gridTransVal').textContent = gridTransparency.toFixed(2);
@@ -5868,6 +6176,7 @@ setTool('cube');
 updateLightSelect();
 updateFieldsDialog();
 updateZonesDialog();
+fillCornerSelects();
 syncSliders();
 requestAnimationFrame(frame);
 
