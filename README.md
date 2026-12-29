@@ -991,11 +991,11 @@ node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 23/23 assertions; exit 0 on pass
 node wasd-e2e.js        # 20/20 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
-node generate-e2e.js    # 25/25 assertions; exit 0 on pass
+node generate-e2e.js    # 64/64 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
-node name-e2e.js         # 21/21 assertions; exit 0 on pass
+node name-e2e.js         # 24/24 assertions; exit 0 on pass
 node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
 node types-e2e.js       # 34/34 assertions; exit 0 on pass
