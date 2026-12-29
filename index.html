@@ -760,6 +760,7 @@ let trackedObject = null;   // the singleton tracked object: the camera stays ce
 let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'vegetation' | 'mineral' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
+let pendingWater = 0.5; // water level recorded by the water slider; applied on "new terrain" (the datum is fixed at generation, like the other terrain-dialog sliders)
 let genSeed = 1337;     // random seed for the demo noise field
 let genNoiseScale = 16; // noise cell size for the demo base layer (smaller = finer detail)
 let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
@@ -2735,7 +2736,12 @@ document.getElementById('sceneFileInput').addEventListener('change', e => {
 document.getElementById('resetBtn').addEventListener('click', resetView);
 document.getElementById('undoBtn').addEventListener('click', undo);
 document.getElementById('amountSlider').addEventListener('input', e => setAmount(+e.target.value));
-document.getElementById('waterSlider').addEventListener('input', e => setWater(+e.target.value));
+document.getElementById('waterSlider').addEventListener('input', e => {
+  // non-live: record the water level; it is applied (map, biomes, habitat)
+  // when "new terrain" is pressed
+  pendingWater = clamp(+e.target.value, 0, 1);
+  document.getElementById('waterVal').textContent = pendingWater.toFixed(2);
+});
 document.getElementById('sizeSlider').addEventListener('input', e => setObjSize(+e.target.value));
 document.getElementById('gridTransSlider').addEventListener('input', e => {
   gridTransparency = clamp(+e.target.value, 0, 1);
@@ -3226,13 +3232,15 @@ function setName(name){
 // terrain-dialog sliders are non-live and only record their values, so this
 // button is the point at which they take effect. Then clears every user
 // collection (objects, zones, fields, custom textures), and resets the
-// camera, the scene name and the water level to the defaults.
+// camera and the scene name to the defaults.
 function newTerrain(){
   // apply the pending resolution (N must stay consistent with the heightmap,
   // so the slider's value only takes effect here)
   N = pendingN;
   pendingN = N;
-  water = 0.5;
+  // apply the recorded water level (fixed at generation, not reset to the
+  // default)
+  water = pendingWater;
   // regenerate the heightmap from its source (demo noise, or the loaded image)
   // and reset the per-tile texture array
   regenerate();
@@ -5248,9 +5256,12 @@ function setAmount(a){
 }
 
 function setWater(w){
+  // set the live water datum (habitat + tile dialog); does not re-render —
+  // the map shows the datum that was fixed at generation until "new terrain"
+  // is pressed (the slider itself only records the level)
   water = clamp(w, 0, 1);
+  pendingWater = water; // keep the recorded value in sync
   document.getElementById('waterVal').textContent = water.toFixed(2);
-  dirty = true; // water level changes the render (land/water split)
   updateTileDialog(); // keep the selected tile's water status fresh
 }
 
@@ -5514,6 +5525,7 @@ window.__terrain = {
   formatSimTime,
   get N(){ return N; },
   get pendingN(){ return pendingN; },
+  get pendingWater(){ return pendingWater; },
   get camX(){ return camX; },
   get camY(){ return camY; },
   get scale(){ return scale; },
@@ -5610,7 +5622,7 @@ function buildScene(){
     H: H ? Array.from(H) : null,
     heightScale,
     water,
-    gen: { seed: genSeed, noiseScale: genNoiseScale },
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     biomeGradients: Object.fromEntries(Object.keys(biomeGradients).map(b => [b, { low: [...biomeGradients[b].low], high: [...biomeGradients[b].high] }])),
     lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
@@ -5677,6 +5689,9 @@ function applyScene(scene){
   H = new Float32Array(scene.H);
   heightScale = scene.heightScale;
   water = scene.water;
+  // the recorded water level is persisted with the other generation params;
+  // older saves predate it, so the slider shows the applied level
+  pendingWater = (scene.gen && typeof scene.gen.water === 'number') ? scene.gen.water : scene.water;
   // biomes are fixed at generation and persisted; older saves predate them,
   // so derive them from the loaded terrain + water level in that case
   biomes = (Array.isArray(scene.biomes) && scene.biomes.length === N * N) ? scene.biomes : null;
@@ -5810,7 +5825,7 @@ function syncSliders(){
   $('biomeScrubSlider').value = biomeWeights.scrubland; $('biomeScrubVal').textContent = biomeWeights.scrubland.toFixed(2);
   $('biomeForestSlider').value = biomeWeights.forest; $('biomeForestVal').textContent = biomeWeights.forest.toFixed(2);
   $('heightScaleSlider').value = heightScale; $('heightScaleVal').textContent = heightScale.toFixed(2);
-  $('waterSlider').value = water; $('waterVal').textContent = water.toFixed(2);
+  $('waterSlider').value = pendingWater; $('waterVal').textContent = pendingWater.toFixed(2);
   // render dialog
   $('heightSlider').value = hs; $('heightVal').textContent = hs;
   $('gridTransSlider').value = gridTransparency; $('gridTransVal').textContent = gridTransparency.toFixed(2);

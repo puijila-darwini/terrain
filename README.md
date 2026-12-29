@@ -305,7 +305,11 @@ depth-graded blue (deeper bands darker navy, bands near the waterline lighter
 teal), blended toward a single flat surface colour by the water opacity
 slider (1 = flat, the default). The outer boundary is stroked the same way —
 straw where it's land, teal where it's submerged. Moving the slider only
-re-renders: it changes no heights and pushes no undo entry.
+records the level (and updates the label): the datum is fixed at generation,
+like the other terrain-dialog sliders, so the water surface, biomes and
+habitat follow only when **new terrain** is pressed. The API path
+(`setWater`) sets the live datum for habitat and the tile dialog, without a
+re-render.
 
 Land quads are stroked in their own colour at line width 2 before the fill
 (overdrawing 1 px past every edge): because quads are drawn far-to-near, each
@@ -388,9 +392,9 @@ knobs):
 
 The `biomes` array (N×N, index `j*N + i`) is fixed at generation and persisted
 in the scene, along with the biome seed, scale and shares: moving the water
-slider re-renders the water surface but does not reassign biomes (the water
-slider is a render parameter; biomes are fixed at generation). The tile dialog
-shows the biome of the selected tile. A scene saved before biomes existed is
+slider records the level but does not reassign biomes (both the water datum
+and the biomes are fixed at generation, applied together on **new terrain**).
+The tile dialog shows the biome of the selected tile. A scene saved before biomes existed is
 assigned biomes on load (fallback `assignBiomes()`), and pre-biome saves keep
 the current biome-layer defaults.
 
@@ -850,15 +854,14 @@ dialog:
   button), **noise scale** (the value-noise cell size) and **height scale**
   (true height scaling of the heightmap data, 0.2–2, default 1) — and the
   **new terrain** button. The generation sliders (seed, noise scale, height
-  scale, map size) are **non-live**: moving one only records the value (and
-  updates its label); the terrain is rebuilt when **new terrain** is pressed.
-  The **water** slider stays live — it is a render parameter (the datum
-  plane), not a generation parameter. *New terrain* is a full reset: the
+  scale, map size, water) are **non-live**: moving one only records the value
+  (and updates its label); the terrain is rebuilt when **new terrain** is
+  pressed. *New terrain* is a full reset: the
   heightmap is regenerated from the current source (demo noise or the loaded
-  image) using the recorded slider values, all objects, zones, fields and
-  custom textures are cleared, the camera is reset, the water level goes back
-  to 0.5, and the name goes back to *"New Terrain"* (lights, day cycle and
-  render settings are untouched).
+  image) using the recorded slider values (including the water datum level,
+  which is not reset to a default), all objects, zones, fields and custom
+  textures are cleared, the camera is reset, and the name goes back to
+  *"New Terrain"* (lights, day cycle and render settings are untouched).
 - **edit** (bottom-right) — the terrain-editing panel: the four lasso tools
   (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
   **undo**.
@@ -1013,12 +1016,12 @@ cd ~/ai/tmp/terrain-test
 cp ../../terrain/index.html terrain-live.html
 python3 -m http.server 8098 --bind 127.0.0.1 &
 node lasso-e2e.js       # 7/7 assertions; exit 0 on pass
-node water-e2e.js       # 12/12 assertions; exit 0 on pass
+node water-e2e.js       # 16/16 assertions; exit 0 on pass
 node walker-e2e.js      # 9/9 assertions; exit 0 on pass
 node select-e2e.js      # 16/16 assertions; exit 0 on pass
 node walker-props-e2e.js  # 39/39 assertions; exit 0 on pass
 node move-e2e.js        # 30/30 assertions; exit 0 on pass
-node tile-e2e.js        # 24/24 assertions; exit 0 on pass
+node tile-e2e.js        # 26/26 assertions; exit 0 on pass
 node time-e2e.js        # 46/46 assertions; exit 0 on pass
 node light-e2e.js       # 37/37 assertions; exit 0 on pass
 node dialog-e2e.js      # 26/26 assertions; exit 0 on pass
@@ -1031,7 +1034,7 @@ node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 23/23 assertions; exit 0 on pass
 node wasd-e2e.js        # 20/20 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
-node generate-e2e.js    # 64/64 assertions; exit 0 on pass
+node generate-e2e.js    # 65/65 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
@@ -1046,9 +1049,12 @@ node types-e2e.js       # 41/41 assertions; exit 0 on pass
 `g > b + 10`, water is blue-dominant `b > g + 5` — the flat water surface
 (51,108,116) has b−g = 8): with the water level at 0 the canvas has zero
 water-ish pixels (all land), at 1 zero land-ish pixels (all wet), at 0.5 both
-are present, and the water-pixel count is monotonic in the level. It also
-drives the slider's `input` event to check the user path updates `state.water`
-and the label.
+are present, and the water-pixel count is monotonic in the level. `setWater`
+sets the live datum (the datum is fixed at generation, so the suite forces a
+synchronous `render()` before pixel checks). It also drives the slider's
+`input` event to check the user path records `pendingWater` without changing
+the active datum, and that pressing **new terrain** applies the recorded level
+(pixel counts move in the right direction vs the 0.5 baseline).
 
 `waterline-e2e.js` verifies the waterline on the cliff walls by pixel: the bold
 waterline (rgba(110,196,208,0.9), 2px) must run as one straight line along both
