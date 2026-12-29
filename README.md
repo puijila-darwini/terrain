@@ -180,8 +180,9 @@ Old saves whose objects predate the type system (no `types` field) migrate to
 the defaults on load. The types persist with the object in the scene. The
 object dialog shows the four tiers as cascading selects (shown only for
 plop-able objects; the tree is not plop-able so it never shows one).
-Vegetation is the only type with a non-GENERIC primary: it is classified as
-`LANDSCAPING` → `VEGETATION`, and its tertiary is derived from plop size by
+The only non-GENERIC primary is `LANDSCAPING`, with two secondaries:
+`VEGETATION` and `MINERAL`. Vegetation is classified as `LANDSCAPING` →
+`VEGETATION`, and its tertiary is derived from plop size by
 `vegetationTertiaryBySize` — size 1 = HERB, sizes 2–5 = SHRUB, sizes 6–8 =
 TREE (quaternary is always UNDEFINED). Both the plop path and the biome
 auto-placement path use the same mapping, so biome vegetation (scrubland =
@@ -189,7 +190,12 @@ size 2 → SHRUB, forest = size 7 → TREE) carries exactly the type a user woul
 assign by hand at the same size. In the plop dialog the three vegetation
 leaves are size presets (herb = 1, shrub = 3, tree = 8); clicking one selects
 the vegetation tool and moves the size slider to that tier's canonical size,
-and the size slider in turn re-highlights the matching leaf.
+and the size slider in turn re-highlights the matching leaf. Mineral is a
+classification-only branch: `LANDSCAPING` → `MINERAL` →
+`COBBLE`/`BOULDER`/`CAIRN` (each with quaternary UNDEFINED or GENERIC). It is
+not plop-able — there is no mineral object — so it appears only as options in
+the object dialog's cascading type selects, assignable by hand on any plop-able
+object.
 
 **Tile context**: the object dialog also reports the tile the object sits in,
 read off the tile(s) — water status (wet/land against the water datum), the
@@ -998,7 +1004,7 @@ node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 24/24 assertions; exit 0 on pass
 node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
-node types-e2e.js       # 34/34 assertions; exit 0 on pass
+node types-e2e.js       # 36/36 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1326,8 +1332,9 @@ page/console errors.
 
 `types-e2e.js` verifies the four-tier type system: that the served
 `types.json` parses with the expected hierarchy (the GENERIC primary and the
-LANDSCAPING → VEGETATION → HERB/SHRUB/TREE branch, each tertiary carrying
-quaternary [UNDEFINED, GENERIC]); that a freshly placed cube gets the default
+LANDSCAPING → VEGETATION → HERB/SHRUB/TREE and LANDSCAPING → MINERAL →
+COBBLE/BOULDER/CAIRN branches, each tertiary carrying quaternary
+[UNDEFINED, GENERIC]); that a freshly placed cube gets the default
 types (GENERIC/UNDEFINED×3) and the object dialog shows a data-driven type
 block whose per-tier options are exactly the valid values under the chosen
 parents; that changing a tier updates the stored type and persists it; that
