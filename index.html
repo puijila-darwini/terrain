@@ -603,7 +603,7 @@
       <button type="button" data-tool="erase">erase</button>
     </div>
     <label>size <span class="val" id="sizeVal">1</span></label>
-    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square); vegetation: 1 = shrub, 8 = tree">
+    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square); vegetation: 1 = herb, 8 = tree">
   </div>
   <button id="clearAllBtn" type="button">clear all</button>
 </div>
@@ -3258,6 +3258,16 @@ const TYPE_DATA_DEFAULT = {
           { value: 'GENERIC', quaternary: ['UNDEFINED', 'GENERIC'] },
         ] },
       ]
+    },
+    {
+      value: 'LANDSCAPING',
+      secondary: [
+        { value: 'VEGETATION', tertiary: [
+          { value: 'HERB', quaternary: ['UNDEFINED', 'GENERIC'] },
+          { value: 'SHRUB', quaternary: ['UNDEFINED', 'GENERIC'] },
+          { value: 'TREE', quaternary: ['UNDEFINED', 'GENERIC'] },
+        ] },
+      ]
     }
   ]
 };
@@ -3455,6 +3465,15 @@ function placeObject(i, j, type, size, si, sj){
       o.height = d.height;
       o.foliageWidthRatio = 1;
       o.foliageHeightRatio = 1;
+      // classify by size: the plop size slider drives the tertiary type
+      // (herb = smallest, tree = largest), matching the biome generation
+      o.types = {
+        primary: 'LANDSCAPING',
+        secondary: 'VEGETATION',
+        tertiary: vegetationTertiaryBySize(objSize),
+        quaternary: 'UNDEFINED',
+      };
+      normalizeTypes(o);
     }
     if (type === 'vegetation') ensureVegetationDefaults(o); // fills in what is missing (blocks)
   }
@@ -4417,6 +4436,18 @@ function vegetationDims(size){
   };
 }
 
+// Map a vegetation plop size (1-8) to its tertiary type under the
+// LANDSCAPING/VEGETATION branch: the smallest is a herb, medium sizes are
+// shrubs, the largest are trees. The biome generation uses the same mapping
+// (scrubland = size 2 = shrub, forest = size 7 = tree), so auto-placed and
+// manually placed vegetation agree on their classification.
+function vegetationTertiaryBySize(size){
+  const s = clamp(size, 1, 8);
+  if (s <= 1) return 'HERB';
+  if (s <= 5) return 'SHRUB';
+  return 'TREE';
+}
+
 // trunk and foliage heights derived from the total height and the
 // foliage/trunk height ratio: trunk + foliage = height
 function vegetationHeights(o){
@@ -4497,8 +4528,7 @@ function ensureFieldSourceDefaults(o){
 function placeBiomeVegetation(){
   if (!biomes || !H) return;
   const rand = mulberry32(genSeed * 1000003 + 7);
-  const small = vegetationDims(2); // scrubland: small shrubs
-  const tall = vegetationDims(7);  // forest: tall trees
+  const sizes = { scrubland: 2, forest: 7 }; // scrubland: small shrubs; forest: tall trees
   for (let j = 0; j < N; j++){
     for (let i = 0; i < N; i++){
       const biome = biomes[j * N + i];
@@ -4506,17 +4536,24 @@ function placeBiomeVegetation(){
       const p = biome === 'forest' ? 0.3 : 0.15;
       if (rand() > p) continue;
       if (findObjectAt(i, j) >= 0) continue; // leave manual/migrated objects alone
-      const d = biome === 'scrubland' ? small : tall;
+      const size = sizes[biome];
+      const d = vegetationDims(size);
       const o = {
         i, j, type: 'vegetation', size: 1, si: 1, sj: 1,
         vsize: d.vsize, height: d.height,
         foliageWidthRatio: 1, foliageHeightRatio: 1,
         blocks: true,
         placedAt: Date.now(),
+        types: {
+          primary: 'LANDSCAPING',
+          secondary: 'VEGETATION',
+          tertiary: vegetationTertiaryBySize(size), // shrub (scrubland) or tree (forest)
+          quaternary: 'UNDEFINED',
+        },
       };
       ensureLightDefaults(o);
       ensureFieldSourceDefaults(o);
-      ensureTypesDefaults(o); // auto-placed vegetation also carries the four-tier type defaults
+      normalizeTypes(o); // validate the type hierarchy against the loaded data
       objects.push(o);
     }
   }

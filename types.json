@@ -18,6 +18,19 @@
           ]
         }
       ]
+    },
+    {
+      "value": "LANDSCAPING",
+      "secondary": [
+        {
+          "value": "VEGETATION",
+          "tertiary": [
+            { "value": "HERB", "quaternary": ["UNDEFINED", "GENERIC"] },
+            { "value": "SHRUB", "quaternary": ["UNDEFINED", "GENERIC"] },
+            { "value": "TREE", "quaternary": ["UNDEFINED", "GENERIC"] }
+          ]
+        }
+      ]
     }
   ]
 }

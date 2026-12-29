@@ -180,6 +180,13 @@ Old saves whose objects predate the type system (no `types` field) migrate to
 the defaults on load. The types persist with the object in the scene. The
 object dialog shows the four tiers as cascading selects (shown only for
 plop-able objects; the tree is not plop-able so it never shows one).
+Vegetation is the only type with a non-GENERIC primary: it is classified as
+`LANDSCAPING` → `VEGETATION`, and its tertiary is derived from plop size by
+`vegetationTertiaryBySize` — size 1 = HERB, sizes 2–5 = SHRUB, sizes 6–8 =
+TREE (quaternary is always UNDEFINED). Both the plop path and the biome
+auto-placement path use the same mapping, so biome vegetation (scrubland =
+size 2 → SHRUB, forest = size 7 → TREE) carries exactly the type a user would
+assign by hand at the same size.
 
 **Tile context**: the object dialog also reports the tile the object sits in,
 read off the tile(s) — water status (wet/land against the water datum), the
@@ -369,10 +376,15 @@ the current biome-layer defaults.
 Each biome's character is auto-placed vegetation (no editing UI yet):
 
 - **grassland** — bare: no vegetation plops.
-- **scrubland** — small vegetation, scattered at p = 0.15 per tile,
+- **scrubland** — small vegetation (SHRUB), scattered at p = 0.15 per tile,
   `vegetationDims(2)`.
-- **forest** — tall vegetation, scattered at p = 0.30 per tile,
+- **forest** — tall vegetation (TREE), scattered at p = 0.30 per tile,
   `vegetationDims(7)`.
+
+The auto-placed vegetation carries its classification: scrubland shrubs are
+`LANDSCAPING`/`VEGETATION`/`SHRUB`/`UNDEFINED`, forest trees
+`LANDSCAPING`/`VEGETATION`/`TREE`/`UNDEFINED` — the same mapping a manually
+plop'd vegetation uses (see the type system under [Objects](#objects)).
 
 The scatter is seeded (`mulberry32(genSeed * 1000003 + 7)`), so it is
 deterministic per map seed, and tiles already holding an object are skipped
@@ -569,8 +581,10 @@ The **vegetation** is a single-tile object type (size is always 1) drawn as a
 green (`#4CAF50`) wireframe **pair of stacked cuboids**: a trunk on the ground
 with the foliage box on top. Click to place one. The plop dialog's
 **size** slider sets the vegetation's size at plop time (1–8, linear in
-between): size 1 is a small shrub (height 0.05, base 1/3 of a grid tile) and
-size 8 is a big tree (height 0.5, base a whole grid tile). Unlike the other
+between): size 1 is a small herb (height 0.05, base 1/3 of a grid tile) and
+size 8 is a big tree (height 0.5, base a whole grid tile). The size also sets
+the type's tertiary (see [Type system](#objects) — size 1 = HERB, 2–5 = SHRUB,
+6–8 = TREE). Unlike the other
 plop-able objects it carries its own shape properties, shown in the object
 dialog:
 
@@ -978,6 +992,7 @@ node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 21/21 assertions; exit 0 on pass
 node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
+node types-e2e.js       # 34/34 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1302,6 +1317,21 @@ it is unblocked; that all properties survive a reload; and that re-typing a
 multi-tile cube to vegetation collapses it to a single tile with the current
 plop size's dimensions and both ratios of 1. It also asserts no unexpected
 page/console errors.
+
+`types-e2e.js` verifies the four-tier type system: that the served
+`types.json` parses with the expected hierarchy (the GENERIC primary and the
+LANDSCAPING → VEGETATION → HERB/SHRUB/TREE branch, each tertiary carrying
+quaternary [UNDEFINED, GENERIC]); that a freshly placed cube gets the default
+types (GENERIC/UNDEFINED×3) and the object dialog shows a data-driven type
+block whose per-tier options are exactly the valid values under the chosen
+parents; that changing a tier updates the stored type and persists it; that
+an invalid tier value is reset to the tier default by `normalizeTypes` (so a
+type can never take a value that does not exist under its parents); that the
+types survive a reload and that an old save without a `types` field migrates
+to the defaults; that plop-able vegetation at sizes 1, 3 and 8 is classified
+HERB, SHRUB and TREE under LANDSCAPING/VEGETATION; and that biome
+auto-placement classifies every placed vegetation by its biome (scrubland →
+SHRUB, forest → TREE). It also asserts no unexpected page/console errors.
 
 `zones-e2e.js` verifies the zone primitive: the dialog is closed by default
 and the bar opens/closes it; **add** creates a named zone (an empty name gets
