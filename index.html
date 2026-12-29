@@ -310,6 +310,20 @@
       </select>
     </div>
   </div>
+  <div id="typesProps" style="display:none">
+    <div class="row walker-ctl">
+      <label>primary <select id="objTypePrimary" title="primary type (required)"></select></label>
+    </div>
+    <div class="row walker-ctl">
+      <label>secondary <select id="objTypeSecondary" title="secondary type (only types available under the chosen primary)"></select></label>
+    </div>
+    <div class="row walker-ctl">
+      <label>tertiary <select id="objTypeTertiary" title="tertiary type (only types available under the chosen primary + secondary)"></select></label>
+    </div>
+    <div class="row walker-ctl">
+      <label>quaternary <select id="objTypeQuaternary" title="quaternary type (only types available under the chosen primary + secondary + tertiary)"></select></label>
+    </div>
+  </div>
   <div class="btnrow">
     <button id="objMove" type="button">move</button>
     <button id="objMoveTo" type="button">move to...</button>
@@ -3037,6 +3051,25 @@ document.getElementById('objFieldSource').addEventListener('change', () => {
   refreshFieldData();
   dirty = true;
 });
+// type controls: choosing a tier re-validates the tiers below it against the
+// hierarchy (a value that is no longer available under the new choice is
+// reset to its default)
+function onTypeSelectChange(){
+  const o = selectedObject;
+  if (!o || !o.types) return;
+  o.types.primary = document.getElementById('objTypePrimary').value;
+  o.types.secondary = document.getElementById('objTypeSecondary').value;
+  o.types.tertiary = document.getElementById('objTypeTertiary').value;
+  o.types.quaternary = document.getElementById('objTypeQuaternary').value;
+  normalizeTypes(o);
+  saveObjects();
+  dirty = true;
+  updateDialog();
+}
+document.getElementById('objTypePrimary').addEventListener('change', onTypeSelectChange);
+document.getElementById('objTypeSecondary').addEventListener('change', onTypeSelectChange);
+document.getElementById('objTypeTertiary').addEventListener('change', onTypeSelectChange);
+document.getElementById('objTypeQuaternary').addEventListener('change', onTypeSelectChange);
 document.getElementById('objFieldStrength').addEventListener('input', () => {
   const o = selectedObject;
   if (o && o.fieldSource && o.fieldSource.fieldId){
@@ -3196,6 +3229,134 @@ window.addEventListener('drop', e => {
 const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0', vegetation: '#4CAF50' };
 const STORE_KEY = 'terrain-objects-v1';
 
+// ---------- four-tier type system ----------
+// Every plop-able object (cube, marker, walker, vegetation) carries a
+// four-tier type: primary (required) plus secondary/tertiary/quaternary
+// (optional). The allowed values at each tier are defined in types.json
+// (a separate data file); the hierarchy is enforced by the tree structure —
+// a secondary type is only available under its primary, and so on. The types
+// are classification only: they do not change rendering or behavior.
+// Defaults: primary = GENERIC, the other tiers = UNDEFINED.
+const TYPE_PRIMARY_DEFAULT = 'GENERIC';
+const TYPE_SECONDARY_DEFAULT = 'UNDEFINED';
+const TYPE_TERTIARY_DEFAULT = 'UNDEFINED';
+const TYPE_QUARTERNARY_DEFAULT = 'UNDEFINED';
+
+// The built-in structure, used when types.json cannot be loaded (e.g. opening
+// index.html directly via file://). It matches the committed types.json.
+const TYPE_DATA_DEFAULT = {
+  primary: [
+    {
+      value: 'GENERIC',
+      secondary: [
+        { value: 'UNDEFINED', tertiary: [
+          { value: 'UNDEFINED', quaternary: ['UNDEFINED', 'GENERIC'] },
+          { value: 'GENERIC', quaternary: ['UNDEFINED', 'GENERIC'] },
+        ] },
+        { value: 'GENERIC', tertiary: [
+          { value: 'UNDEFINED', quaternary: ['UNDEFINED', 'GENERIC'] },
+          { value: 'GENERIC', quaternary: ['UNDEFINED', 'GENERIC'] },
+        ] },
+      ]
+    }
+  ]
+};
+
+let typeData = TYPE_DATA_DEFAULT;
+
+// Load the type hierarchy from types.json. Fall back to the built-in
+// structure if the fetch fails. When the file differs from the built-in
+// default, re-normalize every object against the loaded hierarchy.
+async function loadTypes(){
+  try {
+    const res = await fetch('types.json');
+    if (res.ok){
+      const d = await res.json();
+      if (d && Array.isArray(d.primary)) typeData = d;
+    }
+  } catch (e) { /* keep the built-in default */ }
+  for (const o of objects) normalizeTypes(o);
+  saveObjects();
+  if (selectedObject && objects.includes(selectedObject)) updateDialog();
+}
+
+function typePrimaryList(){ return (typeData.primary || []).map(n => n.value); }
+function typeSecondaries(primary){
+  const p = typeData.primary.find(n => n.value === primary);
+  return p ? (p.secondary || []).map(n => n.value) : [];
+}
+function typeTertiaris(primary, secondary){
+  const p = typeData.primary.find(n => n.value === primary);
+  if (!p) return [];
+  const s = p.secondary.find(n => n.value === secondary);
+  return s ? (s.tertiary || []).map(n => n.value) : [];
+}
+function typeQuaternaries(primary, secondary, tertiary){
+  const p = typeData.primary.find(n => n.value === primary);
+  if (!p) return [];
+  const s = p.secondary.find(n => n.value === secondary);
+  if (!s) return [];
+  const t = s.tertiary.find(n => n.value === tertiary);
+  return t ? (t.quaternary || []) : [];
+}
+
+// Fill in the four type fields an object may be missing (older saves).
+function ensureTypesDefaults(o){
+  if (!o.types || typeof o.types !== 'object') o.types = {};
+  if (typeof o.types.primary !== 'string') o.types.primary = TYPE_PRIMARY_DEFAULT;
+  if (typeof o.types.secondary !== 'string') o.types.secondary = TYPE_SECONDARY_DEFAULT;
+  if (typeof o.types.tertiary !== 'string') o.types.tertiary = TYPE_TERTIARY_DEFAULT;
+  if (typeof o.types.quaternary !== 'string') o.types.quaternary = TYPE_QUARTERNARY_DEFAULT;
+}
+
+// Enforce the hierarchy: reset any tier whose value is not available under
+// the chosen values above it (to the tier default, or the first available
+// value if the default is not present).
+function normalizeTypes(o){
+  const t = o.types;
+  const primaryList = typePrimaryList();
+  if (!primaryList.includes(t.primary)){
+    t.primary = primaryList.includes(TYPE_PRIMARY_DEFAULT) ? TYPE_PRIMARY_DEFAULT : (primaryList[0] || TYPE_PRIMARY_DEFAULT);
+  }
+  const sec = typeSecondaries(t.primary);
+  if (!sec.includes(t.secondary)){
+    t.secondary = sec.includes(TYPE_SECONDARY_DEFAULT) ? TYPE_SECONDARY_DEFAULT : (sec[0] || TYPE_SECONDARY_DEFAULT);
+  }
+  const ter = typeTertiaris(t.primary, t.secondary);
+  if (!ter.includes(t.tertiary)){
+    t.tertiary = ter.includes(TYPE_TERTIARY_DEFAULT) ? TYPE_TERTIARY_DEFAULT : (ter[0] || TYPE_TERTIARY_DEFAULT);
+  }
+  const quar = typeQuaternaries(t.primary, t.secondary, t.tertiary);
+  if (!quar.includes(t.quaternary)){
+    t.quaternary = quar.includes(TYPE_QUARTERNARY_DEFAULT) ? TYPE_QUARTERNARY_DEFAULT : (quar[0] || TYPE_QUARTERNARY_DEFAULT);
+  }
+}
+
+// Populate the four type selects from the current hierarchy (data-driven) and
+// sync them to the object's stored types.
+function populateTypeSelects(o){
+  const t = o.types;
+  const sets = [
+    [document.getElementById('objTypePrimary'), typePrimaryList()],
+    [document.getElementById('objTypeSecondary'), typeSecondaries(t.primary)],
+    [document.getElementById('objTypeTertiary'), typeTertiaris(t.primary, t.secondary)],
+    [document.getElementById('objTypeQuaternary'), typeQuaternaries(t.primary, t.secondary, t.tertiary)],
+  ];
+  for (const [sel, values] of sets){
+    sel.innerHTML = '';
+    for (const v of values){
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v;
+      sel.appendChild(opt);
+    }
+  }
+  document.getElementById('objTypePrimary').value = t.primary;
+  document.getElementById('objTypeSecondary').value = t.secondary;
+  document.getElementById('objTypeTertiary').value = t.tertiary;
+  document.getElementById('objTypeQuaternary').value = t.quaternary;
+}
+
 function saveObjects(){ saveScene(); }
 
 function loadObjects(data){
@@ -3229,6 +3390,9 @@ function loadObjects(data){
     for (const o of objects){
       ensureLightDefaults(o);
       ensureFieldSourceDefaults(o);
+      ensureTypesDefaults(o); // older saves may predate the type system;
+      // the hierarchy itself is normalized in loadTypes (once the data file
+      // is loaded), so old saves load unchanged
       if (o.type === 'walker'){
         ensureWalkerDefaults(o);
         o.next = simTime + baseStepInterval(o);
@@ -3274,6 +3438,8 @@ function placeObject(i, j, type, size, si, sj){
     const o = k >= 0 ? objects[k] : objects[objects.length - 1];
     ensureLightDefaults(o); // a fresh (or re-typed) object gets its light defaults
     ensureFieldSourceDefaults(o); // ... and its field-source defaults
+    ensureTypesDefaults(o); // ... and its four-tier type defaults
+    normalizeTypes(o); // ... keeping the type hierarchy consistent
     if (type === 'walker'){
       // a freshly placed (or re-typed) walker gets its own wander clock
       ensureWalkerDefaults(o); // re-typed objects may lack them
@@ -3580,6 +3746,15 @@ function updateDialog(){
     document.getElementById('objFieldRangeVal').textContent = String(fs.range);
     document.getElementById('objFieldFalloff').value = fs.falloff;
     document.getElementById('objFieldFalloffVal').textContent = fs.falloff;
+  }
+  // type block: every plop-able object carries a four-tier type (classification
+  // only); the tree is not plop-able so it never shows one
+  const typesProps = document.getElementById('typesProps');
+  typesProps.style.display = plopType ? 'block' : 'none';
+  if (plopType){
+    ensureTypesDefaults(o);
+    normalizeTypes(o);
+    populateTypeSelects(o);
   }
   // tile-context rows (water, texture, field, illumination, age) — read off
   // the tile(s), so they reflect the current terrain
@@ -4341,6 +4516,7 @@ function placeBiomeVegetation(){
       };
       ensureLightDefaults(o);
       ensureFieldSourceDefaults(o);
+      ensureTypesDefaults(o); // auto-placed vegetation also carries the four-tier type defaults
       objects.push(o);
     }
   }
@@ -5465,6 +5641,8 @@ function syncDialog(id){
 // ---------- init ----------
 resize();
 loadScene();
+loadTypes(); // async: loads the type hierarchy from types.json (falls back
+// to the built-in generic/undefined structure if it cannot be fetched)
 updateTextureSelect();
 refreshFieldData();
 setTool('cube');

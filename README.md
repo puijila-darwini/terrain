@@ -158,6 +158,29 @@ source moves with the object and is removed when the object is erased; the
 fields dialog decides what a field does, never where its sources are. The
 coupling persists with the object.
 
+**Type system**: every plop-able object (cube, marker, walker, vegetation)
+carries a four-tier type — a required **primary** plus optional
+**secondary**, **tertiary** and **quaternary** tiers. The types are
+*classification only*: they change nothing about rendering or behavior. The
+allowed values at each tier are defined in the separate data file
+[`types.json`](types.json), whose structure is a nested tree: each primary node
+lists its secondary children, each secondary lists its tertiary children, and
+each tertiary lists its quaternary values. The hierarchy is enforced by that
+structure — a secondary type is only available under its primary, a tertiary
+only under its primary + secondary, and so on, so an object of primary type
+*x* can only take secondary types belonging to *x*. Defaults are
+**primary = GENERIC**, and **UNDEFINED** for the other three tiers. The file is
+loaded with `fetch('types.json')`; if the fetch fails (e.g. the page opened
+directly via `file://`) a built-in default identical to the committed file is
+used, so the page stays self-contained. Changing a tier in the object dialog
+re-validates the tiers below it against the hierarchy — a value that is no
+longer available under the new choice is reset to that tier's default (or the
+first available value), never to a value that does not exist under its parents.
+Old saves whose objects predate the type system (no `types` field) migrate to
+the defaults on load. The types persist with the object in the scene. The
+object dialog shows the four tiers as cascading selects (shown only for
+plop-able objects; the tree is not plop-able so it never shows one).
+
 **Tile context**: the object dialog also reports the tile the object sits in,
 read off the tile(s) — water status (wet/land against the water datum), the
 texture class(es) across the footprint (or — if none), the field value at the

@@ -1,0 +1,23 @@
+{
+  "primary": [
+    {
+      "value": "GENERIC",
+      "secondary": [
+        {
+          "value": "UNDEFINED",
+          "tertiary": [
+            { "value": "UNDEFINED", "quaternary": ["UNDEFINED", "GENERIC"] },
+            { "value": "GENERIC", "quaternary": ["UNDEFINED", "GENERIC"] }
+          ]
+        },
+        {
+          "value": "GENERIC",
+          "tertiary": [
+            { "value": "UNDEFINED", "quaternary": ["UNDEFINED", "GENERIC"] },
+            { "value": "GENERIC", "quaternary": ["UNDEFINED", "GENERIC"] }
+          ]
+        }
+      ]
+    }
+  ]
+}
