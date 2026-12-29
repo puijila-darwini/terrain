@@ -148,6 +148,19 @@
   #terrainDialog .cornerrow{display:flex;gap:6px}
   #terrainDialog .cornerrow label{flex:1;display:flex;align-items:center;gap:4px}
   #terrainDialog .cornerrow select{flex:0 0 auto;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  /* collapsible subsections in the terrain dialog: the head toggles the body
+     that follows it */
+  #terrainDialog .section{margin-top:10px}
+  #terrainDialog .section-head{display:flex;align-items:center;justify-content:space-between;width:100%;padding:3px 8px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--straw);background:rgba(107,63,160,0.18);border:1px solid var(--royal-soft);border-radius:2px;cursor:pointer}
+  #terrainDialog .section-head:hover{border-color:var(--straw)}
+  #terrainDialog .section-head .chev{font-size:10px;color:var(--straw-soft)}
+  #terrainDialog .section-body{margin-top:2px}
+  #terrainDialog .section-body .row{margin-top:8px}
+  #terrainDialog .section-body #loadBtn{margin-top:8px}
+  /* the edge selector: a compact 2x2 grid so all four edges are visible */
+  #terrainDialog .edge-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  #terrainDialog .edge-grid label{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--straw-soft)}
+  #terrainDialog .edge-grid select{flex:1;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
   #terrainDialog input[type=checkbox]{width:14px;height:14px;margin-left:2px}
   #terrainDialog #newTerrainBtn{width:100%;margin-top:12px}
   #terrainDialog #exportSceneBtn,#terrainDialog #importSceneBtn{width:100%;margin-top:8px}
@@ -440,112 +453,146 @@
     <h3>terrain</h3>
     <button id="generateClose" type="button" title="close">×</button>
   </div>
-  <div class="row">
-    <label>name</label>
-    <input type="text" id="nameInput" value="New Terrain" spellcheck="false">
-  </div>
-  <button id="loadBtn" type="button">load image…</button>
-  <input type="file" id="fileInput" accept="image/*" hidden>
-  <div class="row">
-    <label>map size <span class="val" id="resVal">128</span></label>
-    <input type="range" id="resSlider" min="32" max="256" step="16" value="128">
-  </div>
-  <div class="row">
-    <label>seed <span class="val" id="seedVal">1337</span></label>
-    <div class="seedrow">
-      <input type="number" id="seedInput" min="0" max="999999" value="1337">
-      <button id="seedRandBtn" type="button" title="random seed">rand</button>
+  <div class="section">
+    <button type="button" class="section-head"><span class="section-title">map</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <label>name</label>
+        <input type="text" id="nameInput" value="New Terrain" spellcheck="false">
+      </div>
+      <button id="loadBtn" type="button">load image…</button>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+      <div class="row">
+        <label>map size <span class="val" id="resVal">128</span></label>
+        <input type="range" id="resSlider" min="32" max="256" step="16" value="128">
+      </div>
+      <div class="row">
+        <label>seed <span class="val" id="seedVal">1337</span></label>
+        <div class="seedrow">
+          <input type="number" id="seedInput" min="0" max="999999" value="1337">
+          <button id="seedRandBtn" type="button" title="random seed">rand</button>
+        </div>
+      </div>
     </div>
   </div>
-  <div class="row">
-    <label>noise scale <span class="val" id="noiseScaleVal">16</span></label>
-    <input type="range" id="noiseScaleSlider" min="2" max="48" step="2" value="16" title="noise cell size (smaller = finer detail)">
-  </div>
-  <div class="row">
-    <label>octaves <span class="val" id="octavesVal">3</span></label>
-    <input type="range" id="octavesSlider" min="1" max="8" step="1" value="3" title="noise octaves (more = finer detail)">
-  </div>
-  <div class="row">
-    <label>persistence <span class="val" id="persistenceVal">0.50</span></label>
-    <input type="range" id="persistenceSlider" min="0" max="1" step="0.05" value="0.5" title="amplitude of each octave relative to the previous (lower = finer detail dominates)">
-  </div>
-  <div class="row">
-    <label>lacunarity <span class="val" id="lacunarityVal">2.00</span></label>
-    <input type="range" id="lacunaritySlider" min="1" max="4" step="0.5" value="2" title="frequency multiplier per octave">
-  </div>
-  <div class="row">
-    <label>height scale <span class="val" id="heightScaleVal">1.00</span></label>
-    <input type="range" id="heightScaleSlider" min="0.2" max="2" step="0.05" value="1" title="true height scaling of the heightmap data (not the render height)">
-  </div>
-  <div class="row">
-    <label>water <span class="val" id="waterVal">0.50</span></label>
-    <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
-  </div>
-  <div class="row">
-    <label>edges (water / land / freeform) <span class="val" id="edgesVal">free / free / free / free</span></label>
-    <div class="cornerrow">
-      <label>N <select id="edgeN"></select></label>
-      <label>E <select id="edgeE"></select></label>
-      <label>S <select id="edgeS"></select></label>
-      <label>W <select id="edgeW"></select></label>
+  <div class="section">
+    <button type="button" class="section-head"><span class="section-title">noise</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <label>noise scale <span class="val" id="noiseScaleVal">16</span></label>
+        <input type="range" id="noiseScaleSlider" min="2" max="48" step="2" value="16" title="noise cell size (smaller = finer detail)">
+      </div>
+      <div class="row">
+        <label>octaves <span class="val" id="octavesVal">3</span></label>
+        <input type="range" id="octavesSlider" min="1" max="8" step="1" value="3" title="noise octaves (more = finer detail)">
+      </div>
+      <div class="row">
+        <label>persistence <span class="val" id="persistenceVal">0.50</span></label>
+        <input type="range" id="persistenceSlider" min="0" max="1" step="0.05" value="0.5" title="amplitude of each octave relative to the previous (lower = finer detail dominates)">
+      </div>
+      <div class="row">
+        <label>lacunarity <span class="val" id="lacunarityVal">2.00</span></label>
+        <input type="range" id="lacunaritySlider" min="1" max="4" step="0.5" value="2" title="frequency multiplier per octave">
+      </div>
     </div>
   </div>
-  <div class="row">
-    <label>edge radius <span class="val" id="edgeRadiusVal">0.35</span></label>
-    <input type="range" id="edgeRadiusSlider" min="0.1" max="0.75" step="0.05" value="0.35" title="how far the edge constraint spreads (fraction of the map)">
-  </div>
-  <div class="row">
-    <label>river <span class="val" id="riverVal">off</span></label>
-    <input type="checkbox" id="riverOn">
-  </div>
-  <div class="row">
-    <div class="cornerrow">
-      <label>enters from <select id="riverEnter"></select></label>
-      <label>exits at <select id="riverExit"></select></label>
+  <div class="section">
+    <button type="button" class="section-head"><span class="section-title">height &amp; water</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <label>height scale <span class="val" id="heightScaleVal">1.00</span></label>
+        <input type="range" id="heightScaleSlider" min="0.2" max="2" step="0.05" value="1" title="true height scaling of the heightmap data (not the render height)">
+      </div>
+      <div class="row">
+        <label>water <span class="val" id="waterVal">0.50</span></label>
+        <input type="range" id="waterSlider" min="0" max="1" step="0.01" value="0.5" title="datum level — above is land, below is wet">
+      </div>
     </div>
   </div>
-  <div class="row">
-    <label>enter offset <span class="val" id="riverEnterOffsetVal">0.50</span></label>
-    <input type="range" id="riverEnterOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="how far along the enter edge the river meets the map (0 = first corner, 1 = second)">
-  </div>
-  <div class="row">
-    <label>exit offset <span class="val" id="riverExitOffsetVal">0.50</span></label>
-    <input type="range" id="riverExitOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="how far along the exit edge the river meets the map (0 = first corner, 1 = second)">
-  </div>
-  <div class="row">
-    <label>river width <span class="val" id="riverWidthVal">4</span></label>
-    <input type="range" id="riverWidthSlider" min="1" max="20" step="1" value="4" title="river width in tiles">
-  </div>
-  <div class="row">
-    <label>river depth <span class="val" id="riverDepthVal">0.50</span></label>
-    <input type="range" id="riverDepthSlider" min="0" max="1" step="0.05" value="0.5" title="how deep the valley is (normalised height)">
-  </div>
-  <div class="row">
-    <label>river slope <span class="val" id="riverSlopeVal">0.25</span></label>
-    <input type="range" id="riverSlopeSlider" min="0" max="1" step="0.05" value="0.25" title="how much the riverbed drops from enter to exit (more = valley)">
-  </div>
-  <div class="row">
-    <label>biome seed <span class="val" id="biomeSeedVal">987654</span></label>
-    <div class="seedrow">
-      <input type="number" id="biomeSeedInput" min="0" max="999999" value="987654">
-      <button id="biomeSeedRandBtn" type="button" title="random seed">rand</button>
+  <div class="section">
+    <button type="button" class="section-head"><span class="section-title">edges</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <label>edges (water / land / freeform) <span class="val" id="edgesVal">free / free / free / free</span></label>
+        <div class="edge-grid">
+          <label>N <select id="edgeN"></select></label>
+          <label>E <select id="edgeE"></select></label>
+          <label>S <select id="edgeS"></select></label>
+          <label>W <select id="edgeW"></select></label>
+        </div>
+      </div>
+      <div class="row">
+        <label>edge radius <span class="val" id="edgeRadiusVal">0.35</span></label>
+        <input type="range" id="edgeRadiusSlider" min="0.1" max="0.75" step="0.05" value="0.35" title="how far the edge constraint spreads (fraction of the map)">
+      </div>
     </div>
   </div>
-  <div class="row">
-    <label>biome scale <span class="val" id="biomeScaleVal">16</span></label>
-    <input type="range" id="biomeScaleSlider" min="2" max="48" step="2" value="16" title="biome noise cell size (smaller = finer detail)">
+  <div class="section">
+    <button type="button" class="section-head"><span class="section-title">river</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <label>river <span class="val" id="riverVal">off</span></label>
+        <input type="checkbox" id="riverOn">
+      </div>
+      <div class="row">
+        <div class="cornerrow">
+          <label>enters from <select id="riverEnter"></select></label>
+          <label>exits at <select id="riverExit"></select></label>
+        </div>
+      </div>
+      <div class="row">
+        <label>enter offset <span class="val" id="riverEnterOffsetVal">0.50</span></label>
+        <input type="range" id="riverEnterOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="how far along the enter edge the river meets the map (0 = first corner, 1 = second)">
+      </div>
+      <div class="row">
+        <label>exit offset <span class="val" id="riverExitOffsetVal">0.50</span></label>
+        <input type="range" id="riverExitOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="how far along the exit edge the river meets the map (0 = first corner, 1 = second)">
+      </div>
+      <div class="row">
+        <label>river width <span class="val" id="riverWidthVal">4</span></label>
+        <input type="range" id="riverWidthSlider" min="1" max="20" step="1" value="4" title="river width in tiles">
+      </div>
+      <div class="row">
+        <label>river depth <span class="val" id="riverDepthVal">0.50</span></label>
+        <input type="range" id="riverDepthSlider" min="0" max="1" step="0.05" value="0.5" title="how deep the valley is (normalised height)">
+      </div>
+      <div class="row">
+        <label>river slope <span class="val" id="riverSlopeVal">0.25</span></label>
+        <input type="range" id="riverSlopeSlider" min="0" max="1" step="0.05" value="0.25" title="how much the riverbed drops from enter to exit (longitudinal)">
+      </div>
+      <div class="row">
+        <label>valley slope <span class="val" id="valleySlopeVal">1.00</span></label>
+        <input type="range" id="valleySlopeSlider" min="0" max="1" step="0.05" value="1" title="cross-section shape (0 = flat bottom, 1 = sharp V)">
+      </div>
+    </div>
   </div>
-  <div class="row">
-    <label>grassland <span class="val" id="biomeGrassVal">0.33</span></label>
-    <input type="range" id="biomeGrassSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of grassland (bare) — shares are normalised">
-  </div>
-  <div class="row">
-    <label>scrubland <span class="val" id="biomeScrubVal">0.33</span></label>
-    <input type="range" id="biomeScrubSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of scrubland (small vegetation) — shares are normalised">
-  </div>
-  <div class="row">
-    <label>forest <span class="val" id="biomeForestVal">0.33</span></label>
-    <input type="range" id="biomeForestSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of forest (tall vegetation) — shares are normalised">
+  <div class="section">
+    <button type="button" class="section-head"><span class="section-title">biomes</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <label>biome seed <span class="val" id="biomeSeedVal">987654</span></label>
+        <div class="seedrow">
+          <input type="number" id="biomeSeedInput" min="0" max="999999" value="987654">
+          <button id="biomeSeedRandBtn" type="button" title="random seed">rand</button>
+        </div>
+      </div>
+      <div class="row">
+        <label>biome scale <span class="val" id="biomeScaleVal">16</span></label>
+        <input type="range" id="biomeScaleSlider" min="2" max="48" step="2" value="16" title="biome noise cell size (smaller = finer detail)">
+      </div>
+      <div class="row">
+        <label>grassland <span class="val" id="biomeGrassVal">0.33</span></label>
+        <input type="range" id="biomeGrassSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of grassland (bare) — shares are normalised">
+      </div>
+      <div class="row">
+        <label>scrubland <span class="val" id="biomeScrubVal">0.33</span></label>
+        <input type="range" id="biomeScrubSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of scrubland (small vegetation) — shares are normalised">
+      </div>
+      <div class="row">
+        <label>forest <span class="val" id="biomeForestVal">0.33</span></label>
+        <input type="range" id="biomeForestSlider" min="0" max="1" step="0.01" value="0.33" title="relative share of forest (tall vegetation) — shares are normalised">
+      </div>
+    </div>
   </div>
   <button id="newTerrainBtn" type="button">new terrain</button>
   <button id="exportSceneBtn" type="button">export scene</button>
@@ -837,13 +884,15 @@ let edgeRadius = 0.35;     // how far the edge constraint spreads (0.1..0.75 of 
 // the exit edge, kept just below the water datum so it always reads as water;
 // width in tiles, depth in normalised height units. riverSlope drops the bed
 // from the enter (higher) to the exit (lower) so the channel reads as a
-// valley; riverEnterOffset/riverExitOffset place the river along each edge.
+// valley; valleySlope shapes the cross-section (1 = sharp V, 0 = flat
+// bottom); riverEnterOffset/riverExitOffset place the river along each edge.
 let riverOn = false;
 let riverEnter = 'n';      // the edge the river enters from ('n'|'e'|'s'|'w')
 let riverExit = 's';       // the edge the river exits from
 let riverWidth = 4;        // river width in tiles (1..20)
 let riverDepth = 0.5;      // river depth in normalised height units (0..1)
 let riverSlope = 0.25;     // how much the bed drops from enter to exit (0..1)
+let valleySlope = 1;       // cross-section shape: 0 = flat bottom, 1 = sharp V
 let riverEnterOffset = 0.5; // how far along the enter edge the river meets it (0..1)
 let riverExitOffset = 0.5;  // how far along the exit edge the river meets it (0..1)
 let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
@@ -2516,9 +2565,10 @@ function applyEdgeConstraints(){
 
 // Carve a river along the straight line between a point on the enter edge and
 // a point on the exit edge. The channel is clamped just below the water datum
-// (the bed stays wet), and the outer half of the width falls off smoothly
-// toward the surrounding terrain by riverDepth. The bed drops from the enter
-// (higher) to the exit (lower) by riverSlope, so the channel reads as a valley.
+// (the bed stays wet), and the outer part of the width falls off toward the
+// surrounding terrain by riverDepth. The bed drops from the enter (higher) to
+// the exit (lower) by riverSlope, so the channel reads as a valley; the
+// cross-section is shaped by valleySlope (1 = sharp V, 0 = flat bottom).
 function applyRiver(){
   if (!H || !riverOn) return;
   const W = N + 1;
@@ -2537,7 +2587,9 @@ function applyRiver(){
       const d = distToSegment(x, y, ax, ay, bx, by);
       if (d >= halfW) continue;
       const t = d / halfW;             // 0 at the centreline, 1 at the edge
-      const fall = 1 - smoothstep(t);  // 1 at the centreline, 0 at the edge
+      // the cross-section: valleySlope = 1 is a sharp V (linear walls), 0 a
+      // flat bottom at full depth across the whole width
+      const fall = Math.pow(1 - t, valleySlope);
       // how far along the channel this vertex is (0 at the enter, 1 at the exit)
       let s = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
       s = clamp(s, 0, 1);
@@ -2933,6 +2985,17 @@ document.getElementById('riverExitOffsetSlider').addEventListener('input', e => 
 document.getElementById('riverWidthSlider').addEventListener('input', e => setRiverWidth(+e.target.value));
 document.getElementById('riverDepthSlider').addEventListener('input', e => setRiverDepth(+e.target.value));
 document.getElementById('riverSlopeSlider').addEventListener('input', e => setRiverSlope(+e.target.value));
+document.getElementById('valleySlopeSlider').addEventListener('input', e => setValleySlope(+e.target.value));
+// terrain dialog: collapsible subsections — the section head toggles the body
+// that follows it
+document.querySelectorAll('#terrainDialog .section-head').forEach(h =>
+  h.addEventListener('click', () => {
+    const body = h.nextElementSibling;
+    const hiding = body.style.display !== 'none';
+    body.style.display = hiding ? 'none' : '';
+    h.setAttribute('aria-expanded', String(!hiding));
+    h.querySelector('.chev').textContent = hiding ? '▸' : '▾';
+  }));
 document.getElementById('biomeSeedInput').addEventListener('change', e => setBiomeSeed(+e.target.value));
 document.getElementById('biomeSeedRandBtn').addEventListener('click', () => setBiomeSeed(Math.floor(Math.random() * 1000000)));
 document.getElementById('biomeScaleSlider').addEventListener('input', e => setBiomeScale(+e.target.value));
@@ -3472,6 +3535,13 @@ function setRiverSlope(s){
   // non-live: record the river slope; the terrain is rebuilt when "new terrain" is pressed
   riverSlope = clamp(s, 0, 1);
   document.getElementById('riverSlopeVal').textContent = riverSlope.toFixed(2);
+}
+
+function setValleySlope(s){
+  // non-live: record the valley slope (cross-section shape); the terrain is
+  // rebuilt when "new terrain" is pressed
+  valleySlope = clamp(s, 0, 1);
+  document.getElementById('valleySlopeVal').textContent = valleySlope.toFixed(2);
 }
 
 function setRiverOffset(which, off){
@@ -5755,6 +5825,7 @@ window.__terrain = {
   setRiverWidth,
   setRiverDepth,
   setRiverSlope,
+  setValleySlope,
   setRiverOffset,
   setBiomeSeed,
   setBiomeScale,
@@ -5866,6 +5937,7 @@ window.__terrain = {
   get riverWidth(){ return riverWidth; },
   get riverDepth(){ return riverDepth; },
   get riverSlope(){ return riverSlope; },
+  get valleySlope(){ return valleySlope; },
   get riverEnterOffset(){ return riverEnterOffset; },
   get riverExitOffset(){ return riverExitOffset; },
   get biomeSeed(){ return biomeSeed; },
@@ -5956,7 +6028,7 @@ function buildScene(){
     H: H ? Array.from(H) : null,
     heightScale,
     water,
-    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset } },
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset } },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     biomeGradients: Object.fromEntries(Object.keys(biomeGradients).map(b => [b, { low: [...biomeGradients[b].low], high: [...biomeGradients[b].high] }])),
     lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
@@ -6054,6 +6126,7 @@ function applyScene(scene){
       if (typeof scene.gen.river.width === 'number') riverWidth = clamp(Math.round(scene.gen.river.width), 1, 20);
       if (typeof scene.gen.river.depth === 'number') riverDepth = clamp(scene.gen.river.depth, 0, 1);
       if (typeof scene.gen.river.slope === 'number') riverSlope = clamp(scene.gen.river.slope, 0, 1);
+      if (typeof scene.gen.river.valleySlope === 'number') valleySlope = clamp(scene.gen.river.valleySlope, 0, 1);
       if (typeof scene.gen.river.enterOffset === 'number') riverEnterOffset = clamp(scene.gen.river.enterOffset, 0, 1);
       if (typeof scene.gen.river.exitOffset === 'number') riverExitOffset = clamp(scene.gen.river.exitOffset, 0, 1);
     }
@@ -6200,6 +6273,7 @@ function syncSliders(){
   $('riverWidthSlider').value = riverWidth; $('riverWidthVal').textContent = riverWidth;
   $('riverDepthSlider').value = riverDepth; $('riverDepthVal').textContent = riverDepth.toFixed(2);
   $('riverSlopeSlider').value = riverSlope; $('riverSlopeVal').textContent = riverSlope.toFixed(2);
+  $('valleySlopeSlider').value = valleySlope; $('valleySlopeVal').textContent = valleySlope.toFixed(2);
   // render dialog
   $('heightSlider').value = hs; $('heightVal').textContent = hs;
   $('gridTransSlider').value = gridTransparency; $('gridTransVal').textContent = gridTransparency.toFixed(2);
