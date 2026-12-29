@@ -82,8 +82,9 @@ sy = (di + dj) * (C / 2) − h * hs − camY
 ```
 
 What follows the map on screen: every quad, cliff wall, object (cube, marker,
-walker, vegetation), zone overlay, field gradient/Hessian arrow, and the
-selected object/tile outline — each is re-projected at its rotated tile position
+walker, vegetation, mineral), zone overlay, field gradient/Hessian arrow, and
+the selected object/tile outline — each is re-projected at its rotated tile
+position
 and keeps its isometric appearance, so the whole scene turns as one.
 
 What stays in the storage frame: the heightmap data, biome assignments,
@@ -105,9 +106,10 @@ existing e2e suites pass unchanged.
 
 ## Objects
 
-Four wireframe object types — cube, marker, walker, vegetation — placed on
-tiles via the tool buttons in the **plop** dialog (click to place, right-click
-or the erase tool to remove). *Tree* is no longer placeable but old saves
+Five wireframe object types — cube, marker, walker, vegetation, mineral —
+placed on tiles via the tool buttons in the **plop** dialog (click to place,
+right-click or the erase tool to remove). *Tree* is no longer placeable but
+old saves
 containing trees still load and render. An object sits on the tile's actual top face (average of
 the four corner heights), so it follows the terrain. Picking uses the nearest
 top-face centre within an acceptance radius, so it stays accurate on sloped
@@ -138,7 +140,8 @@ pre-pick `si`/`sj`. The subgrid lines are not drawn by default — the render
 dialog's **show subgrid** checkbox toggles them (faint straw lines at the 1/3
 and 2/3 positions of each tile, height-aware).
 
-**Point lights**: each plop-able object (cube, marker, walker, vegetation) can emit a point
+**Point lights**: each plop-able object (cube, marker, walker, vegetation,
+mineral) can emit a point
 light — toggle it in the object dialog with the **emit light** checkbox, then
 set its colour, luminosity (0–2) and range (0–8 tiles) in the rows that appear
 while the light is on. The light sits at the object's centre, lifted 0.3 tiles
@@ -148,7 +151,8 @@ directional lights. It lights land and bathymetric water, but not the flat
 water surface (which stays one colour). Lights are off by default and persist
 with the object.
 
-**Field sources**: each plop-able object (cube, marker, walker, vegetation) can be coupled
+**Field sources**: each plop-able object (cube, marker, walker, vegetation,
+mineral) can be coupled
 to a field as a signed source or sink — pick the field in the object dialog
 (— none — or the field list), then set the strength (−2 to 2, positive =
 source, negative = sink), the range (0 to 16 tiles) and the falloff
@@ -191,11 +195,16 @@ assign by hand at the same size. In the plop dialog the three vegetation
 leaves are size presets (herb = 1, shrub = 3, tree = 8); clicking one selects
 the vegetation tool and moves the size slider to that tier's canonical size,
 and the size slider in turn re-highlights the matching leaf. Mineral is a
-classification-only branch: `LANDSCAPING` → `MINERAL` →
-`COBBLE`/`BOULDER`/`CAIRN` (each with quaternary UNDEFINED or GENERIC). It is
-not plop-able — there is no mineral object — so it appears only as options in
-the object dialog's cascading type selects, assignable by hand on any plop-able
-object.
+plop-able branch: `LANDSCAPING` → `MINERAL` →
+`COBBLE`/`BOULDER`/`CAIRN` (each with quaternary UNDEFINED or GENERIC). Its
+tertiary is derived from plop size by `mineralTertiaryBySize` — size 1 =
+COBBLE, sizes 2–5 = BOULDER, sizes 6–8 = CAIRN (quaternary is always
+UNDEFINED). In the plop dialog the three mineral leaves are size presets
+(cobble = 1, boulder = 3, cairn = 8); clicking one selects the mineral tool and
+moves the size slider to that tier's canonical size, and the size slider in
+turn re-highlights the matching leaf. Mineral is hand-placed only (no biome
+auto-placement) and carries no per-object shape properties beyond the
+size-derived dimensions (see [Mineral](#mineral)).
 
 **Tile context**: the object dialog also reports the tile the object sits in,
 read off the tile(s) — water status (wet/land against the water datum), the
@@ -621,6 +630,28 @@ source (see [Objects](#objects)) and persists in the scene with its properties
 vegetation collapses it to a single tile and gives it the current plop size's
 dimensions.
 
+## Mineral
+
+The **mineral** is a single-tile object type (size is always 1) drawn as a
+stone-coloured (`#A58F73`) wireframe **cuboid**. Click to place one. The plop
+dialog's **size** slider sets the mineral's size at plop time (1–8, linear in
+between): size 1 is a small cobble (height 0.05, base 1/3 of a grid tile) and
+size 8 a big cairn (height 0.5, base a whole grid tile). The size also sets
+the type's tertiary (see [Type system](#objects) — size 1 = COBBLE, 2–5 =
+BOULDER, 6–8 = CAIRN). The size slider is the single source of the dimensions —
+unlike the vegetation there are no per-object shape rows in the object dialog.
+The cairn (size 6–8) renders as a stack of two stones: a base cuboid at 60% of
+the total height and a smaller one (70% of the base width, 40% of the height)
+on top, so it reads as a pile of stones rather than a single block.
+
+Unlike the vegetation, the mineral does not block walkers (like the cube and
+marker). It is hand-placed only — the biome auto-placement does not create
+minerals. Like every plop-able object the mineral carries a point light and a
+field source (see [Objects](#objects)) and persists in the scene with its
+properties (see [Scene persistence](#scene-persistence)). Retyping a
+multi-tile object to mineral collapses it to a single tile and gives it the
+current plop size's dimensions.
+
 ## Time
 
 The **time** dialog (toggled by the *time* button in the bottom menu bar)
@@ -1003,6 +1034,7 @@ node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 24/24 assertions; exit 0 on pass
 node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
+node mineral-e2e.js     # 28/28 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
 node types-e2e.js       # 36/36 assertions; exit 0 on pass
 ```
@@ -1329,6 +1361,21 @@ it is unblocked; that all properties survive a reload; and that re-typing a
 multi-tile cube to vegetation collapses it to a single tile with the current
 plop size's dimensions and both ratios of 1. It also asserts no unexpected
 page/console errors.
+
+`mineral-e2e.js` verifies the mineral object: that the plop dialog's mineral
+group offers the cobble/boulder/cairn leaves and a click on the cobble leaf
+(size-1 preset) places a single-tile mineral with the plop-size-1 defaults
+(msize 1/3, mheight 0.05, classified LANDSCAPING/MINERAL/COBBLE/UNDEFINED);
+that the plop size slider drives the tertiary (size 1 = COBBLE, 4 = BOULDER,
+8 = CAIRN) and the dimensions linearly (size 4 = the midpoint, size 8 = cairn
+with msize 1, mheight 0.5); that it is drawn on the canvas as a stone-coloured
+wireframe cuboid (`#A58F73`) and that the cairn (size 8) draws more stone
+pixels than the baseline (the two-stone stack); that the object dialog shows
+the mineral type label and the light block (it is plop-able) with no
+vegetation props; that all properties survive a reload (msize, mheight and the
+tertiary); and that re-typing a multi-tile cube to mineral collapses it to a
+single tile with the current plop size's dimensions, classified COBBLE at
+size 1. It also asserts no unexpected page/console errors.
 
 `types-e2e.js` verifies the four-tier type system: that the served
 `types.json` parses with the expected hierarchy (the GENERIC primary and the

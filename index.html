@@ -624,11 +624,21 @@
         <button type="button" data-tool="vegetation" data-veg="TREE">tree</button>
       </div>
     </div>
+    <div class="plopgrp">
+      <button class="plopgrphead" type="button" aria-expanded="true">
+        <span class="plopgrpchev">▾</span>mineral
+      </button>
+      <div class="plopgrpbody tools">
+        <button type="button" data-tool="mineral" data-mineral="COBBLE">cobble</button>
+        <button type="button" data-tool="mineral" data-mineral="BOULDER">boulder</button>
+        <button type="button" data-tool="mineral" data-mineral="CAIRN">cairn</button>
+      </div>
+    </div>
     <button type="button" data-tool="erase">erase</button>
   </div>
   <div class="row">
     <label>size <span class="val" id="sizeVal">1</span></label>
-    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square); vegetation: 1 = herb, 8 = tree">
+    <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square); vegetation: 1 = herb, 8 = tree; mineral: 1 = cobble, 8 = cairn">
   </div>
   <button id="clearAllBtn" type="button">clear all</button>
 </div>
@@ -747,7 +757,7 @@ let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
 let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
 let trackedObject = null;   // the singleton tracked object: the camera stays centred on it while it moves (zoom + rotate stay free)
-let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'vegetation' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
+let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'vegetation' | 'mineral' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
 let genSeed = 1337;     // random seed for the demo noise field
@@ -2765,6 +2775,8 @@ document.querySelectorAll('[data-tool]').forEach(b =>
     // a vegetation leaf (herb / shrub / tree) is a size preset: it selects
     // the vegetation tool and moves the size slider to that leaf's size
     if (b.dataset.veg) setObjSize(VEG_PRESET_SIZE[b.dataset.veg]);
+    // a mineral leaf (cobble / boulder / cairn) is a size preset too
+    if (b.dataset.mineral) setObjSize(MINERAL_PRESET_SIZE[b.dataset.mineral]);
   }));
 document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('tileClose').addEventListener('click', deselect);
@@ -3265,7 +3277,7 @@ window.addEventListener('drop', e => {
 });
 
 // ---------- objects ----------
-const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0', vegetation: '#4CAF50' };
+const OBJ_COLORS = { tree: '#8A5BC7', cube: '#8FB3A3', marker: '#F2E6A6', walker: '#6B3FA0', vegetation: '#4CAF50', mineral: '#A58F73' };
 const STORE_KEY = 'terrain-objects-v1';
 
 // ---------- four-tier type system ----------
@@ -3426,7 +3438,7 @@ function loadObjects(data){
     objects = Array.isArray(arr) ? arr
       .filter(o =>
         o && typeof o.i === 'number' && typeof o.j === 'number' &&
-        ['tree', 'cube', 'marker', 'walker', 'vegetation'].includes(o.type))
+        ['tree', 'cube', 'marker', 'walker', 'vegetation', 'mineral'].includes(o.type))
       // v1 entries have no size; default to 1 so old objects load unchanged.
       // v2 entries have no sub-tile; default to 1 (the footprint centre) so
       // old objects keep their exact previous position.
@@ -3452,6 +3464,7 @@ function loadObjects(data){
         o.next = simTime + baseStepInterval(o);
       }
       if (o.type === 'vegetation') ensureVegetationDefaults(o);
+      if (o.type === 'mineral') ensureMineralDefaults(o);
     }
     // restore the tracked object (a singleton; the flag travels with the object)
     trackedObject = objects.find(o => o.tracked) || null;
@@ -3465,6 +3478,7 @@ function placeObject(i, j, type, size, si, sj){
   size = clamp(size, 1, N);
   if (type === 'walker') size = 1; // a walker is always a single tile
   if (type === 'vegetation') size = 1; // vegetation is always a single tile (its size comes from the plop size slider)
+  if (type === 'mineral') size = 1; // a mineral is always a single tile (its size comes from the plop size slider)
   // top-left tile of a `size`×`size` footprint centred on the clicked tile,
   // clamped so the whole footprint stays in bounds
   const i0 = clamp(i - Math.floor((size - 1) / 2), 0, N - size);
@@ -3484,6 +3498,7 @@ function placeObject(i, j, type, size, si, sj){
     if (k >= 0){
       objects[k].type = type;
       if (type === 'vegetation') objects[k].size = 1; // re-typed to vegetation: single-tile footprint
+      if (type === 'mineral') objects[k].size = 1; // re-typed to mineral: single-tile footprint
     }
     else objects.push({ i: i0, j: j0, type, size,
       si: (typeof si === 'number' && si >= 0 && si <= 2) ? si : 1,
@@ -3520,6 +3535,24 @@ function placeObject(i, j, type, size, si, sj){
       normalizeTypes(o);
     }
     if (type === 'vegetation') ensureVegetationDefaults(o); // fills in what is missing (blocks)
+    if (type === 'mineral'){
+      // the plop size slider sets the mineral's size: a small cobble at 1,
+      // a big cairn at 8, linear in between (base width 1/3..1 of a tile,
+      // total height 0.05..0.5 heightmap units)
+      const d = mineralDims(objSize);
+      o.msize = d.msize;
+      o.mheight = d.mheight;
+      // classify by size: the plop size slider drives the tertiary type
+      // (cobble = smallest, cairn = largest)
+      o.types = {
+        primary: 'LANDSCAPING',
+        secondary: 'MINERAL',
+        tertiary: mineralTertiaryBySize(objSize),
+        quaternary: 'UNDEFINED',
+      };
+      normalizeTypes(o);
+    }
+    if (type === 'mineral') ensureMineralDefaults(o);
   }
   // if the selected object was erased, drop the selection
   if (selectedObject && !objects.includes(selectedObject)) deselect();
@@ -3766,10 +3799,10 @@ function updateDialog(){
     vegetationProps.style.display = 'none';
   }
   document.getElementById('objMoveTo').disabled = o.type !== 'walker';
-  // light block: every plop-able object (cube, marker, walker, vegetation)
-  // can emit light; the tree is not plop-able so it never gets one
+  // light block: every plop-able object (cube, marker, walker, vegetation,
+  // mineral) can emit light; the tree is not plop-able so it never gets one
   const lightProps = document.getElementById('lightProps');
-  const plopType = o.type === 'cube' || o.type === 'marker' || o.type === 'walker' || o.type === 'vegetation';
+  const plopType = o.type === 'cube' || o.type === 'marker' || o.type === 'walker' || o.type === 'vegetation' || o.type === 'mineral';
   lightProps.style.display = plopType ? 'block' : 'none';
   if (plopType){
     ensureLightDefaults(o);
@@ -4498,6 +4531,40 @@ function vegetationTertiaryBySize(size){
 // convenient named stops on it
 const VEG_PRESET_SIZE = { HERB: 1, SHRUB: 3, TREE: 8 };
 
+// mineral dimensions for a plop size (1..8): size 1 is a small cobble
+// (height 0.05, 1/3-tile base), size 8 a big cairn (height 0.5, whole-tile
+// base), linear in between
+function mineralDims(size){
+  const t = (clamp(size, 1, 8) - 1) / 7;
+  return {
+    msize: 1 / 3 + (2 / 3) * t,
+    mheight: 0.05 + 0.45 * t,
+  };
+}
+
+// Map a mineral plop size (1-8) to its tertiary type under the
+// LANDSCAPING/MINERAL branch: the smallest is a cobble, medium sizes are
+// boulders, the largest are cairns
+function mineralTertiaryBySize(size){
+  const s = clamp(size, 1, 8);
+  if (s <= 1) return 'COBBLE';
+  if (s <= 5) return 'BOULDER';
+  return 'CAIRN';
+}
+
+// canonical plop size per mineral tertiary — the presets the plop dialog's
+// mineral leaves use (cobble = smallest, boulder = middle of its range, cairn
+// = largest); the size slider is the single source of truth and the leaves
+// are convenient named stops on it
+const MINERAL_PRESET_SIZE = { COBBLE: 1, BOULDER: 3, CAIRN: 8 };
+
+// fill in mineral properties an object may be missing (older saves)
+function ensureMineralDefaults(o){
+  if (typeof o.msize !== 'number' || o.msize < 1 / 3 || o.msize > 1) o.msize = 1 / 3;
+  if (typeof o.mheight !== 'number' || o.mheight < 0) o.mheight = 0.05;
+  if (!o.types) o.types = { primary: 'LANDSCAPING', secondary: 'MINERAL', tertiary: 'COBBLE', quaternary: 'UNDEFINED' };
+}
+
 // trunk and foliage heights derived from the total height and the
 // foliage/trunk height ratio: trunk + foliage = height
 function vegetationHeights(o){
@@ -4696,13 +4763,19 @@ function setTool(type){
 
 // highlight the active tool. For vegetation the active leaf is the one
 // matching the current size (herb = 1, shrub = 2-5, tree = 6-8), so the size
-// slider and the vegetation tree always agree
+// slider and the vegetation tree always agree; same for mineral (cobble = 1,
+// boulder = 2-5, cairn = 6-8)
 function refreshToolActive(){
   const veg = tool === 'vegetation' ? vegetationTertiaryBySize(objSize) : null;
-  document.querySelectorAll('[data-tool]').forEach(b =>
-    b.classList.toggle('active', b.dataset.veg
-      ? (b.dataset.tool === 'vegetation' && b.dataset.veg === veg)
-      : (b.dataset.tool === tool)));
+  const mineral = tool === 'mineral' ? mineralTertiaryBySize(objSize) : null;
+  document.querySelectorAll('[data-tool]').forEach(b => {
+    if (b.dataset.veg)
+      b.classList.toggle('active', b.dataset.tool === 'vegetation' && b.dataset.veg === veg);
+    else if (b.dataset.mineral)
+      b.classList.toggle('active', b.dataset.tool === 'mineral' && b.dataset.mineral === mineral);
+    else
+      b.classList.toggle('active', b.dataset.tool === tool);
+  });
 }
 
 // nearest tile whose top-face centre is under the cursor (screen px)
@@ -4957,6 +5030,19 @@ function drawObjectShape(type, cx, cy, s, color, o){
     const hTs = hT * hs * scale, hFs = hF * hs * scale;
     drawWireframeCuboid(cx, cy, C * trunk * scale, (C / 2) * trunk * scale, hTs, color || OBJ_COLORS[type]);
     drawWireframeCuboid(cx, cy - hTs, C * foliage * scale, (C / 2) * foliage * scale, hFs, color || OBJ_COLORS[type]);
+  } else if (type === 'mineral'){
+    // a rock: a wireframe cuboid whose base (a fraction of a tile) and height
+    // (heightmap units) come from the plop size; the cairn (the largest) is
+    // a stack of two stones — a wider base with a smaller one on top — so it
+    // reads as a pile of stones rather than a single block
+    const base = C * o.msize * scale, c = (C / 2) * o.msize * scale;
+    const h = o.mheight * hs * scale;
+    if (o.types && o.types.tertiary === 'CAIRN'){
+      drawWireframeCuboid(cx, cy, base, c, h * 0.6, color || OBJ_COLORS[type]);
+      drawWireframeCuboid(cx, cy - h * 0.6, base * 0.7, c * 0.7, h * 0.4, color || OBJ_COLORS[type]);
+    } else {
+      drawWireframeCuboid(cx, cy, base, c, h, color || OBJ_COLORS[type]);
+    }
   }
 }
 
@@ -5157,7 +5243,7 @@ function setWaterOpacity(v){
 function setObjSize(s){
   objSize = clamp(s, 1, 8);
   document.getElementById('sizeVal').textContent = objSize;
-  if (tool === 'vegetation') refreshToolActive(); // keep the active leaf in sync
+  if (tool === 'vegetation' || tool === 'mineral') refreshToolActive(); // keep the active leaf in sync
 }
 
 // ---------- lighting control ----------
@@ -5395,6 +5481,7 @@ window.__terrain = {
   objects: () => objects.slice(),
   walkers: () => objects.filter(o => o.type === 'walker').slice(),
   vegetation: () => objects.filter(o => o.type === 'vegetation').slice(),
+  mineral: () => objects.filter(o => o.type === 'mineral').slice(),
   selectedObject: () => selectedObject,
   selectedTile: () => selectedTile,
   get trackedObject(){ return trackedObject; },
