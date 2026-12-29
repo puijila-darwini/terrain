@@ -72,6 +72,13 @@
   .tools{display:flex;gap:4px;margin-top:4px}
   .tools button{flex:1;padding:4px 4px;font-size:11px}
   .tools button.active{border-color:var(--straw);background:rgba(242,230,166,0.18)}
+  /* the plop dialog's hierarchical tool tree: category heads (objects,
+     vegetation) collapse / expand their group of tools; erase is a
+     standalone action, not a placeable thing */
+  #plopDialog .ploptree{display:flex;flex-direction:column;gap:4px;margin-top:12px}
+  #plopDialog .plopgrphead{display:flex;align-items:center;gap:6px;width:100%;padding:4px 8px;font-size:11px;text-align:left;color:var(--straw)}
+  #plopDialog .plopgrpchev{font-size:9px;color:var(--straw-soft)}
+  #plopDialog .ploptree > button{width:100%}
 
   #dropzone{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;background:rgba(7,19,16,0.72);cursor:pointer}
   #dropzone .box{border:2px dashed var(--straw-gold);padding:30px 50px;font-size:15px;color:var(--straw);text-align:center;border-radius:4px;letter-spacing:0.5px}
@@ -595,13 +602,31 @@
   </div>
   <div class="row">
     <label>objects <span class="val" id="objVal">0</span></label>
-    <div class="tools">
-      <button type="button" data-tool="cube">cube</button>
-      <button type="button" data-tool="marker">marker</button>
-      <button type="button" data-tool="walker">walker</button>
-      <button type="button" data-tool="vegetation">vegetation</button>
-      <button type="button" data-tool="erase">erase</button>
+  </div>
+  <div class="ploptree">
+    <div class="plopgrp">
+      <button class="plopgrphead" type="button" aria-expanded="true">
+        <span class="plopgrpchev">▾</span>objects
+      </button>
+      <div class="plopgrpbody tools">
+        <button type="button" data-tool="cube">cube</button>
+        <button type="button" data-tool="marker">marker</button>
+        <button type="button" data-tool="walker">walker</button>
+      </div>
     </div>
+    <div class="plopgrp">
+      <button class="plopgrphead" type="button" aria-expanded="true">
+        <span class="plopgrpchev">▾</span>vegetation
+      </button>
+      <div class="plopgrpbody tools">
+        <button type="button" data-tool="vegetation" data-veg="HERB">herb</button>
+        <button type="button" data-tool="vegetation" data-veg="SHRUB">shrub</button>
+        <button type="button" data-tool="vegetation" data-veg="TREE">tree</button>
+      </div>
+    </div>
+    <button type="button" data-tool="erase">erase</button>
+  </div>
+  <div class="row">
     <label>size <span class="val" id="sizeVal">1</span></label>
     <input type="range" id="sizeSlider" min="1" max="8" step="1" value="1" title="footprint in tiles (square); vegetation: 1 = herb, 8 = tree">
   </div>
@@ -2735,7 +2760,12 @@ function setMapRotation(r){
 }
 document.getElementById('rotSelect').addEventListener('change', e => setMapRotation(+e.target.value));
 document.querySelectorAll('[data-tool]').forEach(b =>
-  b.addEventListener('click', () => setTool(b.dataset.tool)));
+  b.addEventListener('click', () => {
+    setTool(b.dataset.tool);
+    // a vegetation leaf (herb / shrub / tree) is a size preset: it selects
+    // the vegetation tool and moves the size slider to that leaf's size
+    if (b.dataset.veg) setObjSize(VEG_PRESET_SIZE[b.dataset.veg]);
+  }));
 document.getElementById('objClose').addEventListener('click', deselect);
 document.getElementById('tileClose').addEventListener('click', deselect);
 document.getElementById('timeClose').addEventListener('click', () => showDialog('timeDialog', false));
@@ -2747,6 +2777,15 @@ document.getElementById('generateClose').addEventListener('click', () => showDia
 document.getElementById('editClose').addEventListener('click', () => showDialog('editDialog', false));
 document.getElementById('plopClose').addEventListener('click', () => showDialog('plopDialog', false));
 document.getElementById('clearAllBtn').addEventListener('click', () => clearObjects());
+// plop tool tree: a category head collapses / expands its group of tools
+document.querySelectorAll('#plopDialog .plopgrphead').forEach(h =>
+  h.addEventListener('click', () => {
+    const body = h.closest('.plopgrp').querySelector('.plopgrpbody');
+    const hiding = body.style.display !== 'none';
+    body.style.display = hiding ? 'none' : '';
+    h.setAttribute('aria-expanded', String(!hiding));
+    h.querySelector('.plopgrpchev').textContent = hiding ? '▸' : '▾';
+  }));
 document.getElementById('renderClose').addEventListener('click', () => showDialog('renderDialog', false));
 // bottom menu bar: one button per dialog, opening and closing them. The
 // object and tile dialogs only exist while their selection is live, so their
@@ -4448,6 +4487,12 @@ function vegetationTertiaryBySize(size){
   return 'TREE';
 }
 
+// canonical plop size per vegetation tertiary — the presets the plop dialog's
+// tree leaves use (herb = smallest, shrub = middle of its range, tree =
+// largest); the size slider is the single source of truth and the leaves are
+// convenient named stops on it
+const VEG_PRESET_SIZE = { HERB: 1, SHRUB: 3, TREE: 8 };
+
 // trunk and foliage heights derived from the total height and the
 // foliage/trunk height ratio: trunk + foliage = height
 function vegetationHeights(o){
@@ -4641,8 +4686,18 @@ function isOutOfZone(o){
 
 function setTool(type){
   tool = type;
+  refreshToolActive();
+}
+
+// highlight the active tool. For vegetation the active leaf is the one
+// matching the current size (herb = 1, shrub = 2-5, tree = 6-8), so the size
+// slider and the vegetation tree always agree
+function refreshToolActive(){
+  const veg = tool === 'vegetation' ? vegetationTertiaryBySize(objSize) : null;
   document.querySelectorAll('[data-tool]').forEach(b =>
-    b.classList.toggle('active', b.dataset.tool === type));
+    b.classList.toggle('active', b.dataset.veg
+      ? (b.dataset.tool === 'vegetation' && b.dataset.veg === veg)
+      : (b.dataset.tool === tool)));
 }
 
 // nearest tile whose top-face centre is under the cursor (screen px)
@@ -5097,6 +5152,7 @@ function setWaterOpacity(v){
 function setObjSize(s){
   objSize = clamp(s, 1, 8);
   document.getElementById('sizeVal').textContent = objSize;
+  if (tool === 'vegetation') refreshToolActive(); // keep the active leaf in sync
 }
 
 // ---------- lighting control ----------

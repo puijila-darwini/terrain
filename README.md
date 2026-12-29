@@ -186,7 +186,10 @@ Vegetation is the only type with a non-GENERIC primary: it is classified as
 TREE (quaternary is always UNDEFINED). Both the plop path and the biome
 auto-placement path use the same mapping, so biome vegetation (scrubland =
 size 2 → SHRUB, forest = size 7 → TREE) carries exactly the type a user would
-assign by hand at the same size.
+assign by hand at the same size. In the plop dialog the three vegetation
+leaves are size presets (herb = 1, shrub = 3, tree = 8); clicking one selects
+the vegetation tool and moves the size slider to that tier's canonical size,
+and the size slider in turn re-highlights the matching leaf.
 
 **Tile context**: the object dialog also reports the tile the object sits in,
 read off the tile(s) — water status (wet/land against the water datum), the
@@ -819,10 +822,13 @@ dialog:
 - **edit** (bottom-right) — the terrain-editing panel: the four lasso tools
   (*flatten*, *raise*, *lower*, *smooth*), the **terrain** amount slider and
   **undo**.
-- **plop** (top-left, under the card) — the object panel: the object tools
-  (*cube*, *marker*, *walker*, *erase*), the object count and the **size**
-  slider (footprint in tiles), plus a **clear all** button that wipes every
-  object from the board.
+- **plop** (top-left, under the card) — the object panel: a hierarchical tool
+  tree with two collapsible groups — *objects* (*cube*, *marker*, *walker*) and
+  *vegetation* (*herb*, *shrub*, *tree* — size presets of 1, 3 and 8), plus a
+  standalone *erase* action, the object count and the **size** slider (footprint
+  in tiles — the single source of truth for `objSize`; the active vegetation
+  leaf follows it), plus a **clear all** button that wipes every object from the
+  board.
 - **time** (bottom-right) — the simulation clock and the day cycle (the sun's
   daily motion, its length, and where it sits in the cycle).
 - **light** (top-right) — the lighting.
@@ -982,7 +988,7 @@ node fields-e2e.js        # 74/74 assertions; exit 0 on pass
 node texture-e2e.js       # 41/41 assertions; exit 0 on pass
 node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
-node smoke-refactor.js  # 16/16 assertions; exit 0 on pass
+node smoke-refactor.js  # 23/23 assertions; exit 0 on pass
 node wasd-e2e.js        # 20/20 assertions; exit 0 on pass
 node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
 node generate-e2e.js    # 25/25 assertions; exit 0 on pass
@@ -1300,10 +1306,10 @@ current (non-live) generation-slider values — with the water level back to
 gone from the DOM while `regenerate()` (the API) rebuilds only the heightmap
 and keeps every collection.
 
-`vegetation-e2e.js` verifies the vegetation object: that the plop dialog
-offers the vegetation tool and a click places a single-tile vegetation with
-the plop-size-1 defaults (base size 1/3, height 0.05, both ratios 1,
-blocks-walkers checked); that the plop size slider drives the dimensions
+`vegetation-e2e.js` verifies the vegetation object: that the plop dialog's
+vegetation group offers the herb/shrub/tree leaves and a click on the herb leaf
+(size-1 preset) places a single-tile vegetation with the plop-size-1 defaults
+(base size 1/3, height 0.05, both ratios 1, blocks-walkers checked); that the plop size slider drives the dimensions
 linearly (size 4 = the midpoint, size 8 = big tree with base size 1, height
 0.5); that it is drawn on the canvas as two stacked green cuboids (green
 pixels, `#4CAF50`); that the object dialog shows the vegetation properties and
