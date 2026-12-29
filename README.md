@@ -37,10 +37,10 @@ Image pipeline:
 | Escape | close the object properties dialog (deselect); while in move mode, cancel the move (restore the object to its pre-pick position); while in tile-select mode ("move to..."), cancel the selection |
 | move (from the object dialog) | enter move mode: the object follows the cursor; click to drop it, Esc to cancel |
 | move to... (from the object dialog, walkers only) | enter tile-select mode: the next canvas click sets the walker to **toward** locomotion with the clicked tile as target; click again or Esc cancels |
-| drag | pan (grab semantics — terrain follows the cursor); with a terrain tool active, drag draws the lasso outline instead |
-| wheel | zoom, anchored on the cursor |
-| two-finger pinch | zoom |
-| arrow keys | pan |
+| drag | pan (grab semantics — terrain follows the cursor); with a terrain tool active, drag draws the lasso outline instead; **while an object is tracked, panning is disabled** (the camera stays locked on it) |
+| wheel | zoom, anchored on the cursor; while an object is tracked, zoom is scale-only (about the tracked object) |
+| two-finger pinch | zoom (scale-only while tracking) |
+| arrow keys | pan (disabled while tracking) |
 | R / space | reset view |
 
 Images: drag & drop or paste. A procedural demo terrain renders by default,
@@ -663,6 +663,21 @@ footprint (average of the footprint's corner vertices). The **erase** button
 removes the object; **×** or **Escape** closes the dialog (which deselects).
 All dialogs are movable (see the bottom menu bar section).
 
+The **track camera** checkbox makes the selected object the *tracked object* —
+there is only ever one. While tracking, the camera locks onto the object:
+every frame it is re-centred on the object's position, so whenever the object
+moves (a walker stepping, a drop in move mode, …) the camera follows in
+lockstep and the object stays in the middle of the screen. The camera target is
+the inverse of the same projection that draws the object (`displayAt` of the
+object's position plus the mean footprint-corner height), so the object lands
+exactly on screen centre at any zoom and any map rotation. **Zoom (wheel) and
+map rotation stay free while tracking** — they never move the object off
+centre. **Panning (drag / arrow keys) is disabled while tracking** so the two
+camera systems cannot fight. Unchecking the box clears the tracking (deselecting
+the object does not). Erasing or clearing the tracked object clears the
+tracking. The `tracked` flag is stored on the object and survives scene
+reload; on load the camera is re-centred on the tracked object.
+
 The **move** button starts move mode for the selected object: the canvas takes
 on a grab-hand cursor, the object follows the cursor as it moves (the cursor
 itself is the handle — the mouse button need not be held down), and the
@@ -933,6 +948,7 @@ node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
 node name-e2e.js         # 21/21 assertions; exit 0 on pass
 node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
+node track-e2e.js       # 19/19 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1292,6 +1308,21 @@ walker moves freely again once all constraints are removed; and that an
 out-of-zone walker is drawn in muted orange (`#E08A4E`) while an in-zone one
 is not. It also asserts no unexpected page/console errors.
 
+`track-e2e.js` verifies the tracked object: it places a walker, selects it, and
+asserts the object dialog shows the (unchecked) **track camera** checkbox;
+checking it sets the tracked object and centres the camera exactly on the
+object (screen distance computed with the same projection as `drawObjects` —
+`objectPos` + `tileAvg` + `gridScreenPos`); it samples over ~1.6 s while the
+walker wanders and asserts the object stays within 1.5 px of the canvas
+centre on every sample (and that it actually moved); it makes the walker
+stationary, then wheel-zooms and asserts the scale changes while `camX`/`camY`
+stay locked and the object remains centred; it rotates the map and re-checks
+centre; it unchecks and forces a step, asserting the object drifts off-centre
+(no more following); it re-tracks and erases the object, asserting the tracking
+clears; finally it places and tracks a second walker, asserts the object
+carries `tracked: true`, and reloads the page to assert the tracking survives
+and the camera is re-centred. It also asserts no page/console errors.
+
 ## Performance
 
 - **Day-cycle sun is quantised** (2026-12-26): the frame loop syncs
@@ -1328,8 +1359,9 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `pointInPolygon`, `lassoVertices`, `applyLasso`, `setObjSize`, `pushUndo`,
 `undo`, `stepWalkers`, `isWaterTile`, `canEnter`, `render`,
 `findObjectAt`, `selectObject`, `selectTile`, `deselect`,
-`objects`, `walkers`, `selectedObject`, `selectedTile`,
+`objects`, `walkers`, `selectedObject`, `selectedTile`, `trackedObject`,
 `updateTileDialog`, `objectsOnTile`, `walkersTowardTile`,
+`camX`, `camY`, `scale`,
 `simTime`, `timePlaying`, `timeSpeed`, `totalSteps`,
 `toggleTimePlaying`, `setTimeSpeed`, `stepOnce`, `formatSimTime`,
 `N`, `pendingN`, `amount`, `water`, `genSeed`, `genNoiseScale`, `heightScale`,

@@ -200,6 +200,9 @@
   <div class="row"><label>field <span class="val" id="objFieldVal"></span></label></div>
   <div class="row"><label>illumination <span class="val"><span class="swatch" id="objLightSwatch"></span><span id="objLightVal"></span></span></label></div>
   <div class="row"><label>age <span class="val" id="objAgeVal"></span></label></div>
+  <div class="row">
+    <label>track camera <input type="checkbox" id="objTrack"></label>
+  </div>
   <div id="walkerProps" style="display:none">
     <div class="row walker-ctl">
       <label>locomotion <select id="objLoco">
@@ -704,6 +707,7 @@ let dirty = true;
 let objects = [];       // {i, j, type}
 let selectedObject = null;  // the selected object (reference) for the properties dialog
 let selectedTile = null;    // the selected tile {i, j} for the tile info dialog (mutually exclusive with selectedObject)
+let trackedObject = null;   // the singleton tracked object: the camera stays centred on it while it moves (zoom + rotate stay free)
 let tool = 'cube';      // 'cube' | 'marker' | 'walker' | 'vegetation' | 'inspect' | 'erase' | 'flatten' | 'raise' | 'lower' | 'smooth' | 'texture' | 'texture-clear' | 'zone' ('tree' still loads from old saves)
 let amount = 0.2;       // raise/lower amount (0.05..1)
 let water = 0.5;        // datum level in heightmap units (0..1); below = wet — an absolute level, so a larger heightScale lifts the terrain above it (more land)
@@ -2316,6 +2320,46 @@ function resetView(){
   updateStatus();
 }
 
+// Move the camera so the given object sits exactly at the screen centre. The
+// camera is in display (rotated) world coordinates; camX = (d0-d1)*C and
+// camY = (d0+d1)*(C/2) - h*hs is the inverse of the same projection used to
+// draw objects, so the object's anchor (at its footprint's average height)
+// lands precisely on the centre for any zoom or map rotation. Only marks the
+// map dirty when the camera actually moves, so a static tracked object does
+// not force a re-render every frame.
+function trackCameraTo(o){
+  if (!o || !H) return;
+  const pos = objectPos(o);
+  const d = displayAt(pos.i, pos.j);
+  const Wd = N + 1;
+  const h00 = H[o.j * Wd + o.i], h10 = H[o.j * Wd + o.i + o.size];
+  const h11 = H[(o.j + o.size) * Wd + o.i + o.size], h01 = H[(o.j + o.size) * Wd + o.i];
+  const havg = (h00 + h10 + h11 + h01) / 4;
+  const tx = (d[0] - d[1]) * C;
+  const ty = (d[0] + d[1]) * (C / 2) - havg * hs;
+  if (tx !== camX || ty !== camY){
+    camX = tx;
+    camY = ty;
+    dirty = true;
+  }
+}
+
+// Make `o` the (singleton) tracked object, or clear tracking. Only one
+// object may be tracked at a time: tracking a different object clears the
+// previous one. The flag is stored on the object itself so it survives a
+// reload and moves with the object if the array is reordered.
+function setTracked(o, value){
+  if (!o) return;
+  for (const x of objects){
+    if (x !== o) x.tracked = false;
+  }
+  o.tracked = value;
+  trackedObject = value ? o : null;
+  if (value) trackCameraTo(o);
+  saveObjects();
+  if (selectedObject === o) updateDialog();
+}
+
 function resize(){
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(window.innerWidth * dpr);
@@ -2381,17 +2425,23 @@ canvas.addEventListener('pointermove', e => {
     const dist = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
     const midX = (a[0].x + a[1].x) / 2;
     const midY = (a[0].y + a[1].y) / 2;
-    // pan by midpoint delta (grab semantics: terrain follows the fingers)
-    camX -= (midX - pinch.midX) / scale;
-    camY -= (midY - pinch.midY) / scale;
-    // zoom by distance ratio, anchored on the midpoint
+    // zoom by distance ratio
     const factor = pinch.dist / Math.max(dist, 1e-6);
     const ns = clamp(scale * factor, ZMIN, ZMAX);
-    const wx = (pinch.midX - canvas.clientWidth / 2) / scale + camX;
-    const wy = (pinch.midY - canvas.clientHeight / 2) / scale + camY;
-    scale = ns;
-    camX = wx - (pinch.midX - canvas.clientWidth / 2) / scale;
-    camY = wy - (pinch.midY - canvas.clientHeight / 2) / scale;
+    if (trackedObject){
+      // tracking: zoom about the object at the screen centre; skip the pan
+      scale = ns;
+    } else {
+      // pan by midpoint delta (grab semantics: terrain follows the fingers)
+      camX -= (midX - pinch.midX) / scale;
+      camY -= (midY - pinch.midY) / scale;
+      // zoom anchored on the midpoint
+      const wx = (pinch.midX - canvas.clientWidth / 2) / scale + camX;
+      const wy = (pinch.midY - canvas.clientHeight / 2) / scale + camY;
+      scale = ns;
+      camX = wx - (pinch.midX - canvas.clientWidth / 2) / scale;
+      camY = wy - (pinch.midY - canvas.clientHeight / 2) / scale;
+    }
     pinch = { dist, midX, midY };
     dirty = true;
     updateStatus();
@@ -2408,6 +2458,7 @@ canvas.addEventListener('pointermove', e => {
     } else {
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
+      if (trackedObject) return; // camera is locked on the tracked object; no pan
       camX -= dx / scale;
       camY -= dy / scale;
       dirty = true;
@@ -2502,6 +2553,14 @@ canvas.addEventListener('wheel', e => {
   e.preventDefault();
   const factor = Math.exp(-e.deltaY * 0.0015);
   const ns = clamp(scale * factor, ZMIN, ZMAX);
+  if (trackedObject){
+    // tracking: zoom about the object, which sits at the screen centre. The
+    // camera stays locked on it, so only the scale changes.
+    scale = ns;
+    dirty = true;
+    updateStatus();
+    return;
+  }
   const mx = e.clientX, my = e.clientY;
   // zoom anchored on the cursor: the world point under it stays put
   const wx = (mx - canvas.clientWidth / 2) / scale + camX;
@@ -2548,6 +2607,7 @@ function wasdStepWalkers(dir){
 window.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown'){
     e.preventDefault();
+    if (trackedObject) return; // camera is locked on the tracked object; no arrow pan
     const d = 120 / scale;
     if (e.key === 'ArrowLeft') camX -= d;
     else if (e.key === 'ArrowRight') camX += d;
@@ -2767,6 +2827,10 @@ document.getElementById('objErase').addEventListener('click', () => {
     if (moveObject === selectedObject) cancelMove();
     removeObject(selectedObject.i, selectedObject.j);
   }
+});
+document.getElementById('objTrack').addEventListener('change', () => {
+  const o = selectedObject;
+  if (o) setTracked(o, document.getElementById('objTrack').checked);
 });
 document.getElementById('objMove').addEventListener('click', () => {
   const o = selectedObject;
@@ -3152,6 +3216,9 @@ function loadObjects(data){
       }
       if (o.type === 'vegetation') ensureVegetationDefaults(o);
     }
+    // restore the tracked object (a singleton; the flag travels with the object)
+    trackedObject = objects.find(o => o.tracked) || null;
+    if (trackedObject) trackCameraTo(trackedObject);
   } catch (e) { objects = []; }
 }
 
@@ -3208,6 +3275,8 @@ function placeObject(i, j, type, size, si, sj){
   }
   // if the selected object was erased, drop the selection
   if (selectedObject && !objects.includes(selectedObject)) deselect();
+  // if the tracked object was erased, stop tracking it
+  if (trackedObject && !objects.includes(trackedObject)) trackedObject = null;
   saveObjects();
   refreshFieldData(); // a placed/erased/re-typed object may feed a field
   dirty = true;
@@ -3264,6 +3333,7 @@ function cancelMove(){
 function clearObjects(){
   objects = [];
   if (selectedObject) deselect();
+  trackedObject = null;
   saveObjects();
   updateTileDialog(); // keep a live tile dialog honest after the wipe
   dirty = true;
@@ -3377,6 +3447,7 @@ function updateDialog(){
   const h11 = H[(j + size) * Wd + i + size], h01 = H[(j + size) * Wd + i];
   const havg = (h00 + h10 + h11 + h01) / 4;
   document.getElementById('objTypeLabel').textContent = o.type;
+  document.getElementById('objTrack').checked = (trackedObject === o);
   document.getElementById('objPosVal').textContent = `(${i}, ${j}) (${o.si}, ${o.sj})`;
   document.getElementById('objSizeVal').textContent = size + '×' + size;
   document.getElementById('objHeightVal').textContent = havg.toFixed(2);
@@ -5031,6 +5102,7 @@ window.__terrain = {
   vegetation: () => objects.filter(o => o.type === 'vegetation').slice(),
   selectedObject: () => selectedObject,
   selectedTile: () => selectedTile,
+  get trackedObject(){ return trackedObject; },
   get simTime(){ return simTime; },
   get timePlaying(){ return timePlaying; },
   get timeSpeed(){ return timeSpeed; },
@@ -5390,6 +5462,14 @@ function frame(){
   if (timePlaying) simTime += (now - lastRealTime) * timeSpeed;
   lastRealTime = now;
   stepWalkers(simTime);
+  // camera tracking: keep the tracked object centred while it moves. Zoom and
+  // rotation are free (they don't touch camX/camY, and trackCameraTo is
+  // rotation-aware); only the position is locked to the object. A tracked
+  // object that has been erased is cleared here.
+  if (trackedObject){
+    if (!objects.includes(trackedObject)) trackedObject = null;
+    else trackCameraTo(trackedObject);
+  }
   let pos = null;
   if (dayCycle){
     // the sun follows simTime — keep lights[0] in sync with the derived
