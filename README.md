@@ -1059,14 +1059,19 @@ scene moves between the box and the GitHub Pages copy.
 
 ## World map
 
-The scene is organised as a **world**: a 4×4 grid of local maps, each tile one
-complete, self-contained map. The world is authoritative; the `terrain-scene-v1`
-key (full heightmap) is kept in sync for the *active* tile so the existing
-scene-based behaviour and tests keep working.
+The scene is organised as a **world**: a 16×16 grid of local maps (256 tiles),
+each tile one complete, self-contained map. The world is authoritative; the
+`terrain-scene-v1` key (full heightmap) is kept in sync for the *active* tile
+so the existing scene-based behaviour and tests keep working.
 
-**Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 4`, `activeTile`
-(a `"row-col"` string, e.g. `"0-0"`), `tiles` (16 entries), and `rivers`
-(world-level river paths, one entry per world river).
+**Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 16`, `activeTile`
+(a `"row-col"` string, e.g. `"0-0"`), `tiles` (256 entries), and `rivers`
+(world-level river paths, one entry per world river). Legacy 4×4 saves
+(`n: 4`, 16 tiles) are still accepted by `readWorld` and extended in place by
+`loadWorld`: the old tiles keep their `(row, col)` in the new grid (old index
+`i` moves to `floor(i/4)·16 + i%4`), and the remaining 240 tiles become fresh
+tiles carrying the active tile's gen params. The version stays 1 — the
+migration is driven by `n`, not the version.
 
 **Each tile is self-contained.** A tile stores its own generation params (`gen`),
 biome params (`biome`), `heightScale`, `water`, `name`, `N`, and a **sparse
@@ -1107,7 +1112,7 @@ previous world river's crossed tiles, and `clearWorldRiver` only turns off the
 current world river's crossed tiles — a tile's local river is never touched.
 
 **World view**: the **world** button (in the `#controls` card) opens a full
-screen overlay with a 4×4 grid of flat 2D overhead tiles — one canvas per
+screen overlay with a 16×16 grid of flat 2D overhead tiles — one canvas per
 tile, seen straight down (no isometric mini-terrain): water flat at the tile's
 own datum, land coloured by height band, the shoreline along the water/land
 boundary, and the river centreline (enter → exit) drawn when the tile has
@@ -1119,14 +1124,15 @@ tile** button loads the selected tile as the active map and closes the view.
 **Loading**: if a world is present on load, the active tile is applied (fresh
 tiles regenerate via the base pipeline). `loadTile` saves the current tile
 before switching, so unsaved edits are never lost. If no world exists, the
-legacy scene is migrated into tile 0-0 (the other 15 tiles fresh), or a fresh
+legacy scene is migrated into tile 0-0 (the other 255 tiles fresh), or a fresh
 world is created; either way the `terrain-scene-v1` key is written for the
 active tile (full `H`) so the scene key and the world never disagree.
 
 **Cost / limit**: with the null-texture optimisation a typical tile is ~0.3 MB;
-16 fully-dense tiles can reach ~5.4 MB, which exceeds the ~5 MB `localStorage`
-limit. So a world with many heavily-edited tiles may not fit — keep the world
-to a handful of dense maps.
+256 fully-dense tiles can reach ~86 MB, which exceeds the ~5 MB `localStorage`
+limit by an order of magnitude. A fresh, unedited world is small (each tile is
+just gen + biome params plus an empty delta), but a world with many
+heavily-edited tiles may not fit — keep the world to a handful of dense maps.
 
 ## Box integration
 
@@ -1198,7 +1204,7 @@ node types-e2e.js       # 41/41 assertions; exit 0 on pass
 node world-e2e.js       # 25/25 assertions; exit 0 on pass
 node world-river-e2e.js  # 38/38 assertions; exit 0 on pass
 node world-view-e2e.js   # 19/19 assertions; exit 0 on pass
-node settings-e2e.js     # 19/19 assertions; exit 0 on pass
+node settings-e2e.js     # 20/20 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1645,30 +1651,33 @@ a world river turns off the old crossed tiles and on the new ones, and that
 `clearWorldRiver` empties `world.rivers`, turns off the world river's tiles,
 and leaves an unrelated local river untouched; that the whole world river
 persists across a reload (river entry, crossed tiles, `bedFactor`, and the live
-active tile); and that the world view renders all 16 overhead canvases
+active tile); and that the world view renders all 256 overhead canvases
 (non-blank), highlights the active tile, shows the river centreline on a
 crossed tile but not on a non-crossed one, and that clicking a tile selects it
 (view stays open) while the open-tile button loads it and hides the view.
 
 `world-view-e2e.js` verifies the flat 2D world view itself: the overlay is
-visible with 16 canvases and a highlighted active tile, every canvas is
+visible with 256 canvases and a highlighted active tile, every canvas is
 painted (the flat-land and flat-water tiles render uniformly with the right
 dominant colour), the side panel shows the selected tile's gen params, clicking
 a tile selects it (pill + selected outline, view stays open), and the open-tile
 button loads the selected tile and hides the overlay.
 
 `settings-e2e.js` verifies the **settings** dialog and its **purge all state**
-button. It seeds a stale world (16 tiles with distinct generation seeds) into
-`localStorage` via `addInitScript` guarded by a load counter — it seeds only on
-the first load, so the page loads the stale world into memory exactly like a
-user's scenario, and the counter survives the purge reload, so the purge reload
-reads empty storage and starts fresh. It asserts the dialog exists, is hidden by
-default, opens/closes via the bar button and ×, and that the stale world loads
-16 tiles with 16 distinct seeds and renders non-identically in the world view
-(the reported bug). It then stubs `confirm()`, clicks **purge all state**, and
-asserts that after the reload the world has 16 tiles all sharing one gen seed,
-with empty deltas, a persisted world that is identical (stale state cleared from
-storage), and 16 pixel-identical world-view canvases. The purge also proves the
+button. It seeds a stale *legacy* world — a 4×4 grid (n: 4) of 16 tiles with
+distinct generation seeds — into `localStorage` via `addInitScript` guarded by
+a load counter — it seeds only on the first load, so the page loads the stale
+world into memory exactly like a user's scenario, and the counter survives the
+purge reload, so the purge reload reads empty storage and starts fresh. It
+asserts the dialog exists, is hidden by default, opens/closes via the bar
+button and ×, and that the stale world loads as 256 tiles with 16 distinct
+legacy seeds (the old tiles migrated to their `row*16+col` positions, the rest
+fresh tiles with the active tile's seed) and renders non-identically in the
+world view (the reported bug). It then stubs `confirm()`, clicks **purge all
+state**, and asserts that after the reload the world has 256 tiles all sharing
+one gen seed, with empty deltas, a persisted world that is identical (stale
+state cleared from storage), and 256 pixel-identical world-view canvases. The
+purge also proves the
 `_suppressSave` fix: the page's `beforeunload`/`visibilitychange` auto-save
 (`flushScene`) would otherwise write the in-memory scene back to storage during
 the reload, re-seeding the stale world.

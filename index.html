@@ -207,20 +207,20 @@
   #objectDialog .zone-forbidden label{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px;cursor:pointer}
   #objectDialog .zone-forbidden input{accent-color:var(--straw)}
 
-  /* --- world view: full-screen overlay of the 4x4 flat 2D overhead tiles --- */
+  /* --- world view: full-screen overlay of the 16x16 flat 2D overhead tiles --- */
   #worldView{
     position:fixed;inset:0;z-index:30;
     background:rgba(7,19,16,0.88);
     display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:10px;padding:16px;
   }
-  #worldView .world-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1020px;margin-bottom:4px}
+  #worldView .world-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1150px;margin-bottom:4px}
   #worldView .world-head span{font-size:12px;color:var(--straw-soft);letter-spacing:1.5px;text-transform:uppercase}
   #worldView .world-head button{padding:4px 14px}
-  #worldView .world-body{display:flex;gap:10px;align-items:flex-start;width:100%;max-width:1020px}
+  #worldView .world-body{display:flex;gap:10px;align-items:flex-start;width:100%;max-width:1150px}
   #worldGrid{
-    display:grid;grid-template-columns:repeat(4, 1fr);grid-template-rows:repeat(4, 1fr);
-    gap:6px;flex:0 0 auto;width:min(700px, calc(100% - 310px));aspect-ratio:1/1;
+    display:grid;grid-template-columns:repeat(16, 1fr);grid-template-rows:repeat(16, 1fr);
+    gap:6px;flex:0 0 auto;width:min(820px, calc(100% - 310px));aspect-ratio:1/1;
   }
   #worldGrid canvas{width:100%;height:100%;display:block;border:1px solid var(--phthalo-border);border-radius:2px;background:var(--phthalo)}
   #worldGrid canvas.active{outline:2px solid var(--straw);outline-offset:1px}
@@ -938,7 +938,7 @@
 </div>
 
 <div id="worldView" style="display:none">
-  <div class="world-head"><span>world map — 4×4</span><button id="worldClose" type="button" title="close">close</button></div>
+  <div class="world-head"><span>world map — 16×16</span><button id="worldClose" type="button" title="close">close</button></div>
   <div class="world-body">
     <div id="worldGrid"></div>
     <div id="worldPanel">
@@ -6293,7 +6293,7 @@ let _suppressSave = false;
 // large-scale height differences can vary tile to tile — there is no world
 // datum or world heightfield.
 const WORLD_KEY = 'terrain-world-v1';
-const WORLD_N = 4;
+const WORLD_N = 16;
 let world = null; // { version, n, activeTile, tiles[], rivers[] } or null
 
 // Build the scene object from the current state.
@@ -6373,7 +6373,7 @@ function readScene(){
   } catch (e) { return null; }
 }
 
-// ---------- world functions: a 4×4 grid of local maps ----------
+// ---------- world functions: a 16×16 grid of local maps ----------
 // "row-col" string <-> tile index (row = floor(idx / n), col = idx % n)
 function worldTileIndex(rc){
   if (typeof rc !== 'string') return -1;
@@ -6623,7 +6623,7 @@ function generateTileBase(tile){
   return out;
 }
 
-// ---------- world view: a 4x4 grid of flat 2D overhead tiles ----------
+// ---------- world view: a 16x16 grid of flat 2D overhead tiles ----------
 // A full-screen overlay that draws every world tile as a small flat 2D
 // overhead map (regenerated from its stored params) so the whole world is
 // visible at a glance: water, land, shoreline and the river centreline, with
@@ -6874,6 +6874,29 @@ function freshTiles(count){
   for (let i = 0; i < count; i++) out.push(freshTile());
   return out;
 }
+// Extend a legacy (smaller) world into the current WORLD_N×WORLD_N grid in
+// place: each existing tile keeps its (row, col) position in the new grid,
+// and the rest is filled with fresh tiles. The size upgrade is
+// non-destructive — no saved tile is lost, and the activeTile string stays
+// valid because the (row, col) it names is preserved. Fresh tiles pick up the
+// current generation params (set by the caller, so the active tile's params).
+function extendWorld(world){
+  if (world.n === WORLD_N) return world;
+  if (world.n <= 0 || world.n > WORLD_N || !Array.isArray(world.tiles)) return world;
+  const oldN = world.n;
+  const tiles = new Array(WORLD_N * WORLD_N).fill(null);
+  for (let i = 0; i < world.tiles.length; i++){
+    const r = Math.floor(i / oldN);
+    const c = i % oldN;
+    const nidx = r * WORLD_N + c;
+    if (nidx < tiles.length) tiles[nidx] = world.tiles[i];
+  }
+  for (let idx = 0; idx < tiles.length; idx++)
+    if (!tiles[idx]) tiles[idx] = freshTile();
+  world.n = WORLD_N;
+  world.tiles = tiles;
+  return world;
+}
 // Sparse vertex delta of the live H against the base regenerated from the
 // current generation params: a flat [p, h, p, h, ...] of positions where
 // |H[p] - base[p]| > 1e-9, storing the full height (not the diff) at each
@@ -6914,8 +6937,10 @@ function readWorld(){
     if (!raw) return null;
     const w = JSON.parse(raw);
     if (!w || w.version !== 1) return null;
-    if (w.n !== WORLD_N) return null;
-    if (!Array.isArray(w.tiles) || w.tiles.length !== WORLD_N * WORLD_N) return null;
+    // accept the current size (WORLD_N) and the legacy 4×4 size, which
+    // loadWorld extends in place; reject everything else
+    if (w.n !== WORLD_N && w.n !== 4) return null;
+    if (!Array.isArray(w.tiles) || w.tiles.length !== w.n * w.n) return null;
     if (typeof w.activeTile !== 'string') return null;
     return w;
   } catch (e) { return null; }
@@ -7067,7 +7092,12 @@ function applyScene(scene){
 function loadWorld(){
   const w = readWorld();
   if (w){
-    const idx = worldTileIndex(w.activeTile);
+    // a legacy (smaller) world: resolve the active tile in the world's own
+    // grid before extending, so the active tile is loaded and the fresh tiles
+    // inherit the active tile's generation params
+    const oldN = (w.n === WORLD_N) ? WORLD_N : w.n;
+    const [ar, ac] = String(w.activeTile).split('-').map(Number);
+    const idx = (Number.isInteger(ar) && Number.isInteger(ac)) ? ar * oldN + ac : -1;
     if (idx >= 0 && idx < w.tiles.length && w.tiles[idx]){
       applyScene(w.tiles[idx]);
     } else {
@@ -7077,6 +7107,8 @@ function loadWorld(){
       if (idx >= 0) w.tiles[idx] = buildWorldTile();
       else w.activeTile = worldRc(0);
     }
+    // extend a legacy world to the current size (a no-op if already sized)
+    extendWorld(w);
     world = w;
     flushScene();
     return;
