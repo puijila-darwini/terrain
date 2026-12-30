@@ -306,11 +306,16 @@ parameters are non-live generation controls in the **terrain** dialog:
 **Edge constraints** — each of the four compass edges (N/E/S/W) is set to
 *all water*, *all land*, or *freeform* (the default). The constraint is applied
 to the normalised [0, 1] heightmap — the same space the water datum lives in: a
-*water* edge blends toward 0, a *land* edge blends toward 1, *freeform* is
-untouched. The blend falls off smoothly (smoothstep) from the edge out to the
-**edge radius** (a fraction of the map, 0.1–0.75, default 0.35), using the
-distance to the edge in tiles (N is `j`, E is `N−i`, S is `N−j`, W is `i`). The
-four edges are applied sequentially N → E → S → W.
+*water* edge blends toward 0 with a smooth falloff (smoothstep) from the edge
+out to the **edge radius** (a fraction of the map, 0.1–0.75, default 0.35),
+using the distance to the edge in tiles (N is `j`, E is `N−i`, S is `N−j`, W is
+`i`). A *land* edge only removes water from its region: if no vertex within the
+edge radius sits below the datum, the side is passed through untouched; if there
+is water, only the submerged vertices within the radius are raised to just
+above the datum (the datum plus 0.01 of scaled height), so the side is
+guaranteed land while the dry relief is left exactly as the terrain generated it.
+*freeform* is untouched. The four edges are applied sequentially N → E → S → W,
+with the water-edge blends before the land-edge raises.
 
 **River** — an optional always-wet channel along the straight line between an
 **enter** point and an **exit** point, each on one of the four compass edges
@@ -336,9 +341,11 @@ constraints → river → height scale → biome assignment. Edge constraints an
 river apply to the demo noise only — an image-based terrain (`resample`) is
 untouched by them. All of these parameters are non-live: they record on slider
 change and are applied when **new terrain** is pressed. Because the water datum
-is an absolute level in the scaled height units, a *land* edge can be submerged
-when the height scale falls below the water level — the same semantics as the
-rest of the map.
+is an absolute level in the scaled height units, the land edge's water check and
+raise are computed against `water / heightScale` in normalised space (the same
+value the river uses for its bed), so a *land* edge is guaranteed dry at any
+height scale — the raised vertices end up 0.01 above the datum in the scaled
+height units.
 
 ## Water
 

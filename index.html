@@ -876,10 +876,14 @@ let genOctaves = 3;        // fBm octaves (1..8) — more octaves = more fine de
 let genPersistence = 0.5;  // fBm amplitude decay per octave (0..1) — lower = finer detail dominates
 let genLacunarity = 2;     // fBm frequency multiplier per octave (1..4)
 // per-edge water/land/freeform constraint: 'water' (all water), 'land'
-// (all land), 'free' (no constraint). The constraint spreads out from the
-// edge to edgeRadius (a fraction of the map) with a smooth falloff.
+// (raises any water in the region to just above the datum), 'free' (no
+// constraint). The constraint spreads out from the edge to edgeRadius (a
+// fraction of the map) with a smooth falloff.
 let edgeModes = { n: 'free', e: 'free', s: 'free', w: 'free' };
 let edgeRadius = 0.35;     // how far the edge constraint spreads (0.1..0.75 of the map)
+// how far above the water datum a 'land' edge raises a submerged vertex
+// (in scaled heightmap units), so the raised shelf reads as dry land
+const edgeLandMargin = 0.01;
 // river: a straight channel between a point on the enter edge and a point on
 // the exit edge, kept just below the water datum so it always reads as water;
 // width in tiles, depth in normalised height units. riverSlope drops the bed
@@ -2532,9 +2536,13 @@ function distToSegment(px, py, ax, ay, bx, by){
 }
 
 // Per-edge water/land constraints, applied to the normalised heightmap
-// ([0,1] space, where the water datum lives): a 'water' edge blends toward
-// 0, a 'land' edge blends toward 1, 'free' edges are untouched. The
-// constraint falls off smoothly from the edge out to edgeRadius.
+// ([0,1] space, where the water datum lives). A 'water' edge blends toward
+// 0, with a smooth falloff from the edge out to edgeRadius. A 'land' edge
+// only removes water from its region: if no vertex within the edge radius
+// sits below the datum the side is passed through untouched; if there is
+// water, the submerged vertices within the radius are raised to just above
+// the datum, so the side is guaranteed land while the dry relief stays
+// exactly as the terrain generated it. 'free' edges are untouched.
 function applyEdgeConstraints(){
   if (!H) return;
   const W = N + 1;
@@ -2543,20 +2551,38 @@ function applyEdgeConstraints(){
   const edges = ['n', 'e', 's', 'w'];
   const active = edges.filter(e => edgeModes[e] !== 'free');
   if (!active.length) return;
+  // the water datum is an absolute level in the scaled heightmap units, so
+  // in this normalised space it sits at water / heightScale (the river uses
+  // the same value for its bed); a raised vertex ends up edgeLandMargin of
+  // scaled height above the datum
+  const datum = water / heightScale;
+  const lift = edgeLandMargin / heightScale;
+  const edgeDist = (x, y, e) => e === 'n' ? y : e === 's' ? N - y : e === 'e' ? N - x : x;
+  const waterEdges = active.filter(e => edgeModes[e] === 'water');
+  const landEdges = active.filter(e => edgeModes[e] === 'land');
+  // which land edges actually have water in their region (the side is passed
+  // through untouched when it is already dry)
+  const landHasWater = landEdges.map(e => {
+    for (let y = 0; y < W; y++){
+      for (let x = 0; x < W; x++){
+        if (edgeDist(x, y, e) < rad && H[y * W + x] < datum) return true;
+      }
+    }
+    return false;
+  });
   for (let y = 0; y < W; y++){
     for (let x = 0; x < W; x++){
       let h = H[y * W + x];
-      for (const e of active){
-        // distance (in tiles) from the vertex to the edge
-        let d;
-        if (e === 'n') d = y;
-        else if (e === 's') d = N - y;
-        else if (e === 'e') d = N - x;
-        else d = x; // w
+      for (const e of waterEdges){
+        const d = edgeDist(x, y, e);
         if (d >= rad) continue;
         const f = 1 - smoothstep(d / rad); // 1 at the edge, 0 at the radius
-        if (edgeModes[e] === 'water') h = h * (1 - f);
-        else h = h * (1 - f) + f;    // land: blend toward 1
+        h = h * (1 - f);
+      }
+      for (let i = 0; i < landEdges.length; i++){
+        if (!landHasWater[i]) continue;
+        const e = landEdges[i];
+        if (edgeDist(x, y, e) < rad && h < datum) h = datum + lift;
       }
       H[y * W + x] = h;
     }
