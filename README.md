@@ -1057,8 +1057,8 @@ key (full heightmap) is kept in sync for the *active* tile so the existing
 scene-based behaviour and tests keep working.
 
 **Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 4`, `activeTile`
-(a `"row-col"` string, e.g. `"0-0"`), `tiles` (16 entries), and `rivers` (world-level
-river paths — reserved for a later stage, empty now).
+(a `"row-col"` string, e.g. `"0-0"`), `tiles` (16 entries), and `rivers`
+(world-level river paths, one entry per world river).
 
 **Each tile is self-contained.** A tile stores its own generation params (`gen`),
 biome params (`biome`), `heightScale`, `water`, `name`, `N`, and a **sparse
@@ -1078,6 +1078,32 @@ without a regeneration.
   datum, so rivers can flow from highland tiles down to lowland tiles and tiles
   can carry very different absolute heights — with no world datum and no world
   heightfield in between.
+
+**World rivers**: a world river is a straight segment between two endpoints,
+each given as a point on a specific tile's edge — `{tile: [c, r], edge,
+offset}` in world-tile coordinates (tile `(c, r)` is the unit square
+`[c, c+1] × [r, r+1]`) — plus `width`, `depth`, `slope` and `valleySlope`
+(same units and slider scales as the local river). The segment is clipped
+against every tile it crosses (Liang–Barsky slab clip; corner-graze spans are
+skipped) and split into per-tile local rivers: each crossed tile's `gen.river`
+carries the segment's entry/exit edges and offsets (resolved with the same
+`edgePos` convention as local rivers), so the local rivers reconstruct the
+exact same straight line. The bed is kept continuous across tile boundaries by
+scaling each tile's bed by `bedFactor = clamp(1 − slope·t0, 0, 1)` and matching
+the local longitudinal slope so the bed at the tile's exit equals the global
+bed `1 − slope·t1` (the e2e suite verifies this algebra independently by
+recomputing `t0`/`t1` from the derived enter/exit points). World rivers are
+**live on their crossed tiles** — unlike the other terrain-dialog params, they
+apply on set, not on *new terrain*. `setWorldRiver` first turns off the
+previous world river's crossed tiles, and `clearWorldRiver` only turns off the
+current world river's crossed tiles — a tile's local river is never touched.
+
+**World view**: the **world** button (bottom menu bar) opens a full-screen
+overlay with a 4×4 grid of mini-terrains — one canvas per tile, fixed isometric
+projection, water flat at the tile's own datum, land coloured by mean-height
+band, and the river centreline drawn at water level when the tile has one. The
+active tile carries a straw outline; clicking a tile loads it as the active map
+and closes the view.
 
 **Loading**: if a world is present on load, the active tile is applied (fresh
 tiles regenerate via the base pipeline). `loadTile` saves the current tile
@@ -1159,6 +1185,7 @@ node mineral-e2e.js     # 28/28 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
 node types-e2e.js       # 41/41 assertions; exit 0 on pass
 node world-e2e.js       # 25/25 assertions; exit 0 on pass
+node world-river-e2e.js  # 37/37 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1588,6 +1615,29 @@ walker moves freely again once all constraints are removed; and that an
 out-of-zone walker is drawn in muted orange (`#E08A4E`) while an in-zone one
 is not. It also asserts no unexpected page/console errors.
 
+`world-river-e2e.js` verifies the world-level river: that `deriveWorldRiver`
+splits a vertical river down a column into the four crossed tiles with matching
+enter/exit edges and offsets, that a diagonal river crosses the expected set of
+tiles with the enter/exit endpoints preserved, and that a same-tile river
+crosses exactly one tile with `bedFactor` 1 and the full slope; that the bed
+continuity algebra holds on every crossed tile of both rivers (verified
+independently by recomputing the segment parameters `t0`/`t1` from the derived
+enter/exit points: `bedFactor ≈ 1 − slope·t0` and
+`bedFactor·(1 − localSlope) ≈ 1 − slope·t1`); that `setWorldRiver` records the
+world river, writes `gen.river` onto the crossed tiles only (with the derived
+`bedFactor`, slope and offsets), leaves non-crossed tiles off, and sets the
+live `riverOn`; that the active tile's heightmap actually changes when the
+world river crosses it (the river is live, not just recorded); that replacing
+a world river turns off the old crossed tiles and on the new ones, and that
+`clearWorldRiver` empties `world.rivers`, turns off the world river's tiles,
+and leaves an unrelated local river untouched; that the whole world river
+persists across a reload (river entry, crossed tiles, `bedFactor`, and the live
+active tile); and that the world view renders all 16 mini-terrain canvases
+(non-blank), highlights the active tile, shows the river centreline on a
+crossed tile (a cyan pixel signature that the grassland/water gradients cannot
+match) but not on a non-crossed one, and that clicking a tile loads it and
+hides the view.
+
 `track-e2e.js` verifies the tracked object: it places a walker, selects it, and
 asserts the object dialog shows the (unchecked) **track camera** checkbox;
 checking it sets the tracked object and centres the camera exactly on the
@@ -1664,7 +1714,13 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `refreshFieldData`, `addField`, `removeField`, `setSelectedField`,
 `zones`, `selectedZoneId`, `selectedZone`, `addZone`, `removeZone`,
 `setSelectedZone`, `addZoneTiles`, `saveZones`, `loadZones`,
-`updateZonesDialog`, `state` for
+`updateZonesDialog`,
+`world`, `worldRivers`, `activeTile`, `loadWorld`, `buildWorld`, `flushWorld`,
+`readWorld`, `loadTile`, `worldTileIndex`, `worldRc`, `computeDelta`,
+`generateBase`, `freshTile`, `freshTiles`,
+`setWorldRiver`, `clearWorldRiver`, `deriveWorldRiver`, `generateTileBase`,
+`showWorldView`, `hideWorldView`, `renderWorldView`, `renderMiniTerrain`,
+`state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
 `lightDir(azimuth, altitude)` returns the unit direction toward a light;

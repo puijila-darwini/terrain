@@ -202,6 +202,23 @@
   #objectDialog .zone-forbidden{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px}
   #objectDialog .zone-forbidden label{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px;cursor:pointer}
   #objectDialog .zone-forbidden input{accent-color:var(--straw)}
+
+  /* --- world view: full-screen overlay of the 4x4 mini-terrain grid --- */
+  #worldView{
+    position:fixed;inset:0;z-index:30;
+    background:rgba(7,19,16,0.88);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:10px;padding:16px;
+  }
+  #worldView .world-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:860px;margin-bottom:4px}
+  #worldView .world-head span{font-size:12px;color:var(--straw-soft);letter-spacing:1.5px;text-transform:uppercase}
+  #worldView .world-head button{padding:4px 14px}
+  #worldGrid{
+    display:grid;grid-template-columns:repeat(4, 1fr);grid-template-rows:repeat(4, 1fr);
+    gap:6px;width:min(860px, 92vw);aspect-ratio:1/1;
+  }
+  #worldGrid canvas{width:100%;height:100%;display:block;border:1px solid var(--phthalo-border);border-radius:2px;background:var(--phthalo)}
+  #worldGrid canvas.active{outline:2px solid var(--straw);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -567,6 +584,51 @@
     </div>
   </div>
   <div class="section">
+    <button type="button" class="section-head"><span class="section-title">world river</span><span class="chev">▾</span></button>
+    <div class="section-body">
+      <div class="row">
+        <div class="cornerrow">
+          <label>enter tile <select id="wRiverEnterTile"></select></label>
+          <label>enter edge <select id="wRiverEnterEdge"></select></label>
+        </div>
+      </div>
+      <div class="row">
+        <label>enter offset <span class="val" id="wRiverEnterOffsetVal">0.50</span></label>
+        <input type="range" id="wRiverEnterOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="how far along the enter edge the river meets that tile (0 = first corner, 1 = second)">
+      </div>
+      <div class="row">
+        <div class="cornerrow">
+          <label>exit tile <select id="wRiverExitTile"></select></label>
+          <label>exit edge <select id="wRiverExitEdge"></select></label>
+        </div>
+      </div>
+      <div class="row">
+        <label>exit offset <span class="val" id="wRiverExitOffsetVal">0.50</span></label>
+        <input type="range" id="wRiverExitOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="how far along the exit edge the river meets that tile (0 = first corner, 1 = second)">
+      </div>
+      <div class="row">
+        <label>river width <span class="val" id="wRiverWidthVal">4</span></label>
+        <input type="range" id="wRiverWidthSlider" min="1" max="20" step="1" value="4" title="river width in tiles (per-tile scale, same as the local river)">
+      </div>
+      <div class="row">
+        <label>river depth <span class="val" id="wRiverDepthVal">0.50</span></label>
+        <input type="range" id="wRiverDepthSlider" min="0" max="1" step="0.05" value="0.5" title="how deep the valley is (normalised height)">
+      </div>
+      <div class="row">
+        <label>river slope <span class="val" id="wRiverSlopeVal">0.25</span></label>
+        <input type="range" id="wRiverSlopeSlider" min="0" max="1" step="0.05" value="0.25" title="how much the riverbed drops from enter to exit (longitudinal)">
+      </div>
+      <div class="row">
+        <label>valley slope <span class="val" id="wRiverValleySlopeVal">1.00</span></label>
+        <input type="range" id="wRiverValleySlopeSlider" min="0" max="1" step="0.05" value="1" title="cross-section shape (0 = flat bottom, 1 = sharp V)">
+      </div>
+      <div class="row">
+        <button id="wRiverSetBtn" type="button" style="width:100%">set world river</button>
+        <button id="wRiverClearBtn" type="button" style="width:100%">clear world river</button>
+      </div>
+    </div>
+  </div>
+  <div class="section">
     <button type="button" class="section-head"><span class="section-title">biomes</span><span class="chev">▾</span></button>
     <div class="section-body">
       <div class="row">
@@ -837,8 +899,13 @@
   <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
   <button id="barTexture" type="button" title="show / hide the texture dialog">texture</button>
   <button id="barZones" type="button" title="show / hide the zones dialog">zones</button>
+  <button id="barWorld" type="button" title="show / hide the world view">world</button>
 </div>
 
+<div id="worldView" style="display:none">
+  <div class="world-head"><span>world map — 4×4</span><button id="worldClose" type="button" title="close">close</button></div>
+  <div id="worldGrid"></div>
+</div>
 <div id="dropzone"><div class="box">drop an image here</div></div>
 
 <script>
@@ -899,6 +966,7 @@ let riverSlope = 0.25;     // how much the bed drops from enter to exit (0..1)
 let valleySlope = 1;       // cross-section shape: 0 = flat bottom, 1 = sharp V
 let riverEnterOffset = 0.5; // how far along the enter edge the river meets it (0..1)
 let riverExitOffset = 0.5;  // how far along the exit edge the river meets it (0..1)
+let riverBedFactor = 1;     // fraction of the full riverbed this tile keeps — world rivers are split across tiles, so each tile's bed is scaled to stay continuous at tile boundaries (1 for a local river)
 let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
 let biomeScale = 16;        // noise cell size for the biome layer (smaller = finer detail)
 let biomeWeights = { grassland: 1 / 3, scrubland: 1 / 3, forest: 1 / 3 }; // relative land-biome shares (normalised at assignment)
@@ -1372,6 +1440,45 @@ function displayParams(){
   return { a: 0, b: -1, c: N, d: 1, e: 0, f: 0 };
 }
 
+// Clip a polygon (array of {i, j, h}) against the flat horizontal water plane
+// at height `waterH`, returning the above (land) and below (water) polygons as
+// arrays of {i, j, h}. The water is a plane, not a surface that follows the
+// terrain slope: whatever part of the terrain sits below the plane renders as
+// water (projected flat at water level by the caller), whatever part sits
+// above renders as land (projected at terrain height). This is what makes the
+// waterline cut across coastal quads (Transport Tycoon style) instead of
+// colouring whole quads by their average height, and it keeps the water surface
+// flat at water level so the waterline reads straight along every map edge —
+// including the far edges, which have no wall to lift. Shared by the main
+// render() and the world-view mini-terrain renderer.
+function clipPoly(verts, waterH){
+  const above = [], below = [];
+  const n = verts.length;
+  for (let k = 0; k < n; k++){
+    const a = verts[k], b = verts[(k + 1) % n];
+    const aUp = a.h >= waterH, bUp = b.h >= waterH;
+    if (aUp === bUp){
+      if (aUp) above.push(b); else below.push(b);
+    } else {
+      // edge crosses the waterline: linear interpolation between the heights
+      // gives the exact crossing point (b.h ≠ a.h here by construction, so the
+      // division is safe)
+      const t = (waterH - a.h) / (b.h - a.h);
+      const ix = a.i + t * (b.i - a.i), ij = a.j + t * (b.j - a.j);
+      if (aUp){
+        above.push({ i: ix, j: ij, h: waterH });
+        below.push({ i: ix, j: ij, h: waterH });
+        below.push(b);
+      } else {
+        above.push({ i: ix, j: ij, h: waterH });
+        above.push(b);
+        below.push({ i: ix, j: ij, h: waterH });
+      }
+    }
+  }
+  return { above, below };
+}
+
 function render(){
   const W = canvas.clientWidth, Hh = canvas.clientHeight;
   ctx.clearRect(0, 0, W, Hh);
@@ -1446,45 +1553,6 @@ function render(){
     ? `rgb(${Math.round(flatWater[0])},${Math.round(flatWater[1])},${Math.round(flatWater[2])})`
     : '';
 
-  // Clip a quad (array of {i, j, h}) against the flat horizontal water plane
-  // at height `water`, returning the above (land) and below (water) polygons
-  // as arrays of {i, j, h}. The water is a plane, not a surface that follows
-  // the terrain slope: whatever part of the terrain sits below the plane
-  // renders as water (projected flat at water level by the caller), whatever
-  // part sits above renders as land (projected at terrain height). This is
-  // what makes the waterline cut across coastal quads (Transport Tycoon
-  // style) instead of colouring whole quads by their average height, and it
-  // keeps the water surface flat at water level so the waterline reads
-  // straight along every map edge — including the far edges, which have no
-  // wall to lift.
-  const clipTri = (verts) => {
-    const above = [], below = [];
-    const n = verts.length;
-    for (let k = 0; k < n; k++){
-      const a = verts[k], b = verts[(k + 1) % n];
-      const aUp = a.h >= water, bUp = b.h >= water;
-      if (aUp === bUp){
-        if (aUp) above.push(b); else below.push(b);
-      } else {
-        // edge crosses the waterline: linear interpolation between the
-        // heights gives the exact crossing point (b.h ≠ a.h here by
-        // construction, so the division is safe)
-        const t = (water - a.h) / (b.h - a.h);
-        const ix = a.i + t * (b.i - a.i), ij = a.j + t * (b.j - a.j);
-        if (aUp){
-          above.push({ i: ix, j: ij, h: water });
-          below.push({ i: ix, j: ij, h: water });
-          below.push(b);
-        } else {
-          above.push({ i: ix, j: ij, h: water });
-          above.push(b);
-          below.push({ i: ix, j: ij, h: water });
-        }
-      }
-    }
-    return { above, below };
-  };
-
   // Fill a polygon (array of {x, y}, ≥ 3 vertices) with a colour string.
   // When `stroke` is true, the polygon is also stroked in its own colour at
   // lineWidth 2 before the fill, overdrawing 1px past every edge. Quads are
@@ -1504,7 +1572,7 @@ function render(){
     // A degenerate polygon (zero area) has nothing to fill, and stroking it
     // would draw a spurious line. This happens for the wall's "above" part when
     // the wall's top edge sits exactly on the water plane (fully submerged
-    // segments): clipTri returns the water-level edge as a line, and stroking
+    // segments): clipPoly returns the water-level edge as a line, and stroking
     // it would leak rock colour onto the flat water surface.
     let area = 0;
     for (let k = 0; k < poly.length; k++){
@@ -1613,7 +1681,7 @@ function render(){
         { i: i + 1, j: j + 1, h: h11 },
         { i, j: j + 1, h: h01 },
       ];
-      const { above, below } = clipTri(quad);
+      const { above, below } = clipPoly(quad, water);
       if (above.length >= 3){
         // land: project each vertex at its own terrain height
         const abovePx = above.map(v => ({ x: sx(v.i, v.j, v.h), y: sy(v.i, v.j, v.h) }));
@@ -1701,7 +1769,7 @@ function render(){
         { i: b0, j: b1, h: hBase },
         { i: a0, j: a1, h: hBase },
       ];
-      const { above, below } = clipTri(wallVerts);
+      const { above, below } = clipPoly(wallVerts, water);
       // The wall borrows the terrain's band colour directly — no normal
       // shading, so the cliff is as dark as the terrain is dark and as bright
       // as the terrain is bright. The band follows the terrain heights
@@ -2561,23 +2629,28 @@ function distToSegment(px, py, ax, ay, bx, by){
 // water, the submerged vertices within the radius are raised to just above
 // the datum, so the side is guaranteed land while the dry relief stays
 // exactly as the terrain generated it. 'free' edges are untouched.
-function applyEdgeConstraints(arr = H){
+function applyEdgeConstraints(arr = H, opts){
   if (!arr) return;
+  // opts may override the live globals so a tile can be generated from its own
+  // stored params (see generateTileBase); missing fields fall back to globals
+  const o = opts || {};
   const W = N + 1;
-  const rad = N * edgeRadius;
+  const rad = N * (o.radius !== undefined ? o.radius : edgeRadius);
   if (rad <= 0) return;
   const edges = ['n', 'e', 's', 'w'];
-  const active = edges.filter(e => edgeModes[e] !== 'free');
+  const modes = o.modes || edgeModes;
+  const active = edges.filter(e => modes[e] !== 'free');
   if (!active.length) return;
   // the water datum is an absolute level in the scaled heightmap units, so
   // in this normalised space it sits at water / heightScale (the river uses
   // the same value for its bed); a raised vertex ends up edgeLandMargin of
   // scaled height above the datum
-  const datum = water / heightScale;
-  const lift = edgeLandMargin / heightScale;
+  const hs = o.heightScale !== undefined ? o.heightScale : heightScale;
+  const datum = (o.water !== undefined ? o.water : water) / hs;
+  const lift = edgeLandMargin / hs;
   const edgeDist = (x, y, e) => e === 'n' ? y : e === 's' ? N - y : e === 'e' ? N - x : x;
-  const waterEdges = active.filter(e => edgeModes[e] === 'water');
-  const landEdges = active.filter(e => edgeModes[e] === 'land');
+  const waterEdges = active.filter(e => modes[e] === 'water');
+  const landEdges = active.filter(e => modes[e] === 'land');
   // which land edges actually have water in their region (the side is passed
   // through untouched when it is already dry)
   const landHasWater = landEdges.map(e => {
@@ -2613,17 +2686,29 @@ function applyEdgeConstraints(arr = H){
 // surrounding terrain by riverDepth. The bed drops from the enter (higher) to
 // the exit (lower) by riverSlope, so the channel reads as a valley; the
 // cross-section is shaped by valleySlope (1 = sharp V, 0 = flat bottom).
-function applyRiver(arr = H){
-  if (!arr || !riverOn) return;
+function applyRiver(arr = H, opts){
+  const o = opts || {};
+  // opts may override the live globals so a tile can be generated from its own
+  // stored params (see generateTileBase); missing fields fall back to globals
+  const on = o.on !== undefined ? o.on : riverOn;
+  if (!arr || !on) return;
   const W = N + 1;
-  const [ax, ay] = edgePos(riverEnter, riverEnterOffset, N);
-  const [bx, by] = edgePos(riverExit, riverExitOffset, N);
-  const halfW = riverWidth / 2;
+  const [ax, ay] = edgePos(o.enter !== undefined ? o.enter : riverEnter, o.enterOffset !== undefined ? o.enterOffset : riverEnterOffset, N);
+  const [bx, by] = edgePos(o.exit !== undefined ? o.exit : riverExit, o.exitOffset !== undefined ? o.exitOffset : riverExitOffset, N);
+  const halfW = (o.width !== undefined ? o.width : riverWidth) / 2;
   if (halfW < 0.5) return;
   // the water datum is an absolute level in the scaled heightmap units, so in
   // this normalised space the waterline sits at water / heightScale; the bed
-  // is kept just below it so the channel always reads as water
-  const bed = Math.max(0, water / heightScale - 0.05);
+  // is kept just below it so the channel always reads as water. For a world
+  // river split across tiles the bed is scaled by bedFactor so the bed height
+  // is continuous at tile boundaries.
+  const hs = o.heightScale !== undefined ? o.heightScale : heightScale;
+  const waterH = o.water !== undefined ? o.water : water;
+  const bedFactor = o.bedFactor !== undefined ? o.bedFactor : riverBedFactor;
+  const bed = Math.max(0, waterH / hs - 0.05) * bedFactor;
+  const depth = o.depth !== undefined ? o.depth : riverDepth;
+  const slope = o.slope !== undefined ? o.slope : riverSlope;
+  const vSlope = o.valleySlope !== undefined ? o.valleySlope : valleySlope;
   const dx = bx - ax, dy = by - ay;
   const len2 = dx * dx + dy * dy;
   for (let y = 0; y < W; y++){
@@ -2633,15 +2718,15 @@ function applyRiver(arr = H){
       const t = d / halfW;             // 0 at the centreline, 1 at the edge
       // the cross-section: valleySlope = 1 is a sharp V (linear walls), 0 a
       // flat bottom at full depth across the whole width
-      const fall = Math.pow(1 - t, valleySlope);
+      const fall = Math.pow(1 - t, vSlope);
       // how far along the channel this vertex is (0 at the enter, 1 at the exit)
       let s = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
       s = clamp(s, 0, 1);
       // the bed drops from the enter to the exit by riverSlope, as a fraction
       // of the available depth (from the bed down to 0), so it stays wet
-      const bedAt = bed * (1 - riverSlope * s);
+      const bedAt = bed * (1 - slope * s);
       let h = arr[y * W + x];
-      h -= riverDepth * fall;
+      h -= depth * fall;
       if (h < 0) h = 0;
       if (fall > 0.5 && h > bedAt) h = bedAt; // keep the channel wet
       arr[y * W + x] = h;
@@ -3604,6 +3689,24 @@ function fillEdgeSelects(){
     document.getElementById(id).innerHTML = modeOpts;
   const edgeOpts = '<option value="n">N</option><option value="e">E</option><option value="s">S</option><option value="w">W</option>';
   for (const id of ['riverEnter', 'riverExit'])
+    document.getElementById(id).innerHTML = edgeOpts;
+}
+
+// populate the world river tile / edge selects (tiles as "row-col", edges n/e/s/w)
+function fillWorldRiverSelects(){
+  const edgeOpts = '<option value="n">N</option><option value="e">E</option><option value="s">S</option><option value="w">W</option>';
+  const tileOpts = (() => {
+    let html = '';
+    for (let r = 0; r < WORLD_N; r++){
+      for (let c = 0; c < WORLD_N; c++){
+        html += `<option value="${r}-${c}">${r}-${c}</option>`;
+      }
+    }
+    return html;
+  })();
+  for (const id of ['wRiverEnterTile', 'wRiverExitTile'])
+    document.getElementById(id).innerHTML = tileOpts;
+  for (const id of ['wRiverEnterEdge', 'wRiverExitEdge'])
     document.getElementById(id).innerHTML = edgeOpts;
 }
 
@@ -4634,6 +4737,29 @@ document.getElementById('zoneColour').addEventListener('change', () => {
   saveZones();
   dirty = true; // the zone overlay colour changes the render
 });
+
+// world river dialog handlers (the sliders are inputs, not readouts)
+function readWorldRiverInputs(){
+  const [er, ec] = document.getElementById('wRiverEnterTile').value.split('-').map(Number);
+  const [xr, xc] = document.getElementById('wRiverExitTile').value.split('-').map(Number);
+  return {
+    enter: { tile: [ec, er], edge: document.getElementById('wRiverEnterEdge').value, offset: +document.getElementById('wRiverEnterOffsetSlider').value },
+    exit: { tile: [xc, xr], edge: document.getElementById('wRiverExitEdge').value, offset: +document.getElementById('wRiverExitOffsetSlider').value },
+    width: +document.getElementById('wRiverWidthSlider').value,
+    depth: +document.getElementById('wRiverDepthSlider').value,
+    slope: +document.getElementById('wRiverSlopeSlider').value,
+    valleySlope: +document.getElementById('wRiverValleySlopeSlider').value,
+  };
+}
+document.getElementById('wRiverSetBtn').addEventListener('click', () => {
+  const { enter, exit, width, depth, slope, valleySlope } = readWorldRiverInputs();
+  setWorldRiver(enter, exit, width, depth, slope, valleySlope);
+});
+document.getElementById('wRiverClearBtn').addEventListener('click', () => clearWorldRiver());
+document.getElementById('barWorld').addEventListener('click', () => {
+  if (worldViewOpen) hideWorldView(); else showWorldView();
+});
+document.getElementById('worldClose').addEventListener('click', hideWorldView);
 
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
@@ -6054,6 +6180,15 @@ window.__terrain = {
   freshTiles,
   worldTileIndex,
   worldRc,
+  setWorldRiver,
+  clearWorldRiver,
+  deriveWorldRiver,
+  generateTileBase,
+  showWorldView,
+  hideWorldView,
+  renderWorldView,
+  renderMiniTerrain,
+  get worldRivers(){ return world ? world.rivers : []; },
   get world(){ return world; },
   get activeTile(){ return world ? world.activeTile : null; },
   exportScene,
@@ -6096,7 +6231,7 @@ function buildScene(){
     H: H ? Array.from(H) : null,
     heightScale,
     water,
-    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset } },
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset, bedFactor: riverBedFactor } },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     biomeGradients: Object.fromEntries(Object.keys(biomeGradients).map(b => [b, { low: [...biomeGradients[b].low], high: [...biomeGradients[b].high] }])),
     lights: lights.map(L => ({ azimuth: L.azimuth, altitude: L.altitude, color: L.color.slice(), intensity: L.intensity })),
@@ -6175,13 +6310,387 @@ function worldRc(index){
   if (index < 0 || index >= WORLD_N * WORLD_N) return null;
   return Math.floor(index / WORLD_N) + '-' + (index % WORLD_N);
 }
+// Materialize the active tile (from the live state) if it is still ungenerated
+// (fresh load, before the first flushWorld built it). Returns the tile index.
+function ensureActiveTile(){
+  if (!world) return -1;
+  const idx = worldTileIndex(world.activeTile);
+  if (idx >= 0 && !world.tiles[idx]) world.tiles[idx] = buildWorldTile();
+  return idx;
+}
+// ---------- world river: a world-level path split into per-tile local rivers ----------
+// A world river is the straight segment between two endpoints, each given as a
+// point on a specific tile's edge (world tile coordinates, where tile (c, r)
+// occupies the unit square [c, c+1] x [r, r+1]). The segment is clipped against
+// every tile it crosses; each crossed tile gets a local river whose enter/exit
+// are the segment's entry/exit points on that tile's edges (resolved with the
+// edgePos convention), so the local rivers reconstruct the same straight line.
+// The bed is kept continuous across tile boundaries by scaling each tile's bed
+// by bedFactor and matching the local longitudinal slope (see deriveWorldRiver).
+
+// World-tile-coord position of a river endpoint {tile: [c, r], edge, offset},
+// using the same edgePos convention as local rivers.
+function worldEndpoint(ep){
+  const c = ep.tile[0], r = ep.tile[1];
+  const [x, y] = edgePos(ep.edge, ep.offset, 1);
+  return [x + c, y + r];
+}
+
+// Which edge of tile (c, r) the world-tile-coord point (px, py) lies on, or null
+// if it is not on any edge (corner ties resolve n -> e -> s -> w).
+function tileEdgeForPoint(px, py, c, r){
+  const eps = 1e-9;
+  if (Math.abs(py - r) < eps && px >= c - eps && px <= c + 1 + eps) return 'n';
+  if (Math.abs(px - (c + 1)) < eps && py >= r - eps && py <= r + 1 + eps) return 'e';
+  if (Math.abs(py - (r + 1)) < eps && px >= c - eps && px <= c + 1 + eps) return 's';
+  if (Math.abs(px - c) < eps && py >= r - eps && py <= r + 1 + eps) return 'w';
+  return null;
+}
+
+// Offset (0..1) of the world-tile-coord point (px, py) along edge of tile (c, r),
+// the inverse of edgePos: edgePos(edge, offset, 1) maps back to the point.
+function tileOffset(px, py, c, r, edge){
+  if (edge === 'n') return px - c;
+  if (edge === 'e') return py - r;
+  if (edge === 's') return (c + 1) - px;
+  return (r + 1) - py; // w
+}
+
+// Clip the segment (ax,ay)-(bx,by) to the rectangle [xmin,xmax] x [ymin,ymax]
+// with Liang-Barsky slab clipping. Returns [t0, t1] (the parameter values along
+// the segment where it enters and exits the rectangle) or null if the segment
+// does not meet the rectangle.
+function clipSegmentToRect(ax, ay, bx, by, xmin, ymin, xmax, ymax){
+  const dx = bx - ax, dy = by - ay;
+  const p = [-dx, dx, -dy, dy];
+  const q = [ax - xmin, xmax - ax, ay - ymin, ymax - ay];
+  let t0 = 0, t1 = 1;
+  for (let i = 0; i < 4; i++){
+    if (p[i] === 0){
+      if (q[i] < 0) return null; // parallel to the edge and outside it
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0){ // entering edge
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else { // leaving edge
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return [t0, t1];
+}
+
+// Split a world-level river into per-tile local rivers. Returns { crossTiles },
+// where each entry is { c, r, enter: {edge, offset}, exit: {edge, offset},
+// width, depth, slope, valleySlope, bedFactor } — the local river params to
+// write onto that tile's gen.river.
+function deriveWorldRiver(river){
+  const A = worldEndpoint(river.enter);
+  const B = worldEndpoint(river.exit);
+  const crossTiles = [];
+  for (let r = 0; r < WORLD_N; r++){
+    for (let c = 0; c < WORLD_N; c++){
+      const t = clipSegmentToRect(A[0], A[1], B[0], B[1], c, r, c + 1, r + 1);
+      if (!t) continue;
+      const t0 = t[0], t1 = t[1];
+      if (t1 - t0 < 1e-9) continue; // only grazes a corner: degenerate
+      const p0 = [A[0] + t0 * (B[0] - A[0]), A[1] + t0 * (B[1] - A[1])];
+      const p1 = [A[0] + t1 * (B[0] - A[0]), A[1] + t1 * (B[1] - A[1])];
+      const e0 = tileEdgeForPoint(p0[0], p0[1], c, r);
+      const e1 = tileEdgeForPoint(p1[0], p1[1], c, r);
+      if (!e0 || !e1) continue;
+      const o0 = clamp(tileOffset(p0[0], p0[1], c, r, e0), 0, 1);
+      const o1 = clamp(tileOffset(p1[0], p1[1], c, r, e1), 0, 1);
+      // Bed continuity: the global bed is bed * (1 - slope * t) for t in [0,1].
+      // This tile spans t in [t0, t1]; scale the bed by bedFactor and match the
+      // local slope so the bed is continuous at both boundaries.
+      const bedFactor = clamp(1 - river.slope * t0, 0, 1);
+      const localSlope = bedFactor < 1e-9 ? 0 : clamp(1 - (1 - river.slope * t1) / bedFactor, 0, 1);
+      crossTiles.push({
+        c, r,
+        enter: { edge: e0, offset: o0 },
+        exit: { edge: e1, offset: o1 },
+        width: river.width,
+        depth: river.depth,
+        slope: localSlope,
+        valleySlope: river.valleySlope,
+        bedFactor,
+      });
+    }
+  }
+  return { crossTiles };
+}
+
+// Set a world-level river. `enter`/`exit` are {tile: [c, r], edge, offset}; the
+// rest are the river params (width, depth, slope, valleySlope). The previous
+// world river (if any) is cleared first, then the new river is written onto the
+// crossed tiles. The active tile is regenerated in place if it was affected.
+function setWorldRiver(enter, exit, width, depth, slope, valleySlope){
+  if (!world) return false;
+  // the active tile may be unmaterialized (fresh load, before the first
+  // flushWorld); build it from the live state so the crossed-tile writes and
+  // the in-place regeneration below can read it
+  const activeIdx = ensureActiveTile();
+  // turn off the previous world river's crossed tiles first
+  const oldCross = world.rivers.length ? deriveWorldRiver(world.rivers[0]).crossTiles : [];
+  for (const t of oldCross){
+    const idx = t.r * WORLD_N + t.c;
+    if (world.tiles[idx]) world.tiles[idx].gen.river.on = false;
+  }
+  // derive and write the new river onto its crossed tiles
+  const derived = deriveWorldRiver({ enter, exit, width, depth, slope, valleySlope });
+  for (const t of derived.crossTiles){
+    const idx = t.r * WORLD_N + t.c;
+    if (!world.tiles[idx]) continue;
+    world.tiles[idx].gen.river = {
+      on: true,
+      enter: t.enter.edge,
+      exit: t.exit.edge,
+      width: t.width,
+      depth: t.depth,
+      slope: t.slope,
+      valleySlope: t.valleySlope,
+      enterOffset: t.enter.offset,
+      exitOffset: t.exit.offset,
+      bedFactor: t.bedFactor,
+    };
+  }
+  world.rivers = [{ enter, exit, width, depth, slope, valleySlope }];
+  // if the active tile's river changed, regenerate it in place so the live
+  // heightmap reflects the (un)new river
+  const affected = oldCross.concat(derived.crossTiles).some(t => t.r * WORLD_N + t.c === activeIdx);
+  if (affected){
+    applyScene(world.tiles[activeIdx]);
+    syncSliders();
+  }
+  flushWorld();
+  renderWorldView();
+  return true;
+}
+
+// Clear the world river (turn off the river on every tile it crossed, without
+// touching any tile's local river that is not part of it).
+function clearWorldRiver(){
+  if (!world || !world.rivers.length) return false;
+  // the active tile may be unmaterialized (fresh load, before the first
+  // flushWorld); build it from the live state so the in-place regeneration
+  // below can read it
+  const activeIdx = ensureActiveTile();
+  const crossTiles = deriveWorldRiver(world.rivers[0]).crossTiles;
+  for (const t of crossTiles){
+    const idx = t.r * WORLD_N + t.c;
+    if (world.tiles[idx]) world.tiles[idx].gen.river.on = false;
+  }
+  world.rivers = [];
+  const affected = crossTiles.some(t => t.r * WORLD_N + t.c === activeIdx);
+  if (affected){
+    applyScene(world.tiles[activeIdx]);
+    syncSliders();
+  }
+  flushWorld();
+  renderWorldView();
+  return true;
+}
+
+// Regenerate the full heightmap (base + stored sparse delta) for a tile from its
+// own stored parameters, into a scratch Float32Array. Used by the world-view
+// mini-terrain renderer to draw every tile, not just the active one (whose H is
+// already live). It temporarily sets the live globals to the tile's values, runs
+// the generation pipeline (generateBase), applies the tile's delta (absolute
+// heights), then restores the globals — the main render loop is unaffected.
+function generateTileBase(tile){
+  const saved = {
+    N, genSeed, genNoiseScale, genOctaves, genPersistence, genLacunarity,
+    edgeModes, edgeRadius, water, heightScale, riverOn, riverEnter, riverExit,
+    riverWidth, riverDepth, riverSlope, valleySlope, riverEnterOffset,
+    riverExitOffset, riverBedFactor,
+  };
+  N = tile.N;
+  genSeed = tile.gen.seed;
+  genNoiseScale = tile.gen.noiseScale;
+  genOctaves = tile.gen.octaves;
+  genPersistence = tile.gen.persistence;
+  genLacunarity = tile.gen.lacunarity;
+  edgeModes = tile.gen.edgeModes || edgeModes;
+  edgeRadius = tile.gen.edgeRadius;
+  water = tile.water;
+  heightScale = tile.heightScale;
+  riverOn = tile.gen.river.on;
+  riverEnter = tile.gen.river.enter;
+  riverExit = tile.gen.river.exit;
+  riverWidth = tile.gen.river.width;
+  riverDepth = tile.gen.river.depth;
+  riverSlope = tile.gen.river.slope;
+  valleySlope = tile.gen.river.valleySlope;
+  riverEnterOffset = tile.gen.river.enterOffset;
+  riverExitOffset = tile.gen.river.exitOffset;
+  riverBedFactor = typeof tile.gen.river.bedFactor === 'number' ? tile.gen.river.bedFactor : 1;
+  const base = generateBase();
+  const out = new Float32Array(base.length);
+  out.set(base);
+  const delta = tile.delta || [];
+  for (let k = 0; k < delta.length; k += 2){
+    const p = delta[k];
+    if (p >= 0 && p < out.length) out[p] = delta[k + 1];
+  }
+  // restore the live globals (the render loop reads them between frames)
+  N = saved.N; genSeed = saved.genSeed; genNoiseScale = saved.genNoiseScale;
+  genOctaves = saved.genOctaves; genPersistence = saved.genPersistence; genLacunarity = saved.genLacunarity;
+  edgeModes = saved.edgeModes; edgeRadius = saved.edgeRadius; water = saved.water;
+  heightScale = saved.heightScale; riverOn = saved.riverOn; riverEnter = saved.riverEnter;
+  riverExit = saved.riverExit; riverWidth = saved.riverWidth; riverDepth = saved.riverDepth;
+  riverSlope = saved.riverSlope; valleySlope = saved.valleySlope; riverEnterOffset = saved.riverEnterOffset;
+  riverExitOffset = saved.riverExitOffset; riverBedFactor = saved.riverBedFactor;
+  return out;
+}
+
+// ---------- world view: a 4x4 grid of mini-terrains ----------
+// A full-screen overlay that draws every world tile as a small isometric
+// mini-terrain (regenerated from its stored params) so the whole world is visible
+// at a glance; clicking a tile opens it and closes the view.
+const WORLD_VIEW_TILE = 180; // mini-terrain canvas size in px
+let worldViewOpen = false;
+
+// Draw one tile as a mini-terrain into the given canvas (fixed isometric
+// projection, no rotation/zoom). Land quads are coloured by their mean-height
+// band; the water surface is flat at the tile's water level; the river
+// centreline (enter -> exit) is drawn at water level when the tile has one.
+function renderMiniTerrain(canvas, tile){
+  if (!tile) return;
+  const base = generateTileBase(tile);
+  const Nt = tile.N;
+  const W = Nt + 1;
+  const stride = Math.max(1, Math.round(Nt / 32));
+  const M = Math.floor(Nt / stride) + 1;
+  const hs = tile.heightScale;
+  const waterH = tile.water; // water datum in heightmap (heightScale) units
+  // fixed isometric projection: x = i - j, y = (i + j) / 2 minus the height term
+  const proj = (i, j, h) => [i - j, (i + j) / 2 - (h / hs) * M * 0.5];
+  // bounding box in projection space (terrain height at each grid vertex)
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let j = 0; j < M; j++){
+    for (let i = 0; i < M; i++){
+      const p = proj(i, j, base[j * W + i]);
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[1] > maxY) maxY = p[1];
+    }
+  }
+  const spanX = Math.max(1e-6, maxX - minX);
+  const spanY = Math.max(1e-6, maxY - minY);
+  const s = Math.min(WORLD_VIEW_TILE / spanX, WORLD_VIEW_TILE / spanY);
+  const offX = (WORLD_VIEW_TILE - spanX * s) / 2;
+  const offY = (WORLD_VIEW_TILE - spanY * s) / 2;
+  const P = (i, j, h) => { const p = proj(i, j, h); return [p[0] * s + offX, p[1] * s + offY]; };
+  const g = canvas.getContext('2d');
+  g.clearRect(0, 0, WORLD_VIEW_TILE, WORLD_VIEW_TILE);
+  const vertsOf = (i, j) => [
+    { i, j, h: base[j * W + i] },
+    { i: i + 1, j, h: base[j * W + i + 1] },
+    { i: i + 1, j: j + 1, h: base[(j + 1) * W + i + 1] },
+    { i, j: j + 1, h: base[(j + 1) * W + i] },
+  ];
+  // pass 1: water surface (flat at water level)
+  const wb = Math.max(1, Math.floor((waterH / hs) * B));
+  const wc = biomeColorNum('water', wb) || [10, 30, 55];
+  const waterStr = `rgb(${Math.round(wc[0] * 255)},${Math.round(wc[1] * 255)},${Math.round(wc[2] * 255)})`;
+  for (let j = 0; j < M; j++){
+    for (let i = 0; i < M; i++){
+      const { below } = clipPoly(vertsOf(i, j), waterH);
+      if (below.length < 3) continue;
+      g.beginPath();
+      for (let k = 0; k < below.length; k++){
+        const p = P(below[k].i, below[k].j, waterH);
+        if (k === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]);
+      }
+      g.closePath();
+      g.fillStyle = waterStr;
+      g.fill();
+    }
+  }
+  // pass 2: land (at terrain height, coloured by mean-height band)
+  for (let j = 0; j < M; j++){
+    for (let i = 0; i < M; i++){
+      const h00 = base[j * W + i], h10 = base[j * W + i + 1];
+      const h11 = base[(j + 1) * W + i + 1], h01 = base[(j + 1) * W + i];
+      const { above } = clipPoly(vertsOf(i, j), waterH);
+      if (above.length < 3) continue;
+      const mean = (h00 + h10 + h11 + h01) / 4;
+      const b = Math.min(B - 1, Math.floor((mean / hs) * B));
+      const c = biomeColorNum('grassland', (b + 0.5) / B);
+      g.beginPath();
+      for (let k = 0; k < above.length; k++){
+        const p = P(above[k].i, above[k].j, above[k].h);
+        if (k === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]);
+      }
+      g.closePath();
+      g.fillStyle = `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
+      g.fill();
+    }
+  }
+  // river centreline (when this tile has one): enter -> exit at water level
+  if (tile.gen && tile.gen.river && tile.gen.river.on){
+    const [ax, ay] = edgePos(tile.gen.river.enter, tile.gen.river.enterOffset, Nt);
+    const [bx, by] = edgePos(tile.gen.river.exit, tile.gen.river.exitOffset, Nt);
+    const p0 = P(ax, ay, waterH);
+    const p1 = P(bx, by, waterH);
+    g.strokeStyle = 'rgba(140, 200, 215, 0.9)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(p0[0], p0[1]);
+    g.lineTo(p1[0], p1[1]);
+    g.stroke();
+  }
+}
+
+// Render every tile in the world into the mini-terrain grid (building the
+// canvases once, lazily), and mark the active tile.
+function renderWorldView(){
+  if (!world) return;
+  const grid = document.getElementById('worldGrid');
+  if (!grid || !grid.children.length){
+    for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
+      const c = document.createElement('canvas');
+      c.width = WORLD_VIEW_TILE;
+      c.height = WORLD_VIEW_TILE;
+      c.dataset.tile = String(idx);
+      c.addEventListener('click', () => {
+        loadTile(idx);
+        hideWorldView();
+      });
+      grid.appendChild(c);
+    }
+  }
+  for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
+    renderMiniTerrain(grid.children[idx], world.tiles[idx]);
+  }
+  const activeIdx = worldTileIndex(world.activeTile);
+  for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
+    grid.children[idx].classList.toggle('active', idx === activeIdx);
+  }
+}
+
+function showWorldView(){
+  worldViewOpen = true;
+  document.getElementById('worldView').style.display = 'flex';
+  renderWorldView();
+}
+
+function hideWorldView(){
+  worldViewOpen = false;
+  document.getElementById('worldView').style.display = 'none';
+}
+
 // A fresh tile stores only what is needed to regenerate from scratch: the
 // generation params, the biome params, the height scale and the water level.
 // Biomes are not stored (they are regenerated from the final height); on load,
 // makeDemo() regenerates the base heightmap from these params.
 function freshTile(){
   return {
-    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset } },
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset, bedFactor: 1 } },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     heightScale,
     water,
@@ -6297,6 +6806,10 @@ function applyScene(scene){
       if (typeof scene.gen.river.valleySlope === 'number') valleySlope = clamp(scene.gen.river.valleySlope, 0, 1);
       if (typeof scene.gen.river.enterOffset === 'number') riverEnterOffset = clamp(scene.gen.river.enterOffset, 0, 1);
       if (typeof scene.gen.river.exitOffset === 'number') riverExitOffset = clamp(scene.gen.river.exitOffset, 0, 1);
+      // world rivers are split across tiles, so each tile's bed carries a
+      // fraction of the full riverbed (1 for a standalone local river); older
+      // saves predate it, in which case the full bed is kept
+      if (typeof scene.gen.river.bedFactor === 'number') riverBedFactor = clamp(scene.gen.river.bedFactor, 0, 1);
     }
   }
   // the biome noise-layer parameters are persisted; older saves predate them,
@@ -6555,6 +7068,7 @@ updateLightSelect();
 updateFieldsDialog();
 updateZonesDialog();
 fillEdgeSelects();
+fillWorldRiverSelects();
 syncSliders();
 requestAnimationFrame(frame);
 
