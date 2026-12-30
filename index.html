@@ -67,6 +67,7 @@
   #resetBtn{margin-top:12px;width:100%}
   #inspectBtn{margin-top:6px;width:100%}
   #inspectBtn.active{border-color:var(--straw);background:rgba(242,230,166,0.18)}
+  #barWorld{margin-top:6px;width:100%}
   #plopDialog #clearAllBtn{width:100%;margin-top:12px}
 
   .tools{display:flex;gap:4px;margin-top:4px}
@@ -203,22 +204,43 @@
   #objectDialog .zone-forbidden label{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px;cursor:pointer}
   #objectDialog .zone-forbidden input{accent-color:var(--straw)}
 
-  /* --- world view: full-screen overlay of the 4x4 mini-terrain grid --- */
+  /* --- world view: full-screen overlay of the 4x4 flat 2D overhead tiles --- */
   #worldView{
     position:fixed;inset:0;z-index:30;
     background:rgba(7,19,16,0.88);
     display:flex;flex-direction:column;align-items:center;justify-content:center;
     gap:10px;padding:16px;
   }
-  #worldView .world-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:860px;margin-bottom:4px}
+  #worldView .world-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1020px;margin-bottom:4px}
   #worldView .world-head span{font-size:12px;color:var(--straw-soft);letter-spacing:1.5px;text-transform:uppercase}
   #worldView .world-head button{padding:4px 14px}
+  #worldView .world-body{display:flex;gap:10px;align-items:flex-start;width:100%;max-width:1020px}
   #worldGrid{
     display:grid;grid-template-columns:repeat(4, 1fr);grid-template-rows:repeat(4, 1fr);
-    gap:6px;width:min(860px, 92vw);aspect-ratio:1/1;
+    gap:6px;flex:0 0 auto;width:min(700px, calc(100% - 310px));aspect-ratio:1/1;
   }
   #worldGrid canvas{width:100%;height:100%;display:block;border:1px solid var(--phthalo-border);border-radius:2px;background:var(--phthalo)}
   #worldGrid canvas.active{outline:2px solid var(--straw);outline-offset:1px}
+  #worldGrid canvas.selected{outline:2px solid var(--royal);outline-offset:-3px}
+  #worldPanel{
+    width:300px;flex:0 0 auto;
+    background:var(--phthalo-card);
+    border:1px solid var(--phthalo-border);
+    border-top:4px solid var(--royal);
+    border-left:4px solid var(--royal);
+    border-bottom:2px solid var(--straw-gold);
+    border-radius:2px;
+    padding:12px 14px 14px;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+    box-shadow:0 6px 18px rgba(0,0,0,0.35), inset 0 4px 0 var(--straw);
+    clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
+  }
+  #worldPanel canvas{width:100%;height:auto;display:block;border:1px solid var(--phthalo-border);border-radius:2px;background:var(--phthalo)}
+  #worldPanel .prow{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--straw-soft);margin-top:3px}
+  #worldPanel .prow .val{font-family:ui-monospace,monospace;color:var(--straw)}
+  #worldPanel h4{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin:8px 0 2px}
+  #worldPanel #worldOpen{width:100%;margin-top:8px}
+  #worldPanel #worldParams{max-height:300px;overflow-y:auto}
 </style>
 </head>
 <body>
@@ -228,6 +250,7 @@
   <div class="cardhead"><h3>heightmap terrain</h3><span class="pill">wireframe</span></div>
   <button id="resetBtn" type="button">reset view</button>
   <button id="inspectBtn" type="button" data-tool="inspect">inspect</button>
+  <button id="barWorld" type="button" title="show / hide the world view">world</button>
   <div id="status"></div>
 </div>
 
@@ -899,12 +922,19 @@
   <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
   <button id="barTexture" type="button" title="show / hide the texture dialog">texture</button>
   <button id="barZones" type="button" title="show / hide the zones dialog">zones</button>
-  <button id="barWorld" type="button" title="show / hide the world view">world</button>
 </div>
 
 <div id="worldView" style="display:none">
   <div class="world-head"><span>world map — 4×4</span><button id="worldClose" type="button" title="close">close</button></div>
-  <div id="worldGrid"></div>
+  <div class="world-body">
+    <div id="worldGrid"></div>
+    <div id="worldPanel">
+      <div class="cardhead"><h3>tile</h3><span class="pill" id="worldPanelTile"></span></div>
+      <button id="worldOpen" type="button">open tile</button>
+      <canvas id="worldSchematic" width="260" height="260"></canvas>
+      <div id="worldParams"></div>
+    </div>
+  </div>
 </div>
 <div id="dropzone"><div class="box">drop an image here</div></div>
 
@@ -4760,6 +4790,11 @@ document.getElementById('barWorld').addEventListener('click', () => {
   if (worldViewOpen) hideWorldView(); else showWorldView();
 });
 document.getElementById('worldClose').addEventListener('click', hideWorldView);
+document.getElementById('worldOpen').addEventListener('click', () => {
+  if (worldSelectedTile == null) return;
+  loadTile(worldSelectedTile);
+  hideWorldView();
+});
 
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
@@ -6187,7 +6222,9 @@ window.__terrain = {
   showWorldView,
   hideWorldView,
   renderWorldView,
-  renderMiniTerrain,
+  renderTileTopdown,
+  selectWorldTile,
+  get worldSelectedTile(){ return worldSelectedTile; },
   get worldRivers(){ return world ? world.rivers : []; },
   get world(){ return world; },
   get activeTile(){ return world ? world.activeTile : null; },
@@ -6546,19 +6583,25 @@ function generateTileBase(tile){
   return out;
 }
 
-// ---------- world view: a 4x4 grid of mini-terrains ----------
-// A full-screen overlay that draws every world tile as a small isometric
-// mini-terrain (regenerated from its stored params) so the whole world is visible
-// at a glance; clicking a tile opens it and closes the view.
+// ---------- world view: a 4x4 grid of flat 2D overhead tiles ----------
+// A full-screen overlay that draws every world tile as a small flat 2D
+// overhead map (regenerated from its stored params) so the whole world is
+// visible at a glance: water, land, shoreline and the river centreline, with
+// a side panel showing the selected tile's topology schematic and gen
+// params. Clicking a tile selects it in the panel; "open tile" loads it.
 const WORLD_VIEW_TILE = 180; // mini-terrain canvas size in px
 let worldViewOpen = false;
+let worldSelectedTile = null; // index of the tile shown in the side panel
 
-// Draw one tile as a mini-terrain into the given canvas (fixed isometric
-// projection, no rotation/zoom). Land quads are coloured by their mean-height
-// band; the water surface is flat at the tile's water level; the river
-// centreline (enter -> exit) is drawn at water level when the tile has one.
-function renderMiniTerrain(canvas, tile){
+// Draw one tile as a flat 2D overhead map into the given canvas (no
+// isometric projection): the heightmap is seen straight from above, so the
+// water (below the tile's water level) and the land (above, banded by
+// height) read as a flat map. The shoreline is the water/land boundary; the
+// river centreline (enter -> exit) is drawn when the tile has one. `size`
+// is the canvas size in px (defaults to WORLD_VIEW_TILE).
+function renderTileTopdown(canvas, tile, size){
   if (!tile) return;
+  size = size || WORLD_VIEW_TILE;
   const base = generateTileBase(tile);
   const Nt = tile.N;
   const W = Nt + 1;
@@ -6566,52 +6609,51 @@ function renderMiniTerrain(canvas, tile){
   const M = Math.floor(Nt / stride) + 1;
   const hs = tile.heightScale;
   const waterH = tile.water; // water datum in heightmap (heightScale) units
-  // fixed isometric projection: x = i - j, y = (i + j) / 2 minus the height term
-  const proj = (i, j, h) => [i - j, (i + j) / 2 - (h / hs) * M * 0.5];
-  // bounding box in projection space (terrain height at each grid vertex)
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (let j = 0; j < M; j++){
-    for (let i = 0; i < M; i++){
-      const p = proj(i, j, base[j * W + i]);
-      if (p[0] < minX) minX = p[0];
-      if (p[0] > maxX) maxX = p[0];
-      if (p[1] < minY) minY = p[1];
-      if (p[1] > maxY) maxY = p[1];
-    }
-  }
-  const spanX = Math.max(1e-6, maxX - minX);
-  const spanY = Math.max(1e-6, maxY - minY);
-  const s = Math.min(WORLD_VIEW_TILE / spanX, WORLD_VIEW_TILE / spanY);
-  const offX = (WORLD_VIEW_TILE - spanX * s) / 2;
-  const offY = (WORLD_VIEW_TILE - spanY * s) / 2;
-  const P = (i, j, h) => { const p = proj(i, j, h); return [p[0] * s + offX, p[1] * s + offY]; };
+  // flat overhead projection: (i, j) -> (i, j) in sample space
+  const s = Math.max(1e-6, size / Math.max(1, M - 1));
+  const offX = (size - (M - 1) * s) / 2;
+  const offY = (size - (M - 1) * s) / 2;
+  const P = (i, j) => [i * s + offX, j * s + offY];
   const g = canvas.getContext('2d');
-  g.clearRect(0, 0, WORLD_VIEW_TILE, WORLD_VIEW_TILE);
+  g.clearRect(0, 0, size, size);
   const vertsOf = (i, j) => [
     { i, j, h: base[j * W + i] },
     { i: i + 1, j, h: base[j * W + i + 1] },
     { i: i + 1, j: j + 1, h: base[(j + 1) * W + i + 1] },
     { i, j: j + 1, h: base[(j + 1) * W + i] },
   ];
-  // pass 1: water surface (flat at water level)
-  const wb = Math.max(1, Math.floor((waterH / hs) * B));
-  const wc = biomeColorNum('water', wb) || [10, 30, 55];
-  const waterStr = `rgb(${Math.round(wc[0] * 255)},${Math.round(wc[1] * 255)},${Math.round(wc[2] * 255)})`;
+  // water mask + water polys (clipped to below the water level)
+  const wmask = [];
+  const waterPolys = [];
   for (let j = 0; j < M; j++){
+    wmask.push([]);
     for (let i = 0; i < M; i++){
       const { below } = clipPoly(vertsOf(i, j), waterH);
-      if (below.length < 3) continue;
-      g.beginPath();
-      for (let k = 0; k < below.length; k++){
-        const p = P(below[k].i, below[k].j, waterH);
-        if (k === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]);
+      wmask[j].push(below.length >= 3);
+      if (below.length >= 3){
+        const hMean = below.reduce((a, v) => a + v.h, 0) / below.length;
+        waterPolys.push({ below, hMean });
       }
-      g.closePath();
-      g.fillStyle = waterStr;
-      g.fill();
     }
   }
-  // pass 2: land (at terrain height, coloured by mean-height band)
+  // pass 1: water surface (flat at water level, depth-graded: deep = dark
+  // navy, near the waterline = light teal — same gradient as the main render)
+  for (const { below, hMean } of waterPolys){
+    // Match the main render's water gradient (waterColorNum): t rises with
+    // height, so deep water (low hMean) is dark navy and the waterline (high
+    // hMean) is light teal. The gradient values are already in 0-255, so no
+    // * 255.
+    const t = clamp(hMean / Math.max(1e-6, waterH), 0, 1);
+    g.beginPath();
+    for (let k = 0; k < below.length; k++){
+      const p = P(below[k].i, below[k].j);
+      if (k === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]);
+    }
+    g.closePath();
+    g.fillStyle = `rgb(${Math.round(10 + 55 * t)},${Math.round(30 + 115 * t)},${Math.round(55 + 110 * t)})`;
+    g.fill();
+  }
+  // pass 2: land (coloured by mean-height band)
   for (let j = 0; j < M; j++){
     for (let i = 0; i < M; i++){
       const h00 = base[j * W + i], h10 = base[j * W + i + 1];
@@ -6623,7 +6665,7 @@ function renderMiniTerrain(canvas, tile){
       const c = biomeColorNum('grassland', (b + 0.5) / B);
       g.beginPath();
       for (let k = 0; k < above.length; k++){
-        const p = P(above[k].i, above[k].j, above[k].h);
+        const p = P(above[k].i, above[k].j);
         if (k === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]);
       }
       g.closePath();
@@ -6631,14 +6673,36 @@ function renderMiniTerrain(canvas, tile){
       g.fill();
     }
   }
-  // river centreline (when this tile has one): enter -> exit at water level
+  // shoreline: a thin line over the water/land boundary only (edges shared
+  // with a land quad; the map edge itself is not stroked)
+  g.strokeStyle = 'rgba(110, 196, 208, 0.9)';
+  g.lineWidth = 1;
+  const isWater = (i, j) => i >= 0 && j >= 0 && i < M && j < M && wmask[j][i];
+  for (let j = 0; j < M; j++){
+    for (let i = 0; i < M; i++){
+      if (!isWater(i, j)) continue;
+      const seg = (a, b) => {
+        g.beginPath();
+        g.moveTo(a[0], a[1]);
+        g.lineTo(b[0], b[1]);
+        g.stroke();
+      };
+      if (!isWater(i, j - 1)) seg(P(i, j), P(i + 1, j));
+      if (!isWater(i + 1, j)) seg(P(i + 1, j), P(i + 1, j + 1));
+      if (!isWater(i, j + 1)) seg(P(i + 1, j + 1), P(i, j + 1));
+      if (!isWater(i - 1, j)) seg(P(i, j + 1), P(i, j));
+    }
+  }
+  // river centreline (when this tile has one): enter -> exit, scaled into
+  // sample space (edgePos works in 0..Nt grid coordinates)
   if (tile.gen && tile.gen.river && tile.gen.river.on){
+    const sx = (M - 1) / Nt;
     const [ax, ay] = edgePos(tile.gen.river.enter, tile.gen.river.enterOffset, Nt);
     const [bx, by] = edgePos(tile.gen.river.exit, tile.gen.river.exitOffset, Nt);
-    const p0 = P(ax, ay, waterH);
-    const p1 = P(bx, by, waterH);
-    g.strokeStyle = 'rgba(140, 200, 215, 0.9)';
-    g.lineWidth = 1;
+    const p0 = P(ax * sx, ay * sx);
+    const p1 = P(bx * sx, by * sx);
+    g.strokeStyle = 'rgba(180, 225, 235, 0.9)';
+    g.lineWidth = Math.max(1, (tile.gen.river.width || 1) * size / Nt);
     g.beginPath();
     g.moveTo(p0[0], p0[1]);
     g.lineTo(p1[0], p1[1]);
@@ -6646,10 +6710,76 @@ function renderMiniTerrain(canvas, tile){
   }
 }
 
-// Render every tile in the world into the mini-terrain grid (building the
-// canvases once, lazily), and mark the active tile.
+// Show the selected tile's gen params and a flat 2D overhead schematic in
+// the side panel.
+function renderWorldPanel(idx){
+  if (!world) return;
+  const tile = world.tiles[idx];
+  if (!tile) return;
+  const pill = document.getElementById('worldPanelTile');
+  if (pill) pill.textContent = worldRc(idx);
+  const c = document.getElementById('worldSchematic');
+  if (c) renderTileTopdown(c, tile, 260);
+  const params = document.getElementById('worldParams');
+  if (!params) return;
+  const g = tile.gen;
+  const rows = [
+    ['generation', [
+      ['seed', g.seed], ['noise scale', g.noiseScale], ['octaves', g.octaves],
+      ['persistence', g.persistence], ['lacunarity', g.lacunarity],
+    ]],
+    ['water & height', [
+      ['water', tile.water], ['height scale', tile.heightScale], ['cells', tile.N],
+    ]],
+    ['edges', [
+      ['N', g.edgeModes.n], ['E', g.edgeModes.e], ['S', g.edgeModes.s], ['W', g.edgeModes.w],
+      ['edge radius', g.edgeRadius],
+    ]],
+    ['river', [
+      ['on', g.river.on ? 'yes' : 'no'],
+      ['enter', g.river.enter + '@' + g.river.enterOffset],
+      ['exit', g.river.exit + '@' + g.river.exitOffset],
+      ['width', g.river.width], ['depth', g.river.depth],
+      ['slope', g.river.slope], ['valley slope', g.river.valleySlope],
+      ['bed factor', g.river.bedFactor],
+    ]],
+    ['biome', [
+      ['seed', tile.biome.seed], ['scale', tile.biome.scale],
+      ['grassland', tile.biome.grassland], ['scrubland', tile.biome.scrubland],
+      ['forest', tile.biome.forest],
+    ]],
+  ];
+  params.innerHTML = rows.map(([head, list]) =>
+    `<h4>${head}</h4>` + list.map(([k, v]) =>
+      `<div class="prow"><span>${k}</span><span class="val">${v}</span></div>`
+    ).join('')
+  ).join('');
+}
+
+// Select a tile in the world view: highlight it and refresh the side panel.
+function selectWorldTile(idx){
+  if (!world) return;
+  worldSelectedTile = idx;
+  const grid = document.getElementById('worldGrid');
+  if (!grid) return;
+  for (let i = 0; i < grid.children.length; i++){
+    grid.children[i].classList.toggle('selected', i === idx);
+  }
+  renderWorldPanel(idx);
+}
+
+// Render every tile in the world into the overhead grid (building the
+// canvases once, lazily), mark the active tile, and update the side panel
+// for the selected tile.
 function renderWorldView(){
   if (!world) return;
+  // The active tile lives in the live scene (null in world.tiles until
+  // flushed); materialize it so it renders in the view — the same
+  // buildWorldTile() path loadWorld/loadTile use.
+  const activeIdx = worldTileIndex(world.activeTile);
+  if (activeIdx >= 0 && activeIdx < world.tiles.length && !world.tiles[activeIdx]){
+    world.tiles[activeIdx] = buildWorldTile();
+  }
   const grid = document.getElementById('worldGrid');
   if (!grid || !grid.children.length){
     for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
@@ -6657,20 +6787,18 @@ function renderWorldView(){
       c.width = WORLD_VIEW_TILE;
       c.height = WORLD_VIEW_TILE;
       c.dataset.tile = String(idx);
-      c.addEventListener('click', () => {
-        loadTile(idx);
-        hideWorldView();
-      });
+      c.addEventListener('click', () => selectWorldTile(idx));
       grid.appendChild(c);
     }
   }
   for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
-    renderMiniTerrain(grid.children[idx], world.tiles[idx]);
+    renderTileTopdown(grid.children[idx], world.tiles[idx]);
   }
-  const activeIdx = worldTileIndex(world.activeTile);
   for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
     grid.children[idx].classList.toggle('active', idx === activeIdx);
   }
+  if (worldSelectedTile == null) worldSelectedTile = activeIdx;
+  renderWorldPanel(worldSelectedTile);
 }
 
 function showWorldView(){

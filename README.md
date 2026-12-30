@@ -1098,12 +1098,15 @@ apply on set, not on *new terrain*. `setWorldRiver` first turns off the
 previous world river's crossed tiles, and `clearWorldRiver` only turns off the
 current world river's crossed tiles — a tile's local river is never touched.
 
-**World view**: the **world** button (bottom menu bar) opens a full-screen
-overlay with a 4×4 grid of mini-terrains — one canvas per tile, fixed isometric
-projection, water flat at the tile's own datum, land coloured by mean-height
-band, and the river centreline drawn at water level when the tile has one. The
-active tile carries a straw outline; clicking a tile loads it as the active map
-and closes the view.
+**World view**: the **world** button (in the `#controls` card) opens a full
+screen overlay with a 4×4 grid of flat 2D overhead tiles — one canvas per
+tile, seen straight down (no isometric mini-terrain): water flat at the tile's
+own datum, land coloured by height band, the shoreline along the water/land
+boundary, and the river centreline (enter → exit) drawn when the tile has
+one. The active tile carries a straw outline; clicking a tile *selects* it —
+the side panel (`#worldPanel`) updates to that tile's gen params and a 260×260
+schematic canvas (`#worldSchematic`), and the view stays open. The **open
+tile** button loads the selected tile as the active map and closes the view.
 
 **Loading**: if a world is present on load, the active tile is applied (fresh
 tiles regenerate via the base pipeline). `loadTile` saves the current tile
@@ -1185,7 +1188,8 @@ node mineral-e2e.js     # 28/28 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
 node types-e2e.js       # 41/41 assertions; exit 0 on pass
 node world-e2e.js       # 25/25 assertions; exit 0 on pass
-node world-river-e2e.js  # 37/37 assertions; exit 0 on pass
+node world-river-e2e.js  # 38/38 assertions; exit 0 on pass
+node world-view-e2e.js   # 19/19 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1632,11 +1636,17 @@ a world river turns off the old crossed tiles and on the new ones, and that
 `clearWorldRiver` empties `world.rivers`, turns off the world river's tiles,
 and leaves an unrelated local river untouched; that the whole world river
 persists across a reload (river entry, crossed tiles, `bedFactor`, and the live
-active tile); and that the world view renders all 16 mini-terrain canvases
+active tile); and that the world view renders all 16 overhead canvases
 (non-blank), highlights the active tile, shows the river centreline on a
-crossed tile (a cyan pixel signature that the grassland/water gradients cannot
-match) but not on a non-crossed one, and that clicking a tile loads it and
-hides the view.
+crossed tile but not on a non-crossed one, and that clicking a tile selects it
+(view stays open) while the open-tile button loads it and hides the view.
+
+`world-view-e2e.js` verifies the flat 2D world view itself: the overlay is
+visible with 16 canvases and a highlighted active tile, every canvas is
+painted (the flat-land and flat-water tiles render uniformly with the right
+dominant colour), the side panel shows the selected tile's gen params, clicking
+a tile selects it (pill + selected outline, view stays open), and the open-tile
+button loads the selected tile and hides the overlay.
 
 `track-e2e.js` verifies the tracked object: it places a walker, selects it, and
 asserts the object dialog shows the (unchecked) **track camera** checkbox;
