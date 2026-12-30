@@ -2341,15 +2341,15 @@ function deleteCustomTexture(id){
 }
 
 // ---------- heightmap ----------
-function normalize(){
+function normalize(arr = H){
   let min = 1, max = 0;
-  for (let p = 0; p < H.length; p++){
-    if (H[p] < min) min = H[p];
-    if (H[p] > max) max = H[p];
+  for (let p = 0; p < arr.length; p++){
+    if (arr[p] < min) min = arr[p];
+    if (arr[p] > max) max = arr[p];
   }
   const range = max - min;
   if (range < 1e-4) range = 1;
-  for (let p = 0; p < H.length; p++) H[p] = (H[p] - min) / range;
+  for (let p = 0; p < arr.length; p++) arr[p] = (arr[p] - min) / range;
 }
 
 function resample(){
@@ -2397,14 +2397,32 @@ function makeDemo(){
   updateStatus();
 }
 
+// Regenerate the base heightmap from the current generation parameters into a
+// scratch buffer — pure, no live-state mutation. Mirrors makeDemo's pipeline up
+// to (not including) assignBiomes, so the base always matches what makeDemo
+// produces for the same parameters. Used to compute the sparse vertex delta
+// against the gen params that are actually persisted, so the save → reload
+// round-trip stays faithful even if a gen param changed without a regeneration.
+function generateBase(){
+  const w = N + 1, h = N + 1;
+  const n = fbm(w, h, genSeed, genNoiseScale, genOctaves, genPersistence, genLacunarity);
+  const base = new Float32Array(w * h);
+  for (let p = 0; p < w * h; p++) base[p] = n[p];
+  normalize(base);
+  applyEdgeConstraints(base);
+  applyRiver(base);
+  applyHeightScale(heightScale, base);
+  return base;
+}
+
 // scale the heightmap data in place by `factor`. Called with the current
 // heightScale right after normalize() (which leaves H in [0,1]) so the
 // generated heightmap spans [0, heightScale], and with heightScale/oldScale
 // when the user changes the height scale (preserving the current terrain).
-function applyHeightScale(factor){
-  if (!H) return;
-  for (let p = 0; p < H.length; p++) H[p] *= factor;
-  dirty = true;
+function applyHeightScale(factor, arr = H){
+  if (!arr) return;
+  for (let p = 0; p < arr.length; p++) arr[p] *= factor;
+  if (arr === H) dirty = true;
 }
 
 // Assign a biome to every tile from the water datum and a dedicated biome
@@ -2543,8 +2561,8 @@ function distToSegment(px, py, ax, ay, bx, by){
 // water, the submerged vertices within the radius are raised to just above
 // the datum, so the side is guaranteed land while the dry relief stays
 // exactly as the terrain generated it. 'free' edges are untouched.
-function applyEdgeConstraints(){
-  if (!H) return;
+function applyEdgeConstraints(arr = H){
+  if (!arr) return;
   const W = N + 1;
   const rad = N * edgeRadius;
   if (rad <= 0) return;
@@ -2565,14 +2583,14 @@ function applyEdgeConstraints(){
   const landHasWater = landEdges.map(e => {
     for (let y = 0; y < W; y++){
       for (let x = 0; x < W; x++){
-        if (edgeDist(x, y, e) < rad && H[y * W + x] < datum) return true;
+        if (edgeDist(x, y, e) < rad && arr[y * W + x] < datum) return true;
       }
     }
     return false;
   });
   for (let y = 0; y < W; y++){
     for (let x = 0; x < W; x++){
-      let h = H[y * W + x];
+      let h = arr[y * W + x];
       for (const e of waterEdges){
         const d = edgeDist(x, y, e);
         if (d >= rad) continue;
@@ -2584,7 +2602,7 @@ function applyEdgeConstraints(){
         const e = landEdges[i];
         if (edgeDist(x, y, e) < rad && h < datum) h = datum + lift;
       }
-      H[y * W + x] = h;
+      arr[y * W + x] = h;
     }
   }
 }
@@ -2595,8 +2613,8 @@ function applyEdgeConstraints(){
 // surrounding terrain by riverDepth. The bed drops from the enter (higher) to
 // the exit (lower) by riverSlope, so the channel reads as a valley; the
 // cross-section is shaped by valleySlope (1 = sharp V, 0 = flat bottom).
-function applyRiver(){
-  if (!H || !riverOn) return;
+function applyRiver(arr = H){
+  if (!arr || !riverOn) return;
   const W = N + 1;
   const [ax, ay] = edgePos(riverEnter, riverEnterOffset, N);
   const [bx, by] = edgePos(riverExit, riverExitOffset, N);
@@ -2622,11 +2640,11 @@ function applyRiver(){
       // the bed drops from the enter to the exit by riverSlope, as a fraction
       // of the available depth (from the bed down to 0), so it stays wet
       const bedAt = bed * (1 - riverSlope * s);
-      let h = H[y * W + x];
+      let h = arr[y * W + x];
       h -= riverDepth * fall;
       if (h < 0) h = 0;
       if (fall > 0.5 && h > bedAt) h = bedAt; // keep the channel wet
-      H[y * W + x] = h;
+      arr[y * W + x] = h;
     }
   }
 }
@@ -6025,7 +6043,19 @@ window.__terrain = {
   flushScene,
   readScene,
   applyScene,
-  loadScene,
+  loadWorld,
+  buildWorld,
+  flushWorld,
+  readWorld,
+  loadTile,
+  computeDelta,
+  generateBase,
+  freshTile,
+  freshTiles,
+  worldTileIndex,
+  worldRc,
+  get world(){ return world; },
+  get activeTile(){ return world ? world.activeTile : null; },
   exportScene,
   importScene,
   syncSliders,
@@ -6044,6 +6074,18 @@ const LEGACY_KEYS = [
   'terrain-fields-v1', 'terrain-zones-v1', 'terrain.dialogs',
 ];
 let _sceneSaveTimer = null;
+
+// ---------- world: an n×n grid of local maps ----------
+// The world is a WORLD_N×WORLD_N grid; each tile is one complete local map —
+// its generation params, its sparse vertex delta, and its scene state. The
+// world is authoritative (terrain-world-v1); the scene key (terrain-scene-v1)
+// is kept in sync for the active tile so the legacy suites keep passing. Each
+// tile is self-contained (its own water level and heightScale) so rivers and
+// large-scale height differences can vary tile to tile — there is no world
+// datum or world heightfield.
+const WORLD_KEY = 'terrain-world-v1';
+const WORLD_N = 4;
+let world = null; // { version, n, activeTile, tiles[], rivers[] } or null
 
 // Build the scene object from the current state.
 function buildScene(){
@@ -6093,10 +6135,17 @@ function saveScene(){
 // Returns true on success.
 function flushScene(){
   if (_sceneSaveTimer !== null){ clearTimeout(_sceneSaveTimer); _sceneSaveTimer = null; }
+  let ok = true;
   try {
     localStorage.setItem(SCENE_KEY, JSON.stringify(buildScene()));
-    return true;
-  } catch (e) { return false; }
+  } catch (e) { ok = false; }
+  // the world is authoritative; keep it in sync with the active tile
+  if (world){
+    try {
+      localStorage.setItem(WORLD_KEY, JSON.stringify(buildWorld()));
+    } catch (e) { ok = false; }
+  }
+  return ok;
 }
 
 // Read + validate the scene key. Returns the scene object or null.
@@ -6112,22 +6161,115 @@ function readScene(){
   } catch (e) { return null; }
 }
 
+// ---------- world functions: a 4×4 grid of local maps ----------
+// "row-col" string <-> tile index (row = floor(idx / n), col = idx % n)
+function worldTileIndex(rc){
+  if (typeof rc !== 'string') return -1;
+  const m = rc.match(/^(\d+)-(\d+)$/);
+  if (!m) return -1;
+  const row = parseInt(m[1], 10), col = parseInt(m[2], 10);
+  if (row < 0 || row >= WORLD_N || col < 0 || col >= WORLD_N) return -1;
+  return row * WORLD_N + col;
+}
+function worldRc(index){
+  if (index < 0 || index >= WORLD_N * WORLD_N) return null;
+  return Math.floor(index / WORLD_N) + '-' + (index % WORLD_N);
+}
+// A fresh tile stores only what is needed to regenerate from scratch: the
+// generation params, the biome params, the height scale and the water level.
+// Biomes are not stored (they are regenerated from the final height); on load,
+// makeDemo() regenerates the base heightmap from these params.
+function freshTile(){
+  return {
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: pendingWater, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset } },
+    biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
+    heightScale,
+    water,
+    name: 'New Terrain',
+    N,
+    // a fresh tile has no edits, so its delta is empty; carried for a
+    // uniform tile schema (every tile has a delta field)
+    delta: [],
+  };
+}
+function freshTiles(count){
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(freshTile());
+  return out;
+}
+// Sparse vertex delta of the live H against the base regenerated from the
+// current generation params: a flat [p, h, p, h, ...] of positions where
+// |H[p] - base[p]| > 1e-9, storing the full height (not the diff) at each
+// position. The delta is computed against the current-params base at save
+// time, so the save -> reload round trip stays faithful even if a gen param
+// changed without a regeneration.
+function computeDelta(){
+  const base = generateBase();
+  const delta = [];
+  for (let p = 0; p < H.length; p++){
+    if (Math.abs(H[p] - base[p]) > 1e-9) delta.push(p, H[p]);
+  }
+  return delta;
+}
+// Build the world tile for the active map from the live state: the full scene
+// minus H (replaced by the sparse delta) and biomes (regenerable). Textures
+// are stored as null when empty — an all-null 16384-entry array would waste
+// ~82 KB per tile.
+function buildWorldTile(){
+  const s = buildScene();
+  const { H, biomes, ...rest } = s;
+  rest.delta = computeDelta();
+  if (rest.textures && rest.textures.every(t => t === null)) rest.textures = null;
+  return rest;
+}
+// Rebuild the world: the active tile from the live state, the other tiles as
+// stored.
+function buildWorld(){
+  const tiles = world.tiles.slice();
+  const idx = worldTileIndex(world.activeTile);
+  if (idx >= 0 && idx < tiles.length) tiles[idx] = buildWorldTile();
+  return { version: 1, n: world.n, activeTile: world.activeTile, tiles, rivers: world.rivers.slice() };
+}
+// Read + validate the world key. Returns the world object or null.
+function readWorld(){
+  try {
+    const raw = localStorage.getItem(WORLD_KEY);
+    if (!raw) return null;
+    const w = JSON.parse(raw);
+    if (!w || w.version !== 1) return null;
+    if (w.n !== WORLD_N) return null;
+    if (!Array.isArray(w.tiles) || w.tiles.length !== WORLD_N * WORLD_N) return null;
+    if (typeof w.activeTile !== 'string') return null;
+    return w;
+  } catch (e) { return null; }
+}
+// Write the world to localStorage. Returns true on success. The rebuilt
+// active tile (with a fresh delta) is written back into the in-memory world so
+// that the in-memory state and the persisted state never diverge — otherwise a
+// later flush would persist a stale in-memory tile and clobber the saved delta.
+function flushWorld(){
+  if (!world) return false;
+  try {
+    const w = buildWorld();
+    localStorage.setItem(WORLD_KEY, JSON.stringify(w));
+    world.tiles = w.tiles;
+    world.activeTile = w.activeTile;
+    return true;
+  } catch (e) { return false; }
+}
+
 // Apply a scene object to the live state.
 function applyScene(scene){
-  N = scene.N;
-  pendingN = scene.N;
+  // N is per-tile (each tile is self-contained); older/malformed saves may
+  // lack it, in which case the current map size is kept
+  if (typeof scene.N === 'number') { N = scene.N; pendingN = scene.N; }
   // the name is new; older saves have no `name`, so fall back to the default
   sceneName = (typeof scene.name === 'string' && scene.name) ? scene.name : 'New Terrain';
-  H = new Float32Array(scene.H);
   heightScale = scene.heightScale;
   water = scene.water;
   // the recorded water level is persisted with the other generation params;
   // older saves predate it, so the slider shows the applied level
   pendingWater = (scene.gen && typeof scene.gen.water === 'number') ? scene.gen.water : scene.water;
-  // biomes are fixed at generation and persisted; older saves predate them,
-  // so derive them from the loaded terrain + water level in that case
-  biomes = (Array.isArray(scene.biomes) && scene.biomes.length === N * N) ? scene.biomes : null;
-  if (!biomes) assignBiomes();
   genSeed = scene.gen ? scene.gen.seed : genSeed;
   genNoiseScale = scene.gen ? scene.gen.noiseScale : genNoiseScale;
   // the fBm, edge and river parameters are persisted; older saves predate
@@ -6164,6 +6306,28 @@ function applyScene(scene){
   biomeWeights.grassland = scene.biome ? scene.biome.grassland : biomeWeights.grassland;
   biomeWeights.scrubland = scene.biome ? scene.biome.scrubland : biomeWeights.scrubland;
   biomeWeights.forest = scene.biome ? scene.biome.forest : biomeWeights.forest;
+  // height handling: full H (legacy scene) or sparse delta (world tile). The
+  // generation params are set above because the delta branch regenerates the
+  // base heightmap from them (makeDemo)
+  if (Array.isArray(scene.H) && scene.H.length === (N + 1) * (N + 1)){
+    H = new Float32Array(scene.H);
+    // biomes are fixed at generation and persisted; older saves predate them,
+    // so derive them from the loaded terrain + water level in that case
+    biomes = (Array.isArray(scene.biomes) && scene.biomes.length === N * N) ? scene.biomes : null;
+    if (!biomes) assignBiomes();
+  } else {
+    // delta branch: regenerate the base heightmap from the saved generation
+    // parameters, apply the sparse vertex delta, then re-derive the biomes
+    // from the final height so they stay consistent with the edited terrain
+    makeDemo();
+    if (Array.isArray(scene.delta) && scene.delta.length){
+      for (let k = 0; k < scene.delta.length; k += 2){
+        const p = scene.delta[k];
+        if (p >= 0 && p < H.length) H[p] = scene.delta[k + 1];
+      }
+    }
+    assignBiomes();
+  }
   // biome gradients are persisted; older saves predate them, so each biome
   // falls back to the default ramp if the entry is missing or malformed
   if (scene.biomeGradients){
@@ -6182,23 +6346,33 @@ function applyScene(scene){
     intensity: clamp(L.intensity, 0, 2),
   }));
   if (!lights.length) lights = [{ azimuth: 45, altitude: 45, color: [1, 0.945, 0.839], intensity: 1 }];
-  ambient = { level: clamp(scene.ambient.level, 0, 1), color: scene.ambient.color.slice() };
-  dayCycle = !!scene.dayCycle;
-  dayLengthMs = clamp(scene.dayLengthMs, 60000, 3600000);
-  dayPhaseMs = clamp(scene.dayPhaseMs, 0, dayLengthMs);
-  seasonAlt = clamp(scene.seasonAlt, 0, 90);
-  seasonAz = clamp(scene.seasonAz, 0, 360);
-  camX = scene.camX; camY = scene.camY; scale = scene.scale; hs = scene.hs;
-  waterOpacity = clamp(scene.waterOpacity, 0, 1);
-  showGrid = !!scene.showGrid; showSubgrid = !!scene.showSubgrid; showZones = !!scene.showZones;
-  gridTransparency = clamp(scene.gridTransparency, 0, 1);
-  mapRotation = clamp(parseInt(scene.mapRotation, 10) || 0, 0, 3);
-  // custom texture types must load before textures (which validate by id)
-  loadCustomTextures(scene.customTextures);
-  loadTextures(scene.textures);
-  loadObjects(scene.objects);
-  loadFields(scene.fields, scene.selectedFieldId);
-  loadZones(scene.zones, scene.selectedZoneId);
+  // lights, ambient, day cycle, camera and render settings: world tiles (and
+  // fresh tiles in particular) do not always store them, so missing values
+  // fall back to the current (default) values
+  ambient = scene.ambient ? { level: clamp(scene.ambient.level, 0, 1), color: scene.ambient.color.slice() } : ambient;
+  dayCycle = scene.dayCycle !== undefined ? !!scene.dayCycle : dayCycle;
+  dayLengthMs = typeof scene.dayLengthMs === 'number' ? clamp(scene.dayLengthMs, 60000, 3600000) : dayLengthMs;
+  dayPhaseMs = typeof scene.dayPhaseMs === 'number' ? clamp(scene.dayPhaseMs, 0, dayLengthMs) : dayPhaseMs;
+  seasonAlt = typeof scene.seasonAlt === 'number' ? clamp(scene.seasonAlt, 0, 90) : seasonAlt;
+  seasonAz = typeof scene.seasonAz === 'number' ? clamp(scene.seasonAz, 0, 360) : seasonAz;
+  camX = typeof scene.camX === 'number' ? scene.camX : camX;
+  camY = typeof scene.camY === 'number' ? scene.camY : camY;
+  scale = typeof scene.scale === 'number' ? scene.scale : scale;
+  hs = typeof scene.hs === 'number' ? scene.hs : hs;
+  waterOpacity = typeof scene.waterOpacity === 'number' ? clamp(scene.waterOpacity, 0, 1) : waterOpacity;
+  showGrid = scene.showGrid !== undefined ? !!scene.showGrid : showGrid;
+  showSubgrid = scene.showSubgrid !== undefined ? !!scene.showSubgrid : showSubgrid;
+  showZones = scene.showZones !== undefined ? !!scene.showZones : showZones;
+  gridTransparency = typeof scene.gridTransparency === 'number' ? clamp(scene.gridTransparency, 0, 1) : gridTransparency;
+  mapRotation = (scene.mapRotation !== undefined && !isNaN(parseInt(scene.mapRotation, 10))) ? clamp(parseInt(scene.mapRotation, 10) || 0, 0, 3) : mapRotation;
+  // custom texture types must load before textures (which validate by id);
+  // pass empty arrays for missing fields so fresh tiles never pick up the
+  // legacy per-store keys
+  loadCustomTextures(scene.customTextures || []);
+  loadTextures(scene.textures || []);
+  loadObjects(scene.objects || []);
+  loadFields(scene.fields || [], scene.selectedFieldId);
+  loadZones(scene.zones || [], scene.selectedZoneId);
   dialogPos = (scene.dialogPos && typeof scene.dialogPos === 'object') ? scene.dialogPos : {};
   // the DOM dialog positions were applied at top level from the legacy key,
   // which is gone once a scene exists — re-apply the scene's positions
@@ -6206,26 +6380,64 @@ function applyScene(scene){
   dirty = true;
 }
 
-// Load the scene: use the scene key if present, otherwise migrate from the
-// legacy per-store keys (or start fresh) and persist the unified scene.
-function loadScene(){
+// Load the world: if the world key is present, load the active tile from it
+// (the world is authoritative); otherwise migrate from the legacy scene key
+// (or start fresh) and persist the world.
+function loadWorld(){
+  const w = readWorld();
+  if (w){
+    const idx = worldTileIndex(w.activeTile);
+    if (idx >= 0 && idx < w.tiles.length && w.tiles[idx]){
+      applyScene(w.tiles[idx]);
+    } else {
+      // the active tile was never generated (corrupt save): generate one in
+      // place
+      makeDemo();
+      if (idx >= 0) w.tiles[idx] = buildWorldTile();
+      else w.activeTile = worldRc(0);
+    }
+    world = w;
+    flushScene();
+    return;
+  }
+  // no world: migrate from the legacy scene key, or start fresh
   const scene = readScene();
   if (scene){
     applyScene(scene);
-    return;
+  } else {
+    makeDemo();
+    resetView();
+    loadCustomTextures();
+    loadTextures();
+    loadObjects();
+    // a fresh (no saved scene) terrain is seeded with its biome vegetation
+    placeBiomeVegetation();
+    loadFields();
+    loadZones();
   }
-  makeDemo();
-  resetView();
-  loadCustomTextures();
-  loadTextures();
-  loadObjects();
-  // a fresh (no saved scene) terrain is seeded with its biome vegetation
-  placeBiomeVegetation();
-  loadFields();
-  loadZones();
-  // migration (or fresh): persist the unified scene, then drop the legacy
-  // keys so stale per-store data cannot resurface if the scene key is lost
+  world = { version: 1, n: WORLD_N, activeTile: '0-0', tiles: [null, ...freshTiles(WORLD_N * WORLD_N - 1)], rivers: [] };
+  // migration (or fresh): persist both keys, then drop the legacy keys so
+  // stale per-store data cannot resurface if the scene key is lost
   if (flushScene()) LEGACY_KEYS.forEach(k => localStorage.removeItem(k));
+}
+// Load a specific tile as the active map (navigation). Saves the current
+// active tile first (in case of unsaved edits), then applies the target tile.
+// The world view (stage 2) drives this.
+function loadTile(index){
+  const idx = (typeof index === 'number') ? index : worldTileIndex(index);
+  if (!world || idx < 0 || idx >= world.tiles.length) return false;
+  flushWorld(); // save the current tile before switching
+  world.activeTile = worldRc(idx);
+  if (!world.tiles[idx]){
+    // never generated: create one in place
+    makeDemo();
+    world.tiles[idx] = buildWorldTile();
+  } else {
+    applyScene(world.tiles[idx]);
+  }
+  syncSliders();
+  flushScene();
+  return true;
 }
 
 // Export the scene as a JSON file download.
@@ -6333,7 +6545,7 @@ function syncDialog(id){
 
 // ---------- init ----------
 resize();
-loadScene();
+loadWorld();
 loadTypes(); // async: loads the type hierarchy from types.json (falls back
 // to the built-in generic/undefined structure if it cannot be fetched)
 updateTextureSelect();

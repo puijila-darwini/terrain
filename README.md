@@ -1049,6 +1049,48 @@ Import validates the file strictly (`version === 1`, `N` a number, `H.length ===
 than a dialog. Because `localStorage` is origin-bound, export/import is how a
 scene moves between the box and the GitHub Pages copy.
 
+## World map
+
+The scene is organised as a **world**: a 4×4 grid of local maps, each tile one
+complete, self-contained map. The world is authoritative; the `terrain-scene-v1`
+key (full heightmap) is kept in sync for the *active* tile so the existing
+scene-based behaviour and tests keep working.
+
+**Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 4`, `activeTile`
+(a `"row-col"` string, e.g. `"0-0"`), `tiles` (16 entries), and `rivers` (world-level
+river paths — reserved for a later stage, empty now).
+
+**Each tile is self-contained.** A tile stores its own generation params (`gen`),
+biome params (`biome`), `heightScale`, `water`, `name`, `N`, and a **sparse
+vertex delta** against the base regenerated from the gen params — not the full
+heightmap. The delta is a flat `[p, h, p, h, …]` of positions where
+`|H[p] − base[p]| > 1e-9`, storing the full height at each position. It is
+computed against the base regenerated from the *current* gen params at save
+time, so the save → reload round-trip stays faithful even if a gen param changed
+without a regeneration.
+
+- **Biomes are not stored** — they are regenerated from the final heightmap
+  (`assignBiomes()` re-runs after the delta is applied), so they track the
+  edited heightmap.
+- **Textures are stored as `null` when all-null** — an all-null 16,384-entry
+  array would waste ~82 KB per tile.
+- **Per-tile water levels** are the point of the design: each tile has its own
+  datum, so rivers can flow from highland tiles down to lowland tiles and tiles
+  can carry very different absolute heights — with no world datum and no world
+  heightfield in between.
+
+**Loading**: if a world is present on load, the active tile is applied (fresh
+tiles regenerate via the base pipeline). `loadTile` saves the current tile
+before switching, so unsaved edits are never lost. If no world exists, the
+legacy scene is migrated into tile 0-0 (the other 15 tiles fresh), or a fresh
+world is created; either way the `terrain-scene-v1` key is written for the
+active tile (full `H`) so the scene key and the world never disagree.
+
+**Cost / limit**: with the null-texture optimisation a typical tile is ~0.3 MB;
+16 fully-dense tiles can reach ~5.4 MB, which exceeds the ~5 MB `localStorage`
+limit. So a world with many heavily-edited tiles may not fit — keep the world
+to a handful of dense maps.
+
 ## Box integration
 
 Served by boxweb's `handler` tier (the bytes live in this tree, no extra
@@ -1116,6 +1158,7 @@ node vegetation-e2e.js  # 47/47 assertions; exit 0 on pass
 node mineral-e2e.js     # 28/28 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
 node types-e2e.js       # 41/41 assertions; exit 0 on pass
+node world-e2e.js       # 25/25 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
