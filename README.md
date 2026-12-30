@@ -981,7 +981,7 @@ cursor; the × button itself never starts a drag. The position is saved in the
 scene (see [Scene persistence](#scene-persistence)) and restored on load, so a
 dragged dialog stays where you left it across a reload.
 
-All ten are **closable** with their × button (and Escape for the object/tile
+All twelve are **closable** with their × button (and Escape for the object/tile
 dialogs), and a **bottom menu bar** (`#dialogBar`) carries one button per
 dialog to open and close them:
 
@@ -992,6 +992,14 @@ dialog to open and close them:
 - **time** / **light** / **terrain** / **edit** / **plop** / **render** /
   **fields** / **texture** / **zones** — plain visibility toggles (the time
   dialog is open by default, the others closed).
+- **settings** — a plain visibility toggle (closed by default), opened from the
+  top-right. It holds the **purge all state** button: clearing every terrain
+  `localStorage` key (`terrain-*` plus `terrain.dialogs`) and reloading, so a
+  stale world — e.g. the 16 world tiles that drifted to different generation
+  seeds — re-initialises as sixteen identical maps. The purge is gated by a
+  `confirm()` and the auto-save flush is suppressed for the reload (via
+  `_suppressSave`) so the cleared keys are not written back from the in-memory
+  scene.
 
 The bar mirrors the open/close state with a straw highlight on the open
 buttons, and keeps itself in sync on every selection change. The dialog cards
@@ -1190,6 +1198,7 @@ node types-e2e.js       # 41/41 assertions; exit 0 on pass
 node world-e2e.js       # 25/25 assertions; exit 0 on pass
 node world-river-e2e.js  # 38/38 assertions; exit 0 on pass
 node world-view-e2e.js   # 19/19 assertions; exit 0 on pass
+node settings-e2e.js     # 19/19 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1647,6 +1656,22 @@ painted (the flat-land and flat-water tiles render uniformly with the right
 dominant colour), the side panel shows the selected tile's gen params, clicking
 a tile selects it (pill + selected outline, view stays open), and the open-tile
 button loads the selected tile and hides the overlay.
+
+`settings-e2e.js` verifies the **settings** dialog and its **purge all state**
+button. It seeds a stale world (16 tiles with distinct generation seeds) into
+`localStorage` via `addInitScript` guarded by a load counter — it seeds only on
+the first load, so the page loads the stale world into memory exactly like a
+user's scenario, and the counter survives the purge reload, so the purge reload
+reads empty storage and starts fresh. It asserts the dialog exists, is hidden by
+default, opens/closes via the bar button and ×, and that the stale world loads
+16 tiles with 16 distinct seeds and renders non-identically in the world view
+(the reported bug). It then stubs `confirm()`, clicks **purge all state**, and
+asserts that after the reload the world has 16 tiles all sharing one gen seed,
+with empty deltas, a persisted world that is identical (stale state cleared from
+storage), and 16 pixel-identical world-view canvases. The purge also proves the
+`_suppressSave` fix: the page's `beforeunload`/`visibilitychange` auto-save
+(`flushScene`) would otherwise write the in-memory scene back to storage during
+the reload, re-seeding the stale world.
 
 `track-e2e.js` verifies the tracked object: it places a walker, selects it, and
 asserts the object dialog shows the (unchecked) **track camera** checkbox;

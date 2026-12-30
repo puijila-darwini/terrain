@@ -176,6 +176,9 @@
   #fieldsDialog .target-inputs{display:flex;gap:10px;margin-top:4px}
   #fieldsDialog .target-inputs span{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px}
   #fieldsDialog .target-inputs input{width:60px;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
+  #settingsDialog{top:14px;right:14px;left:auto;bottom:auto}
+  #settingsDialog #purgeBtn{width:100%;margin-top:12px}
+  #settingsDialog .note{font-size:10px;color:var(--muted);margin-top:8px;line-height:1.4}
   #dialogBar{
     position:fixed;left:0;right:0;bottom:0;z-index:10;
     display:flex;align-items:center;gap:8px;padding:8px 14px;
@@ -909,6 +912,15 @@
   <div class="note">sources/sinks come from plop-able objects — select one in the object dialog and couple it to this field; the object's position is the source position, and moving or erasing the object moves or removes the source</div>
 </div>
 
+<div id="settingsDialog" class="objdialog" style="display:none">
+  <div class="cardhead">
+    <h3>settings</h3>
+    <button id="settingsClose" type="button" title="close">×</button>
+  </div>
+  <button id="purgeBtn" type="button" title="clear all terrain state and reload">purge all state</button>
+  <div class="note">clears the world, scene, objects, textures, fields, zones and dialog positions, then reloads — the next world starts as sixteen identical maps</div>
+</div>
+
 <div id="dialogBar">
   <span class="bar-label">panels</span>
   <button id="barGenerate" type="button" title="show / hide the terrain dialog">terrain</button>
@@ -922,6 +934,7 @@
   <button id="barFields" type="button" title="show / hide the fields dialog">fields</button>
   <button id="barTexture" type="button" title="show / hide the texture dialog">texture</button>
   <button id="barZones" type="button" title="show / hide the zones dialog">zones</button>
+  <button id="barSettings" type="button" title="show / hide the settings dialog">settings</button>
 </div>
 
 <div id="worldView" style="display:none">
@@ -3243,6 +3256,10 @@ document.querySelectorAll('#plopDialog .plopgrphead').forEach(h =>
     h.querySelector('.plopgrpchev').textContent = hiding ? '▸' : '▾';
   }));
 document.getElementById('renderClose').addEventListener('click', () => showDialog('renderDialog', false));
+document.getElementById('settingsClose').addEventListener('click', () => showDialog('settingsDialog', false));
+document.getElementById('purgeBtn').addEventListener('click', () => {
+  if (confirm('Purge all terrain state? This clears the world, scene, objects, textures, fields, zones and dialog positions, then reloads the page.')) purgeAllState();
+});
 // bottom menu bar: one button per dialog, opening and closing them. The
 // object and tile dialogs only exist while their selection is live, so their
 // buttons close by deselecting and are disabled when nothing is selected.
@@ -3259,6 +3276,7 @@ document.getElementById('barEdit').addEventListener('click', () => showDialog('e
 document.getElementById('barPlop').addEventListener('click', () => showDialog('plopDialog', !dialogVisible('plopDialog')));
 document.getElementById('barRender').addEventListener('click', () => showDialog('renderDialog', !dialogVisible('renderDialog')));
 document.getElementById('barTexture').addEventListener('click', () => showDialog('textureDialog', !dialogVisible('textureDialog')));
+document.getElementById('barSettings').addEventListener('click', () => showDialog('settingsDialog', !dialogVisible('settingsDialog')));
 document.getElementById('textureClose').addEventListener('click', () => showDialog('textureDialog', false));
 document.getElementById('textureSelect').addEventListener('change', e => {
   selectedTextureType = e.target.value;
@@ -4825,12 +4843,13 @@ function updateDialogBar(){
   document.getElementById('barFields').classList.toggle('open', document.getElementById('fieldsDialog').style.display === 'block');
   document.getElementById('barTexture').classList.toggle('open', document.getElementById('textureDialog').style.display === 'block');
   document.getElementById('barZones').classList.toggle('open', document.getElementById('zonesDialog').style.display === 'block');
+  document.getElementById('barSettings').classList.toggle('open', document.getElementById('settingsDialog').style.display === 'block');
 }
 
 // ---------- movable dialogs: drag by the card head ----------
 // The card head of each dialog is the drag handle. Positions are remembered
 // in localStorage ('terrain.dialogs') so they survive a reload.
-const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'terrainDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog', 'zonesDialog'];
+const DIALOG_IDS = ['objectDialog', 'tileDialog', 'timeDialog', 'lightDialog', 'terrainDialog', 'editDialog', 'plopDialog', 'renderDialog', 'fieldsDialog', 'zonesDialog', 'settingsDialog'];
 let dialogPos = {};
 try {
   const saved = JSON.parse(localStorage.getItem('terrain.dialogs'));
@@ -4887,6 +4906,20 @@ function makeDraggable(id){
   window.addEventListener('pointercancel', endDrag);
 }
 DIALOG_IDS.forEach(id => { applyDialogPos(id); makeDraggable(id); });
+
+// Clear every terrain storage key and reload. The next load starts from a
+// fresh world — sixteen tiles with identical generation params, so the world
+// view renders as sixteen identical maps.
+function purgeAllState(){
+  const keys = Object.keys(localStorage);
+  keys.forEach(k => {
+    if (k === 'terrain.dialogs' || k.indexOf('terrain-') === 0) localStorage.removeItem(k);
+  });
+  // Suppress the beforeunload/visibilitychange auto-save so the in-memory
+  // world isn't written back over the keys we just cleared on reload.
+  _suppressSave = true;
+  location.reload();
+}
 
 // objects whose footprint contains tile (i, j)
 function objectsOnTile(i, j){
@@ -6246,6 +6279,10 @@ const LEGACY_KEYS = [
   'terrain-fields-v1', 'terrain-zones-v1', 'terrain.dialogs',
 ];
 let _sceneSaveTimer = null;
+// While a "purge all state" reload is in flight, the beforeunload /
+// visibilitychange auto-save must not re-persist the in-memory world — it
+// would undo the purge (the cleared keys would be written back).
+let _suppressSave = false;
 
 // ---------- world: an n×n grid of local maps ----------
 // The world is a WORLD_N×WORLD_N grid; each tile is one complete local map —
@@ -6306,6 +6343,9 @@ function saveScene(){
 // Save the scene immediately (test hook + beforeunload / visibilitychange).
 // Returns true on success.
 function flushScene(){
+  // Suppress during a purge: re-persisting here would write the in-memory
+  // world back over the keys we just cleared.
+  if (_suppressSave) return true;
   if (_sceneSaveTimer !== null){ clearTimeout(_sceneSaveTimer); _sceneSaveTimer = null; }
   let ok = true;
   try {
