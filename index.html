@@ -217,7 +217,7 @@
   #worldView .world-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1150px;margin-bottom:4px}
   #worldView .world-head span{font-size:12px;color:var(--straw-soft);letter-spacing:1.5px;text-transform:uppercase}
   #worldView .world-head button{padding:4px 14px}
-  #worldView .world-body{display:flex;gap:10px;align-items:flex-start;width:100%;max-width:1150px}
+  #worldView .world-body{display:flex;gap:10px;align-items:flex-start;width:100%;max-width:1150px;max-height:calc(100vh - 64px);overflow-y:auto}
   #worldGrid{
     display:grid;grid-template-columns:repeat(16, 1fr);grid-template-rows:repeat(16, 1fr);
     gap:6px;flex:0 0 auto;width:min(820px, calc(100% - 310px));aspect-ratio:1/1;
@@ -244,6 +244,9 @@
   #worldPanel h4{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin:8px 0 2px}
   #worldPanel #worldOpen{width:100%;margin-top:8px}
   #worldPanel #worldParams{max-height:300px;overflow-y:auto}
+  #worldPanel .cornerrow{display:flex;gap:6px}
+  #worldPanel .cornerrow label{flex:1;display:flex;align-items:center;gap:4px}
+  #worldPanel .cornerrow select{flex:0 0 auto;background:var(--phthalo);border:1px solid var(--royal-soft);border-radius:2px;color:var(--straw);font-family:ui-monospace,monospace;font-size:11px;padding:3px 6px}
 </style>
 </head>
 <body>
@@ -942,6 +945,27 @@
   <div class="world-body">
     <div id="worldGrid"></div>
     <div id="worldPanel">
+      <div class="cardhead"><h3>world map</h3><span class="pill" id="worldPanelMap"></span></div>
+      <canvas id="worldMapCanvas" width="260" height="260"></canvas>
+      <h4>map river</h4>
+      <div class="row">
+        <div class="cornerrow">
+          <label>enter <select id="wMapEnterEdge"></select></label>
+          <label>exit <select id="wMapExitEdge"></select></label>
+        </div>
+      </div>
+      <div class="row">
+        <label>enter offset <span class="val" id="wMapEnterOffsetVal">0.50</span></label>
+        <input type="range" id="wMapEnterOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="where the river starts along the enter edge (0 = first corner, 1 = second)">
+      </div>
+      <div class="row">
+        <label>exit offset <span class="val" id="wMapExitOffsetVal">0.50</span></label>
+        <input type="range" id="wMapExitOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="where the river ends along the exit edge (0 = first corner, 1 = second)">
+      </div>
+      <div class="row">
+        <button id="wMapSetBtn" type="button" style="width:100%">set river</button>
+        <button id="wMapClearBtn" type="button" style="width:100%">clear river</button>
+      </div>
       <div class="cardhead"><h3>tile</h3><span class="pill" id="worldPanelTile"></span></div>
       <button id="worldOpen" type="button">open tile</button>
       <canvas id="worldSchematic" width="260" height="260"></canvas>
@@ -3754,7 +3778,7 @@ function fillWorldRiverSelects(){
   })();
   for (const id of ['wRiverEnterTile', 'wRiverExitTile'])
     document.getElementById(id).innerHTML = tileOpts;
-  for (const id of ['wRiverEnterEdge', 'wRiverExitEdge'])
+  for (const id of ['wRiverEnterEdge', 'wRiverExitEdge', 'wMapEnterEdge', 'wMapExitEdge'])
     document.getElementById(id).innerHTML = edgeOpts;
 }
 
@@ -4804,6 +4828,22 @@ document.getElementById('wRiverSetBtn').addEventListener('click', () => {
   setWorldRiver(enter, exit, width, depth, slope, valleySlope);
 });
 document.getElementById('wRiverClearBtn').addEventListener('click', () => clearWorldRiver());
+// world map river controls (display only — no tile regeneration)
+document.getElementById('wMapSetBtn').addEventListener('click', () => {
+  setWorldMapRiver(
+    { edge: document.getElementById('wMapEnterEdge').value, offset: +document.getElementById('wMapEnterOffsetSlider').value },
+    { edge: document.getElementById('wMapExitEdge').value, offset: +document.getElementById('wMapExitOffsetSlider').value }
+  );
+});
+document.getElementById('wMapClearBtn').addEventListener('click', () => {
+  clearWorldMapRiver();
+});
+document.getElementById('wMapEnterOffsetSlider').addEventListener('input', () => {
+  document.getElementById('wMapEnterOffsetVal').textContent = parseFloat(document.getElementById('wMapEnterOffsetSlider').value).toFixed(2);
+});
+document.getElementById('wMapExitOffsetSlider').addEventListener('input', () => {
+  document.getElementById('wMapExitOffsetVal').textContent = parseFloat(document.getElementById('wMapExitOffsetSlider').value).toFixed(2);
+});
 document.getElementById('barWorld').addEventListener('click', () => {
   if (worldViewOpen) hideWorldView(); else showWorldView();
 });
@@ -6257,6 +6297,15 @@ window.__terrain = {
   renderWorldView,
   renderTileTopdown,
   selectWorldTile,
+  generateWorldMap,
+  worldMapSeed,
+  worldMapPoint,
+  worldMapSource,
+  computeWorldRiverPath,
+  setWorldMapRiver,
+  clearWorldMapRiver,
+  renderWorldMap,
+  syncWorldMapInputs,
   get worldSelectedTile(){ return worldSelectedTile; },
   get worldRivers(){ return world ? world.rivers : []; },
   get world(){ return world; },
@@ -6571,6 +6620,232 @@ function clearWorldRiver(){
   return true;
 }
 
+// ---------- world map: island heightmap + gradient-descent rivers (display) ----------
+// The world map is a single heightmap of the whole world: land is mask-based
+// (distance to the world edge with a smooth falloff) so water surrounds the
+// island on all four sides and interior lakes are impossible; the fBm layer
+// (the same noise code as the tiles) carves the coast detail. Rivers are
+// computed by greedy descent over fbm + bias*dist(target) — the lowest
+// unvisited 8-neighbour — from the highest land pixel on the start edge's
+// side of the map to the boundary or the target point on the end edge. The
+// map is display-only: it never alters tile generation.
+const WORLD_MAP_RES = 256;          // world map resolution (samples)
+const WORLD_MAP_FALL = 0.25;        // land mask falloff: fraction of the map from the edge
+const WORLD_MAP_COAST = 0.15;       // fBm coast-detail amplitude
+const WORLD_MAP_LAND = 0.5;         // land threshold (mask + coast*(fbm - 0.5) > this)
+const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in world.worldMap)
+const WORLD_MAP_NOISE = { scale: 16, octaves: 5, persistence: 0.5, lacunarity: 2 };
+const WORLD_MAP_BIAS = 0.03;        // target-pull bias for the river descent
+const WORLD_MAP_BIAS_FALLBACK = 0.05; // retried if the river stalls at the primary bias
+const WORLD_MAP_RIVER_MAX_STEPS = 20000;
+// deep sea: waterColorNum(1) at the deepest band (k=1, top=B), so the palette
+// matches the tiles' water gradient
+const WORLD_MAP_SEA = [17, 44, 69];
+
+let worldMapData = null; // cached { seed, fbmH, land }
+// Generate (and cache) the world map: the fBm heightmap plus the mask-based
+// land mask. The mask is a smoothstep of the distance to the map edge, so the
+// boundary is always water and the interior always land.
+function generateWorldMap(seed){
+  if (worldMapData && worldMapData.seed === seed) return worldMapData;
+  const R = WORLD_MAP_RES;
+  const fbmH = fbm(R, R, seed, WORLD_MAP_NOISE.scale, WORLD_MAP_NOISE.octaves,
+                   WORLD_MAP_NOISE.persistence, WORLD_MAP_NOISE.lacunarity);
+  const land = new Uint8Array(R * R);
+  for (let y = 0; y < R; y++){
+    const v = y / (R - 1);
+    for (let x = 0; x < R; x++){
+      const u = x / (R - 1);
+      const d = Math.min(u, 1 - u, v, 1 - v);
+      const mask = smoothstep(d / WORLD_MAP_FALL);
+      land[y * R + x] = (mask + WORLD_MAP_COAST * (fbmH[y * R + x] - 0.5)) > WORLD_MAP_LAND ? 1 : 0;
+    }
+  }
+  worldMapData = { seed, fbmH, land };
+  return worldMapData;
+}
+
+// The world map seed: the persisted world state, or the default.
+function worldMapSeed(){
+  if (world && world.worldMap && typeof world.worldMap.seed === 'number') return world.worldMap.seed;
+  return WORLD_MAP_SEED;
+}
+
+// Map-space (0..RES-1) point for a map river endpoint {edge, offset}.
+function worldMapPoint(edge, offset){
+  const R = WORLD_MAP_RES - 1;
+  if (edge === 'n') return [offset * R, 0];
+  if (edge === 's') return [offset * R, R];
+  if (edge === 'w') return [0, offset * R];
+  return [R, offset * R]; // e
+}
+
+// River source: the highest land pixel in the half of the map on the start
+// edge's side (so the start edge actually affects where the river starts),
+// falling back to the global peak.
+function worldMapSource(fbmH, land, startEdge){
+  const R = WORLD_MAP_RES;
+  let bestH = -1, best = -1;
+  for (let p = 0; p < fbmH.length; p++){
+    if (fbmH[p] > bestH){ bestH = fbmH[p]; best = p; }
+  }
+  const srcPeak = [best % R, Math.floor(best / R)];
+  let bestH2 = -1, best2 = -1;
+  for (let y = 0; y < R; y++){
+    for (let x = 0; x < R; x++){
+      if (!land[y * R + x]) continue;
+      let inHalf;
+      if (startEdge === 'n') inHalf = y < R / 2;
+      else if (startEdge === 's') inHalf = y > R / 2;
+      else if (startEdge === 'w') inHalf = x < R / 2;
+      else inHalf = x > R / 2;
+      if (!inHalf) continue;
+      const hv = fbmH[y * R + x];
+      if (hv > bestH2){ bestH2 = hv; best2 = y * R + x; }
+    }
+  }
+  return best2 >= 0 ? [best2 % R, Math.floor(best2 / R)] : srcPeak;
+}
+
+// Compute the world map river path for a spec {start: {edge, offset},
+// end: {edge, offset}}: greedy descent over the score fbm + bias*dist(target)
+// (the lowest unvisited 8-neighbour at each step — a climb only happens when
+// every neighbour is higher). The river always reaches the boundary: if it
+// stalls at the primary bias, it is retried at the higher fallback bias, and
+// if it still stalls (it should not) it stops at the last point.
+function computeWorldRiverPath(start, end){
+  const { fbmH, land } = generateWorldMap(worldMapSeed());
+  const R = WORLD_MAP_RES;
+  const idx = (x, y) => y * R + x;
+  const [tx, ty] = worldMapPoint(end.edge, end.offset);
+  const src = worldMapSource(fbmH, land, start.edge);
+  const dirs = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]];
+  const walk = (bias) => {
+    let x = src[0], y = src[1];
+    const path = [[x, y]];
+    const visited = new Uint8Array(R * R);
+    visited[idx(x, y)] = 1;
+    let reachedBoundary = false;
+    for (let step = 0; step < WORLD_MAP_RIVER_MAX_STEPS; step++){
+      let bestN = null, bestScore = Infinity;
+      for (const [dx, dy] of dirs){
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= R || ny >= R) continue;
+        const nIdx = idx(nx, ny);
+        if (visited[nIdx]) continue;
+        const score = fbmH[nIdx] + bias * Math.hypot(nx - tx, ny - ty);
+        if (score < bestScore){ bestScore = score; bestN = [nx, ny]; }
+      }
+      if (!bestN) break; // surrounded by visited: stuck
+      x = bestN[0]; y = bestN[1];
+      visited[idx(x, y)] = 1;
+      path.push([x, y]);
+      if (x === 0 || y === 0 || x === R - 1 || y === R - 1){ reachedBoundary = true; break; }
+      if (x === tx && y === ty){ reachedBoundary = true; break; }
+    }
+    return { path, reachedBoundary };
+  };
+  let r = walk(WORLD_MAP_BIAS);
+  if (!r.reachedBoundary) r = walk(WORLD_MAP_BIAS_FALLBACK);
+  return r.path;
+}
+
+// Set the world map river (display only — the tiles are untouched). Replaces
+// the current map river with the given spec.
+function setWorldMapRiver(start, end){
+  if (!world) return false;
+  if (!world.worldMap) world.worldMap = { seed: WORLD_MAP_SEED, rivers: [] };
+  world.worldMap.rivers = [{ start, end }];
+  flushWorld();
+  if (worldViewOpen) renderWorldMap();
+  syncWorldMapInputs();
+  return true;
+}
+
+// Clear the world map river.
+function clearWorldMapRiver(){
+  if (!world || !world.worldMap || !world.worldMap.rivers.length) return false;
+  world.worldMap.rivers = [];
+  flushWorld();
+  if (worldViewOpen) renderWorldMap();
+  syncWorldMapInputs();
+  return true;
+}
+
+// Render the world map into #worldMapCanvas: the sea (flat deep blue), land
+// in height bands (matching the tiles' palette), and the centreline of every
+// map river. The land and water colours come from the same helpers the main
+// render uses, so the mini map stays in the scene's palette.
+function renderWorldMap(){
+  const canvas = document.getElementById('worldMapCanvas');
+  if (!canvas || !world) return;
+  const { fbmH, land } = generateWorldMap(worldMapSeed());
+  const R = WORLD_MAP_RES;
+  const W = canvas.width, H = canvas.height;
+  const g = canvas.getContext('2d');
+  const img = g.createImageData(W, H);
+  const d = img.data;
+  for (let py = 0; py < H; py++){
+    const y = Math.min(R - 1, Math.floor(py * (R - 1) / H));
+    for (let px = 0; px < W; px++){
+      const x = Math.min(R - 1, Math.floor(px * (R - 1) / W));
+      const i = y * R + x;
+      const o = (py * W + px) * 4;
+      if (land[i]){
+        const k = Math.min(B - 1, Math.floor(fbmH[i] * B));
+        const c = bandColorNum(k);
+        d[o] = Math.round(c[0] * 255);
+        d[o + 1] = Math.round(c[1] * 255);
+        d[o + 2] = Math.round(c[2] * 255);
+      } else {
+        d[o] = WORLD_MAP_SEA[0];
+        d[o + 1] = WORLD_MAP_SEA[1];
+        d[o + 2] = WORLD_MAP_SEA[2];
+      }
+      d[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const rivers = (world.worldMap && world.worldMap.rivers) || [];
+  const pill = document.getElementById('worldPanelMap');
+  if (pill) pill.textContent = rivers.length ? (rivers.length + ' river' + (rivers.length > 1 ? 's' : '')) : 'no rivers';
+  if (rivers.length){
+    g.strokeStyle = 'rgba(180, 225, 235, 0.9)';
+    g.lineWidth = 2;
+    g.lineJoin = 'round';
+    for (const r of rivers){
+      const path = computeWorldRiverPath(r.start, r.end);
+      g.beginPath();
+      for (let i = 0; i < path.length; i++){
+        const px = path[i][0] * (W - 1) / (R - 1);
+        const py = path[i][1] * (H - 1) / (R - 1);
+        if (i === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.stroke();
+    }
+  }
+}
+
+// Sync the world-map river controls with the persisted world state.
+function syncWorldMapInputs(){
+  if (!world) return;
+  const rivers = (world.worldMap && world.worldMap.rivers) || [];
+  const r = rivers[0];
+  const enterEdge = document.getElementById('wMapEnterEdge');
+  const exitEdge = document.getElementById('wMapExitEdge');
+  const enterOffset = document.getElementById('wMapEnterOffsetSlider');
+  const exitOffset = document.getElementById('wMapExitOffsetSlider');
+  const enterVal = document.getElementById('wMapEnterOffsetVal');
+  const exitVal = document.getElementById('wMapExitOffsetVal');
+  if (enterEdge) enterEdge.value = r ? r.start.edge : 'n';
+  if (exitEdge) exitEdge.value = r ? r.end.edge : 's';
+  if (enterOffset) enterOffset.value = r ? r.start.offset : 0.5;
+  if (exitOffset) exitOffset.value = r ? r.end.offset : 0.5;
+  if (enterVal) enterVal.textContent = parseFloat(enterOffset.value).toFixed(2);
+  if (exitVal) exitVal.textContent = parseFloat(exitOffset.value).toFixed(2);
+}
+
 // Regenerate the full heightmap (base + stored sparse delta) for a tile from its
 // own stored parameters, into a scratch Float32Array. Used by the world-view
 // mini-terrain renderer to draw every tile, not just the active one (whose H is
@@ -6837,6 +7112,8 @@ function renderWorldView(){
   for (let idx = 0; idx < WORLD_N * WORLD_N; idx++){
     grid.children[idx].classList.toggle('active', idx === activeIdx);
   }
+  renderWorldMap();
+  syncWorldMapInputs();
   if (worldSelectedTile == null) worldSelectedTile = activeIdx;
   renderWorldPanel(worldSelectedTile);
 }
@@ -6928,7 +7205,7 @@ function buildWorld(){
   const tiles = world.tiles.slice();
   const idx = worldTileIndex(world.activeTile);
   if (idx >= 0 && idx < tiles.length) tiles[idx] = buildWorldTile();
-  return { version: 1, n: world.n, activeTile: world.activeTile, tiles, rivers: world.rivers.slice() };
+  return { version: 1, n: world.n, activeTile: world.activeTile, tiles, rivers: world.rivers.slice(), worldMap: { seed: world.worldMap ? world.worldMap.seed : WORLD_MAP_SEED, rivers: (world.worldMap && world.worldMap.rivers || []).slice() } };
 }
 // Read + validate the world key. Returns the world object or null.
 function readWorld(){
@@ -6956,6 +7233,7 @@ function flushWorld(){
     localStorage.setItem(WORLD_KEY, JSON.stringify(w));
     world.tiles = w.tiles;
     world.activeTile = w.activeTile;
+    world.worldMap = w.worldMap;
     return true;
   } catch (e) { return false; }
 }
@@ -7110,6 +7388,11 @@ function loadWorld(){
     // extend a legacy world to the current size (a no-op if already sized)
     extendWorld(w);
     world = w;
+    // world map (island heightmap + gradient-descent rivers): normalize to the
+    // current schema (legacy saves predate it)
+    if (!world.worldMap || typeof world.worldMap !== 'object') world.worldMap = {};
+    world.worldMap.seed = typeof world.worldMap.seed === 'number' ? world.worldMap.seed : WORLD_MAP_SEED;
+    world.worldMap.rivers = Array.isArray(world.worldMap.rivers) ? world.worldMap.rivers : [];
     flushScene();
     return;
   }
@@ -7128,7 +7411,7 @@ function loadWorld(){
     loadFields();
     loadZones();
   }
-  world = { version: 1, n: WORLD_N, activeTile: '0-0', tiles: [null, ...freshTiles(WORLD_N * WORLD_N - 1)], rivers: [] };
+  world = { version: 1, n: WORLD_N, activeTile: '0-0', tiles: [null, ...freshTiles(WORLD_N * WORLD_N - 1)], rivers: [], worldMap: { seed: WORLD_MAP_SEED, rivers: [] } };
   // migration (or fresh): persist both keys, then drop the legacy keys so
   // stale per-store data cannot resurface if the scene key is lost
   if (flushScene()) LEGACY_KEYS.forEach(k => localStorage.removeItem(k));
