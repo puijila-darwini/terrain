@@ -1187,7 +1187,12 @@ screen overlay with a 16×16 grid of flat 2D overhead tiles — one canvas per
 tile, seen straight down (no isometric mini-terrain): water flat at the tile's
 own datum, land coloured by height band, the shoreline along the water/land
 boundary, and the river centreline (enter → exit) drawn when the tile has
-one. The active tile carries a straw outline; clicking a tile *selects* it —
+one. Each mini canvas is a uniform strided downsample of the whole tile
+(sample index `i` → grid position `i·stride`, `stride = max(1, round(N/32))`),
+not a corner crop — so the water extent and coastline in the view must match
+the opened tile (fixed 2026-12-31: `vertsOf` was sampling only the
+top-left `M×M` corner of the `(N+1)×(N+1)` heightmap, making coastal tiles
+render as ~90% water where the data said ~50%). The active tile carries a straw outline; clicking a tile *selects* it —
 the side panel (`#worldPanel`) updates to that tile's gen params and a 260×260
 schematic canvas (`#worldSchematic`), and the view stays open. The **open
 tile** button loads the selected tile as the active map and closes the view.
