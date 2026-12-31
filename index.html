@@ -6618,10 +6618,11 @@ function worldMapPoint(edge, offset){
 // world map: inland (mostly land), sea (mostly ocean) or coastal (mixed). The
 // water level follows the overall land fraction (ocean / coast / land); each
 // edge is classified from its 16 boundary pixels — a strict land majority
-// makes it 'land' (or 'free' on coastal tiles, where the coastline is left
-// freeform), otherwise 'water' (a tied edge is water). The patch is read from
-// the cached map (see generateWorldMap), so changing the seed recomputes
-// every tile's classification.
+// makes it 'free' (freeform: the land rises out of the height field, not a
+// forced land edge), otherwise 'water' (a tied edge is water). No tile gets a
+// 'land' edge by default. The patch is read from the cached map (see
+// generateWorldMap), so changing the seed recomputes every tile's
+// classification.
 function tileWorldClassification(c, r){
   const { land } = generateWorldMap(worldMapSeed());
   const R = WORLD_MAP_RES;
@@ -6651,11 +6652,11 @@ function tileWorldClassification(c, r){
   };
   const water = frac < 0.25 ? WORLD_MAP_WATER_OCEAN : frac > 0.75 ? WORLD_MAP_WATER_LAND : WORLD_MAP_WATER_COAST;
   const type = frac < 0.25 ? 'sea' : frac > 0.75 ? 'inland' : 'coastal';
-  // A coastal tile's land-side edges default to 'free' (freeform): the
-  // coastline is the tile's own business, not a forced land edge. Inland
-  // tiles keep 'land'; sea tiles stay 'water'.
+  // Land-majority edges are 'free' (freeform) on every tile — the coastline
+  // is the tile's own business, not a forced land edge; water-majority edges
+  // are 'water'. 'land' is never assigned by the classification.
   const edges = {};
-  for (const e of ['n', 'e', 's', 'w']) edges[e] = edgeLand(e) > 0.5 ? (type === 'coastal' ? 'free' : 'land') : 'water';
+  for (const e of ['n', 'e', 's', 'w']) edges[e] = edgeLand(e) > 0.5 ? 'free' : 'water';
   return { type, edges, water };
 }
 

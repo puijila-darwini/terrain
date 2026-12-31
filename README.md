@@ -1144,13 +1144,15 @@ from its 16×16 patch on the world map and returns `{ type, edges, water }`.
 `inland`, else `coastal` — and `water` is the datum for the class
 (`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.5,
 `WORLD_MAP_WATER_LAND` = 0.35). Each edge is classified from its 16 boundary
-pixels: a strict land majority (> 8) makes it `land`, otherwise `water` (a
-tied edge is water) — except on `coastal` tiles, where a land-majority edge is
-`free` (freeform): the coastline is the tile's own business, not a forced land
-edge (inland tiles keep `land`, sea tiles stay `water`). The classification
+pixels: a strict land majority (> 8) makes it `free` (freeform — the land
+rises out of the height field, not a forced land edge), otherwise `water` (a
+tied edge is water). No tile gets a `land` edge by default: sea tiles are
+`water` on all four edges, inland tiles are `free` on all four, and coastal
+tiles are `water` on their water-side edges and `free` on their land-side
+edges. The classification
 feeds the tile's generation params directly: `freshTile` initialises
-`gen.edgeModes` (N/E/S/W — the per-edge water/land constraints of the terrain
-dialog) and `water` from it, and
+`gen.edgeModes` (N/E/S/W — the per-edge water/land/free constraints of the
+terrain dialog) and `water` from it, and
 `tileWorldWaterLevel` is now a thin wrapper returning the classification's
 `.water` (single source of truth). The active tile on a fresh load is
 materialised from the live scene (not `freshTile`), so `loadWorld` syncs the
@@ -1767,14 +1769,12 @@ present); and that the seed, per-tile water and all 256 tiles persist across
 a reload.
 
 `world-classify-e2e.js` verifies the per-tile classification: that every tile
-gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water`, `land`
-or `free`, that the water level matches the class (0.65/0.5/0.35), that all three
-types are present, that the corner tile (0,0) is sea with all water edges and
-the center tile (7,7) is inland with all land edges (both guaranteed by the
-mask, independent of the seed), that coastal tiles use `free` (never `land`) on
-land-majority edges while non-coastal tiles never use `free`, that every coastal
-tile has at least one free edge (an all-water edge set would be sea), that the
-edge rule matches an independent recount of the land array, that `freshTile` carries the
+gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water` or
+`free` (never `land`), that the water level matches the class (0.65/0.5/0.35),
+that all three types are present, that the corner tile (0,0) is sea with all
+water edges and the center tile (7,7) is inland with all free edges (both
+guaranteed by the mask, independent of the seed), that the edge rule matches
+an independent recount of the land array, that `freshTile` carries the
 classification's water level and edge modes for all 256 tiles, that
 `setWorldMapSeed` recomputes both for every materialized tile, that the
 rendered mini map shows all 15 internal grid boundaries — checked in the sea
