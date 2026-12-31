@@ -6553,25 +6553,28 @@ function clearWorldRiver(){
 }
 
 // ---------- world map: island heightmap + world river (carved into tiles) ----------
-// The world map is a single heightmap of the whole world: land is mask-based
-// (distance to the world edge with a smooth falloff) so water surrounds the
-// island on all four sides and interior lakes are impossible; the fBm layer
-// (the same noise code as the tiles) carves the coast detail. It drives every
-// tile's water level at generation time (ocean / coast / land, by the land
-// fraction of the tile's 16×16 patch). The world river is a straight segment
-// between two world-map edges; it is clipped into the tiles it crosses, and
-// each crossed tile gets a local river (see deriveWorldRiver).
+// The world map is a single heightmap of the whole world: land is a
+// noise-modulated disk centred on the map — the fBm layer (the same noise
+// code as the tiles) modulates the island's radius, so the outline is an
+// irregular coastline rather than a square with a falloff; the radius stays
+// inside the map edge, so water surrounds the island on all four sides. It
+// drives every tile's water level at generation time (ocean / coast / land,
+// by the land fraction of the tile's 16×16 patch). The world river is a
+// straight segment between two world-map edges; it is clipped into the tiles
+// it crosses, and each crossed tile gets a local river (see deriveWorldRiver).
 const WORLD_MAP_RES = 256;          // world map resolution (samples)
-const WORLD_MAP_FALL = 0.3;         // land mask falloff: fraction of the map from the edge
-const WORLD_MAP_COAST = 0.15;       // fBm coast-detail amplitude
-const WORLD_MAP_LAND = 0.5;         // land threshold (mask + coast*(fbm - 0.5) > this)
+// The island is a big, centred disk whose radius is modulated by the fBm
+// value at each pixel, so the coastline is irregular (like a real island)
+// rather than a square. The radius stays inside the map edge (edge midpoint
+// = 0.5): d + noise >= 0.5 - WORLD_MAP_ISLAND_NOISE/2 > WORLD_MAP_ISLAND_R,
+// so the boundary is always water.
+const WORLD_MAP_ISLAND_R = 0.42;      // island base radius (map-fraction; edge midpoint = 0.5)
+const WORLD_MAP_ISLAND_NOISE = 0.10;  // fBm amplitude modulating the island radius (outline wobble)
 const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in world.worldMap)
-// An edge is 'water' only when its boundary is clearly water (land fraction
-// below this). A strict 0.5 majority flags a coastal tile's non-coast edges
-// as water — the island's falloff band leaves them at ~0.44–0.75 land because
-// the coast on the tile's other side bleeds across the edge — while the real
-// coast edges are always 0.0, so any threshold in between works; 0.3 keeps
-// both sides clear (measured non-coast minimum 0.4375 over seeds).
+// An edge is 'water' only when it is predominantly water (land fraction
+// below this). Lower than 0.5 so a coastal tile's non-coast edges (mostly
+// land) stay 'free' while edges that are genuinely on the sea are marked
+// 'water' — matching the coastline the world map actually shows.
 const WORLD_MAP_EDGE_WATER = 0.3;
 const WORLD_MAP_NOISE = { scale: 16, octaves: 5, persistence: 0.5, lacunarity: 2 };
 // tile water levels, by the land fraction of the tile's patch on the world map:
@@ -6587,9 +6590,11 @@ const WORLD_MAP_WATER_LAND = 0.35;
 const WORLD_MAP_SEA = [17, 44, 69];
 
 let worldMapData = null; // cached { seed, fbmH, land }
-// Generate (and cache) the world map: the fBm heightmap plus the mask-based
-// land mask. The mask is a smoothstep of the distance to the map edge, so the
-// boundary is always water and the interior always land.
+// Generate (and cache) the world map: the fBm heightmap plus the land mask.
+// The land mask is a noise-modulated disk: the fBm value at each pixel
+// modulates the island's radius, so the coastline is irregular and the
+// boundary (d + noise >= 0.5 - WORLD_MAP_ISLAND_NOISE/2 > WORLD_MAP_ISLAND_R)
+// is always water while the interior is land.
 function generateWorldMap(seed){
   if (worldMapData && worldMapData.seed === seed) return worldMapData;
   const R = WORLD_MAP_RES;
@@ -6600,9 +6605,8 @@ function generateWorldMap(seed){
     const v = y / (R - 1);
     for (let x = 0; x < R; x++){
       const u = x / (R - 1);
-      const d = Math.min(u, 1 - u, v, 1 - v);
-      const mask = smoothstep(d / WORLD_MAP_FALL);
-      land[y * R + x] = (mask + WORLD_MAP_COAST * (fbmH[y * R + x] - 0.5)) > WORLD_MAP_LAND ? 1 : 0;
+      const d = Math.hypot(u - 0.5, v - 0.5);
+      land[y * R + x] = (d + WORLD_MAP_ISLAND_NOISE * (fbmH[y * R + x] - 0.5)) < WORLD_MAP_ISLAND_R ? 1 : 0;
     }
   }
   worldMapData = { seed, fbmH, land };

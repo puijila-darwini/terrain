@@ -1124,14 +1124,10 @@ current world river's crossed tiles — a tile's local river is never touched.
 **world map** — a 256×256 heightmap of the *whole world*, rendered as a
 260×260 mini map above the per-tile schematic. It is the single source of
 each tile's water level: a fresh tile's datum is initialised from the
-classification of its 16×16 patch (ocean → 0.65, coast → 0.5, land → 0.35,
+classification of its 16×16 patch (ocean → 0.65, coast and inland → 0.35,
 see `tileWorldWaterLevel`), and changing the map never alters any tile's
-heightmap — only the water datums. Land is **mask-based**, not fBm×mask:
-`mask = smoothstep(d / 0.3)` where `d` is the distance to the world edge, and
-`land = (mask + 0.15 · (fbm − 0.5)) > 0.5`. The mask guarantees water on all
-four sides (no interior lakes); the fBm layer — the same noise code as the
-tiles (seed, scale 16, 5 octaves, persistence 0.5, lacunarity 2) — carves the
-coast detail. The seed defaults to 1337 and is persisted in `world.worldMap`;
+heightmap — only the water datums. Land is a **noise-modulated disk** centred
+on the map: `land = (d + 0.10 · (fbm − 0.5)) < 0.42` where `d = hypot(u − 0.5, v − 0.5)` is the Euclidean distance from the map centre (edge midpoint = 0.5). The fBm layer — the same noise code as the tiles (seed, scale 16, 5 octaves, persistence 0.5, lacunarity 2) — modulates the island's radius, so the coastline is irregular (a real island, not a square); the radius stays inside the map edge (the island reaches at most 0.47 < 0.5), so water always surrounds the island on all four sides. The seed defaults to 1337 and is persisted in `world.worldMap`;
 the world panel carries a seed input (integer 0–999999) and a **regen**
 button — changing the seed regenerates the map and recomputes every tile's
 water level and edge modes (heightmaps are untouched). The world river's
@@ -1143,20 +1139,21 @@ land in the height bands (`bandColorNum`).
 from its 16×16 patch on the world map and returns `{ type, edges, water }`.
 `type` follows the patch's land fraction — `< 0.25` → `sea`, `> 0.75` →
 `inland`, else `coastal` — and `water` is the datum for the class
-(`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.5,
-`WORLD_MAP_WATER_LAND` = 0.35). Each edge is classified from its 16 boundary
+(`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.35,
+`WORLD_MAP_WATER_LAND` = 0.35 — coast shares the land datum). Each edge is
+classified from its 16 boundary
 pixels: an edge whose land fraction is below `WORLD_MAP_EDGE_WATER` (0.3)
 is `water`, otherwise `free` (freeform — the land rises out of the height
-field, not a forced land edge). The low water threshold is deliberate: the
-island's falloff band leaves a coastal tile's *non-coast* edges at ~0.44–0.75
-land (the coast on the tile's other side bleeds across the edge), while the
-actual coastline is always 0.0 land — so a strict 0.5 majority (the old rule)
-flagged middle-of-coast tiles as having extra shores, and any threshold in
-the 0.0–0.44 gap (measured across seeds) keeps only the real coastline as
-`water`. No tile gets a `land` edge by default: sea tiles are
-`water` on all four edges, inland tiles are `free` on all four, and coastal
-tiles are `water` on their water-side edges and `free` on their land-side
-edges. The classification
+field, not a forced land edge). The low water threshold is deliberate: with the disk shape a coastal tile's
+*non-coast* edges face inland (mostly land) and must stay `free`, while only
+edges that are predominantly sea (land fraction < 0.3) are marked `water` —
+matching the coastline the world map actually shows. A strict 0.5 majority
+would mark a mixed coast edge (the coastline crossing the patch) as water,
+so the 0.3 threshold keeps the coastline sharp: water on the clearly-sea side,
+free on the mixed and land sides. No tile gets a `land` edge by default: sea
+tiles are `water` on all four edges, inland tiles are `free` on all four, and
+coastal tiles are `water` on their water-side edges and `free` on their
+land-side edges. The classification
 feeds the tile's generation params directly: `freshTile` initialises
 `gen.edgeModes` (N/E/S/W — the per-edge water/land/free constraints of the
 terrain dialog) and `water` from it, and
