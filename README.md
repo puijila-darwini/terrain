@@ -1093,9 +1093,10 @@ without a regeneration.
   datum, so rivers can flow from highland tiles down to lowland tiles and tiles
   can carry very different absolute heights — with no world datum and no world
   heightfield in between. A fresh tile's datum is initialised from the world
-  map's classification of its 16×16 patch (ocean → 0.65, coast → 0.5, land →
-  0.35); the **water** slider is a free local override — it records a level that
-  is applied on *new terrain*, with no override tracking.
+  map's classification of its 16×16 patch (ocean → 0.65, coast → 0.35, land →
+  0.35 — coastal tiles share the land datum because the coast edge forcing alone
+  places their water); the **water** slider is a free local override — it records
+  a level that is applied on *new terrain*, with no override tracking.
 
 **World rivers**: a world river is a straight segment between two endpoints,
 each given as a point on a world-map edge — `{edge, offset}` where `offset` is

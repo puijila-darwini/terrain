@@ -6568,9 +6568,12 @@ const WORLD_MAP_LAND = 0.5;         // land threshold (mask + coast*(fbm - 0.5) 
 const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in world.worldMap)
 const WORLD_MAP_NOISE = { scale: 16, octaves: 5, persistence: 0.5, lacunarity: 2 };
 // tile water levels, by the land fraction of the tile's patch on the world map:
-// mostly ocean -> high water, mostly land -> low water, coast -> in between
+// mostly ocean -> high water; mostly land (and coast) -> low water. The coast
+// tile shares the land datum (0.35) because the coast edge forcing alone
+// places its water — at the land datum the interior is land, so the forced
+// water edges read as a distinct band rather than blending into interior water.
 const WORLD_MAP_WATER_OCEAN = 0.65;
-const WORLD_MAP_WATER_COAST = 0.5;
+const WORLD_MAP_WATER_COAST = 0.35;
 const WORLD_MAP_WATER_LAND = 0.35;
 // deep sea: waterColorNum(1) at the deepest band (k=1, top=B), so the palette
 // matches the tiles' water gradient
@@ -7024,6 +7027,11 @@ function renderWorldPanel(idx){
       ['type', cls.type],
       ['coastal edges', coastalLabel],
     ]],
+    ['biome', [
+      ['seed', tile.biome.seed], ['scale', tile.biome.scale],
+      ['grassland', tile.biome.grassland], ['scrubland', tile.biome.scrubland],
+      ['forest', tile.biome.forest],
+    ]],
     ['river', [
       ['on', g.river.on ? 'yes' : 'no'],
       ['enter', g.river.enter + '@' + g.river.enterOffset],
@@ -7031,11 +7039,6 @@ function renderWorldPanel(idx){
       ['width', g.river.width], ['depth', g.river.depth],
       ['slope', g.river.slope], ['valley slope', g.river.valleySlope],
       ['bed factor', g.river.bedFactor],
-    ]],
-    ['biome', [
-      ['seed', tile.biome.seed], ['scale', tile.biome.scale],
-      ['grassland', tile.biome.grassland], ['scrubland', tile.biome.scrubland],
-      ['forest', tile.biome.forest],
     ]],
   ];
   params.innerHTML = rows.map(([head, list]) =>
