@@ -1145,9 +1145,15 @@ from its 16×16 patch on the world map and returns `{ type, edges, water }`.
 `inland`, else `coastal` — and `water` is the datum for the class
 (`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.5,
 `WORLD_MAP_WATER_LAND` = 0.35). Each edge is classified from its 16 boundary
-pixels: a strict land majority (> 8) makes it `free` (freeform — the land
-rises out of the height field, not a forced land edge), otherwise `water` (a
-tied edge is water). No tile gets a `land` edge by default: sea tiles are
+pixels: an edge whose land fraction is below `WORLD_MAP_EDGE_WATER` (0.3)
+is `water`, otherwise `free` (freeform — the land rises out of the height
+field, not a forced land edge). The low water threshold is deliberate: the
+island's falloff band leaves a coastal tile's *non-coast* edges at ~0.44–0.75
+land (the coast on the tile's other side bleeds across the edge), while the
+actual coastline is always 0.0 land — so a strict 0.5 majority (the old rule)
+flagged middle-of-coast tiles as having extra shores, and any threshold in
+the 0.0–0.44 gap (measured across seeds) keeps only the real coastline as
+`water`. No tile gets a `land` edge by default: sea tiles are
 `water` on all four edges, inland tiles are `free` on all four, and coastal
 tiles are `water` on their water-side edges and `free` on their land-side
 edges. The classification
