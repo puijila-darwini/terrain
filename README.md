@@ -906,7 +906,7 @@ card in the top-left corner is slimmed to the title, the *reset view* button,
 the *inspect* tool button and the status line; everything else lives in a
 dialog:
 
-- **terrain** (bottom-left) — the setup panel, organised into six collapsible
+- **terrain** (bottom-left) — the setup panel, organised into five collapsible
   subsections (each section head is a button that folds its body; all open by
   default): **map** (the scene **name** — an editable text field, persisted in
   the scene, default *"New Terrain"* — *load image…* (heightmap import), and
@@ -914,20 +914,19 @@ dialog:
   *rand* button), **noise scale** (the value-noise cell size), and the fBm
   parameters (**octaves**, **persistence**, **lacunarity**)), **height &
   water** (**height scale** (true height scaling of the heightmap data, 0.2–2,
-  default 1) and **water** (the datum level)), **edges** (the four **edge**
+  default 1) and **water** (the datum level — a per-tile override, initialised
+  from the world map at generation)), **edges** (the four **edge**
   selects — N/E/S/W, each all water / all land / freeform — in a compact 2×2
-  grid with a single **edge radius** slider), **river** (on/off, enter/exit
-  edge, **enter offset**, **exit offset**, **width**, **depth**, **slope**,
-  **valley slope**) and **biomes** (biome seed, biome scale, and the
-  grassland/scrubland/forest shares). The **new terrain** button stays always
-  visible at the bottom of the dialog, outside any section. The generation
-  sliders (seed, noise scale, octaves, persistence, lacunarity, height scale,
-  water, edge radius, river width/depth/slope/valley slope/offsets, map size,
-  biome seed/scale, biome shares) and the edge/river selects are
+  grid with a single **edge radius** slider) and **biomes** (biome seed, biome
+  scale, and the grassland/scrubland/forest shares). The **new terrain**
+  button stays always visible at the bottom of the dialog, outside any
+  section. The generation sliders (seed, noise scale, octaves, persistence,
+  lacunarity, height scale, water, edge radius, map size, biome seed/scale,
+  biome shares) and the edge selects are
   **non-live**: moving one only records the value (and updates
   its label); the
   terrain is rebuilt when **new terrain** is
-  pressed. *New terrain* is a full reset: the
+  pressed. The river controls live in the world panel (see World rivers). *New terrain* is a full reset: the
   heightmap is regenerated from the current source (demo noise or the loaded
   image) using the recorded slider values (including the water datum level,
   which is not reset to a default), all objects, zones, fields and custom
@@ -1066,9 +1065,10 @@ so the existing scene-based behaviour and tests keep working.
 
 **Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 16`, `activeTile`
 (a `"row-col"` string, e.g. `"0-0"`), `tiles` (256 entries), `rivers`
-(world-level river paths, one entry per world river), and `worldMap` (the
-island heightmap spec — `{seed, rivers: [{start: {edge, offset}, end:
-{edge, offset}}, …]}`, see below). Legacy 4×4 saves
+(world-level river paths, one entry per world river — each
+`{enter: {edge, offset}, exit: {edge, offset}, width, depth, slope,
+valleySlope}`, see below), and `worldMap` (the island heightmap spec —
+`{seed}`, see below). Legacy 4×4 saves
 (`n: 4`, 16 tiles) are still accepted by `readWorld` and extended in place by
 `loadWorld`: the old tiles keep their `(row, col)` in the new grid (old index
 `i` moves to `floor(i/4)·16 + i%4`), and the remaining 240 tiles become fresh
@@ -1092,22 +1092,28 @@ without a regeneration.
 - **Per-tile water levels** are the point of the design: each tile has its own
   datum, so rivers can flow from highland tiles down to lowland tiles and tiles
   can carry very different absolute heights — with no world datum and no world
-  heightfield in between.
+  heightfield in between. A fresh tile's datum is initialised from the world
+  map's classification of its 16×16 patch (ocean → 0.65, coast → 0.5, land →
+  0.35); the **water** slider is a free local override — it records a level that
+  is applied on *new terrain*, with no override tracking.
 
 **World rivers**: a world river is a straight segment between two endpoints,
-each given as a point on a specific tile's edge — `{tile: [c, r], edge,
-offset}` in world-tile coordinates (tile `(c, r)` is the unit square
-`[c, c+1] × [r, r+1]`) — plus `width`, `depth`, `slope` and `valleySlope`
-(same units and slider scales as the local river). The segment is clipped
-against every tile it crosses (Liang–Barsky slab clip; corner-graze spans are
-skipped) and split into per-tile local rivers: each crossed tile's `gen.river`
-carries the segment's entry/exit edges and offsets (resolved with the same
-`edgePos` convention as local rivers), so the local rivers reconstruct the
-exact same straight line. The bed is kept continuous across tile boundaries by
-scaling each tile's bed by `bedFactor = clamp(1 − slope·t0, 0, 1)` and matching
-the local longitudinal slope so the bed at the tile's exit equals the global
-bed `1 − slope·t1` (the e2e suite verifies this algebra independently by
-recomputing `t0`/`t1` from the derived enter/exit points). World rivers are
+each given as a point on a world-map edge — `{edge, offset}` where `offset` is
+a fraction of the edge (0 = first corner, 1 = second corner, 0.5 = midpoint) —
+plus `width`, `depth`, `slope` and `valleySlope` (same units and slider scales
+as the local river). There is one river abstraction at world level only: the
+segment is clipped against every tile it crosses (Liang–Barsky slab clip;
+corner-graze spans are skipped) and split into per-tile local rivers, so the
+tiles carry no river of their own. Each crossed tile's `gen.river` carries the
+segment's entry/exit edges and offsets (resolved with the same `edgePos`
+convention as local rivers), so the local rivers reconstruct the exact same
+straight line. The bed is kept continuous across tile boundaries by scaling
+each tile's bed by `bedFactor = clamp(1 − slope·t0, 0, 1)` and matching the
+local longitudinal slope so the bed at the tile's exit equals the global bed
+`1 − slope·t1` (the e2e suite verifies this algebra independently by
+recomputing `t0`/`t1` from the derived enter/exit points). A river aligned with
+a tile boundary (e.g. n→s at offset 0.5) crosses both adjacent columns — 32
+tiles — because the centreline runs along the boundary. World rivers are
 **live on their crossed tiles** — unlike the other terrain-dialog params, they
 apply on set, not on *new terrain*. `setWorldRiver` first turns off the
 previous world river's crossed tiles, and `clearWorldRiver` only turns off the
@@ -1115,29 +1121,27 @@ current world river's crossed tiles — a tile's local river is never touched.
 
 **World map (island heightmap)**: the world view's side panel also carries a
 **world map** — a 256×256 heightmap of the *whole world*, rendered as a
-260×260 mini map above the per-tile schematic. It is a display-only field:
-it never alters tile generation. Land is **mask-based**, not fBm×mask:
-`mask = smoothstep(d / 0.25)` where `d` is the distance to the world edge, and
+260×260 mini map above the per-tile schematic. It is the single source of
+each tile's water level: a fresh tile's datum is initialised from the
+classification of its 16×16 patch (ocean → 0.65, coast → 0.5, land → 0.35,
+see `tileWorldWaterLevel`), and changing the map never alters any tile's
+heightmap — only the water datums. Land is **mask-based**, not fBm×mask:
+`mask = smoothstep(d / 0.3)` where `d` is the distance to the world edge, and
 `land = (mask + 0.15 · (fbm − 0.5)) > 0.5`. The mask guarantees water on all
 four sides (no interior lakes); the fBm layer — the same noise code as the
 tiles (seed, scale 16, 5 octaves, persistence 0.5, lacunarity 2) — carves the
-coast detail. The seed defaults to 1337 and is persisted in `world.worldMap`
-(there is no seed control — it is fixed for the map's identity). The sea is
-rendered in the palette's deepest water colour (`waterColorNum(1)` =
-`[17, 44, 69]`) and land in the height bands (`bandColorNum`).
+coast detail. The seed defaults to 1337 and is persisted in `world.worldMap`;
+the world panel carries a seed input (integer 0–999999) and a **regen**
+button — changing the seed regenerates the map and recomputes every tile's
+water level (heightmaps are untouched). The world river's centreline is
+drawn on the mini map as well. The sea is rendered in the palette's deepest
+water colour (`waterColorNum(1)` = `[17, 44, 69]`) and land in the height
+bands (`bandColorNum`).
 
-**Map rivers**: a map river is defined by its enter and exit edges and offsets
-only (no width/depth/slope). The path is computed by greedy descent over the
-score `fbm + bias·dist(target)` — each step goes to the lowest-scoring
-unvisited 8-neighbour — from the highest land pixel in the half of the map on
-the start edge's side (so the start edge affects where the river begins, with
-a global-peak fallback) to the boundary or the target point on the end edge.
-Bias is 0.03; if the river stalls before reaching the boundary (a local
-minimum), it is retried at 0.05, which reaches the boundary on all tested
-seeds and specs. `setWorldMapRiver` replaces the current map river (one at a
-time), `clearWorldMapRiver` clears it; both persist via `flushWorld` and
-re-render the mini map when the world view is open. The centreline is drawn
-`rgba(180, 225, 235, 0.9)` at 2px, matching the tile river centres.
+**Map rivers**: there is no independent per-map river — the world map draws
+the *world* river's centreline (`rgba(180, 225, 235, 0.9)` at 2px, matching
+the tile river centres) as a display-only overlay. The river itself is a
+single world-level object defined in the world panel (see World rivers).
 
 **World view**: the **world** button (in the `#controls` card) opens a full
 screen overlay with a 16×16 grid of flat 2D overhead tiles — one canvas per
@@ -1148,6 +1152,10 @@ one. The active tile carries a straw outline; clicking a tile *selects* it —
 the side panel (`#worldPanel`) updates to that tile's gen params and a 260×260
 schematic canvas (`#worldSchematic`), and the view stays open. The **open
 tile** button loads the selected tile as the active map and closes the view.
+The side panel also carries the **world river** controls — enter/exit edge and
+offset, width, depth, slope, valley slope, and **set river** / **clear river**
+buttons — and the **world map** seed input with a **regen** button (see World
+map above).
 
 **Loading**: if a world is present on load, the active tile is applied (fresh
 tiles regenerate via the base pipeline). `loadTile` saves the current tile
@@ -1219,8 +1227,9 @@ node object-context-e2e.js  # 14/14 assertions; exit 0 on pass
 node object-subtile-e2e.js  # 54/54 assertions; exit 0 on pass
 node smoke-refactor.js  # 23/23 assertions; exit 0 on pass
 node wasd-e2e.js        # 20/20 assertions; exit 0 on pass
-node waterline-e2e.js   # 10/10 assertions; exit 0 on pass
+node waterline-e2e.js   # 11/11 assertions; exit 0 on pass
 node generate-e2e.js    # 65/65 assertions; exit 0 on pass
+node gen-features-e2e.js  # 57/57 assertions; exit 0 on pass
 node zones-e2e.js       # 45/45 assertions; exit 0 on pass
 node walker-zone-e2e.js  # 34/34 assertions; exit 0 on pass
 node scene-e2e.js        # 44/44 assertions; exit 0 on pass
@@ -1230,10 +1239,10 @@ node mineral-e2e.js     # 28/28 assertions; exit 0 on pass
 node track-e2e.js       # 19/19 assertions; exit 0 on pass
 node types-e2e.js       # 41/41 assertions; exit 0 on pass
 node world-e2e.js       # 25/25 assertions; exit 0 on pass
-node world-river-e2e.js  # 38/38 assertions; exit 0 on pass
+node world-river-e2e.js  # 44/44 assertions; exit 0 on pass
 node world-view-e2e.js   # 19/19 assertions; exit 0 on pass
-node world-map-e2e.js    # 58/58 assertions; exit 0 on pass
-node settings-e2e.js     # 20/20 assertions; exit 0 on pass
+node world-map-e2e.js    # 37/37 assertions; exit 0 on pass
+node settings-e2e.js     # 21/21 assertions; exit 0 on pass
 ```
 
 `water-e2e.js` verifies the water datum by pixel count (land is green-dominant
@@ -1664,13 +1673,20 @@ out-of-zone walker is drawn in muted orange (`#E08A4E`) while an in-zone one
 is not. It also asserts no unexpected page/console errors.
 
 `world-river-e2e.js` verifies the world-level river: that `deriveWorldRiver`
-splits a vertical river down a column into the four crossed tiles with matching
-enter/exit edges and offsets, that a diagonal river crosses the expected set of
-tiles with the enter/exit endpoints preserved, and that a same-tile river
-crosses exactly one tile with `bedFactor` 1 and the full slope; that the bed
-continuity algebra holds on every crossed tile of both rivers (verified
-independently by recomputing the segment parameters `t0`/`t1` from the derived
-enter/exit points: `bedFactor ≈ 1 − slope·t0` and
+splits a vertical river (n→s at offset 0.5) into the 32 crossed tiles — the
+centreline runs along the boundary between cols 7 and 8, so both boundary
+columns are counted (the crossed-tile set is asserted — count + cols/rows —
+not the exact enter/exit edges, which are ambiguous for a boundary-aligned
+river), that a horizontal river (w→e at offset 0.5) likewise crosses 32 tiles
+(rows 7 and 8, all 16 cols), that a diagonal river (n/0.25→s/0.75) crosses
+exactly 16 tiles (the expected set, all within the 16×16 world), that a
+corner river (n/0.05→w/0.05) crosses exactly one tile — (0,0), entering
+n/0.8 and exiting w/0.2, with `bedFactor` 1 and the full slope — and that a
+diagonal persistence river (n/0.2→e/0.6) crosses exactly 22 tiles with the
+entry/exit tiles at the expected offsets; that the bed continuity algebra
+holds on every crossed tile of every river (verified independently by
+recomputing the segment parameters `t0`/`t1` from the derived enter/exit
+points: `bedFactor ≈ 1 − slope·t0` and
 `bedFactor·(1 − localSlope) ≈ 1 − slope·t1`); that `setWorldRiver` records the
 world river, writes `gen.river` onto the crossed tiles only (with the derived
 `bedFactor`, slope and offsets), leaves non-crossed tiles off, and sets the
@@ -1678,12 +1694,15 @@ live `riverOn`; that the active tile's heightmap actually changes when the
 world river crosses it (the river is live, not just recorded); that replacing
 a world river turns off the old crossed tiles and on the new ones, and that
 `clearWorldRiver` empties `world.rivers`, turns off the world river's tiles,
-and leaves an unrelated local river untouched; that the whole world river
-persists across a reload (river entry, crossed tiles, `bedFactor`, and the live
-active tile); and that the world view renders all 256 overhead canvases
-(non-blank), highlights the active tile, shows the river centreline on a
-crossed tile but not on a non-crossed one, and that clicking a tile selects it
-(view stays open) while the open-tile button loads it and hides the view.
+leaves an unrelated local river untouched, and returns false when no world
+river is set; that the whole world river persists across a reload (river
+entry, crossed tiles, `bedFactor`, and the live active tile — including a
+corner river that crosses the active tile); and that the world view renders
+all 256 overhead canvases (non-blank), highlights the active tile, shows the
+river centreline on a crossed tile but not on a non-crossed one (counted by
+the `g>r && b>r && r>140` classifier — water never reaches r>140), and that
+clicking a tile selects it (view stays open) while the open-tile button loads
+it and hides the view.
 
 `world-view-e2e.js` verifies the flat 2D world view itself: the overlay is
 visible with 256 canvases and a highlighted active tile, every canvas is
@@ -1692,21 +1711,24 @@ dominant colour), the side panel shows the selected tile's gen params, clicking
 a tile selects it (pill + selected outline, view stays open), and the open-tile
 button loads the selected tile and hides the overlay.
 
-`world-map-e2e.js` verifies the world map (island heightmap +
-gradient-descent rivers): that `generateWorldMap` returns a 256×256 fbm in
-[0,1] with water on all four edges and ~55% interior land, and caches by
-seed; that `worldMapPoint` maps edges to the map boundary (offset 0.5 →
-midpoint 127.5); that `worldMapSource` returns an interior land pixel in the
-start edge's half; that `computeWorldRiverPath` yields 8-neighbour contiguous
-paths that start at the source and reach the boundary or target point on all
-of n→s, w→e, n→w, s→e, e→n, w→s; that the rendered mini map has sea corners
-(17,44,69) with sea and land both dominant; that `setWorldMapRiver` stores the
-spec, persists the seed, updates the pill/controls, and leaves the tiles'
-heightmap fingerprint unchanged (display only); that the river centreline is
-drawn (≥100 pixels by the `g>r && b>r && r>140` classifier — land bands and
-the sea never match it) and that set-replaces, clear empties and removes the
-centreline pixels; and that the river spec persists across a reload and re-renders
-when the world view is re-opened.
+`world-map-e2e.js` verifies the world map (island heightmap — the single
+source of every tile's water level): that `generateWorldMap` returns a
+256×256 fbm in [0,1] with water on all four edges (no interior lakes), ~55%
+interior land, and caches by seed (same seed → same object, different seed →
+different object); that `worldMapPoint` maps edges to the map boundary in
+map-space (R = 255, offset 0.5 → midpoint 127.5, corners included); that
+`worldMapEndpoint` maps edges to tile-space (R = 16, offset 0.5 → 8); that
+`tileWorldWaterLevel` classifies the tile's 16×16 patch into three classes —
+corner (0,0) ocean (0.65), center (7,7) land (0.35), edge (0,7) ocean — with
+all three classes present, land the inner majority (>60 tiles) and ocean the
+outer border (>40 tiles); that the rendered mini map (260×260, world view open)
+has sea corners (17,44,69) with sea and land both dominant, no river pixels
+initially (centreline signature count = 0) and the pill reading "no rivers";
+that `setWorldMapSeed` rejects invalid values (abc, −1, 1000000, NaN — the
+seed stays 1337), rounds 0.5 to 1, accepts 4321, and recomputes every tile's
+water level to match the new map (0 mismatches, all three classes still
+present); and that the seed, per-tile water and all 256 tiles persist across
+a reload.
 
 `settings-e2e.js` verifies the **settings** dialog and its **purge all state**
 button. It seeds a stale *legacy* world — a 4×4 grid (n: 4) of 16 tiles with
@@ -1809,6 +1831,9 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `generateBase`, `freshTile`, `freshTiles`,
 `setWorldRiver`, `clearWorldRiver`, `deriveWorldRiver`, `generateTileBase`,
 `showWorldView`, `hideWorldView`, `renderWorldView`, `renderMiniTerrain`,
+`renderTileTopdown`, `selectWorldTile`, `generateWorldMap`, `worldMapSeed`,
+`worldMapPoint`, `worldMapEndpoint`, `tileWorldWaterLevel`,
+`setWorldMapSeed`, `renderWorldMap`, `syncWorldMapInputs`,
 `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
