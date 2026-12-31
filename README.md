@@ -1145,9 +1145,12 @@ from its 16×16 patch on the world map and returns `{ type, edges, water }`.
 (`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.5,
 `WORLD_MAP_WATER_LAND` = 0.35). Each edge is classified from its 16 boundary
 pixels: a strict land majority (> 8) makes it `land`, otherwise `water` (a
-tied edge is water). The classification feeds the tile's generation params
-directly: `freshTile` initialises `gen.edgeModes` (N/E/S/W — the per-edge
-water/land constraints of the terrain dialog) and `water` from it, and
+tied edge is water) — except on `coastal` tiles, where a land-majority edge is
+`free` (freeform): the coastline is the tile's own business, not a forced land
+edge (inland tiles keep `land`, sea tiles stay `water`). The classification
+feeds the tile's generation params directly: `freshTile` initialises
+`gen.edgeModes` (N/E/S/W — the per-edge water/land constraints of the terrain
+dialog) and `water` from it, and
 `tileWorldWaterLevel` is now a thin wrapper returning the classification's
 `.water` (single source of truth). The active tile on a fresh load is
 materialised from the live scene (not `freshTile`), so `loadWorld` syncs the
@@ -1155,7 +1158,14 @@ dialog's global edge modes *and* water level from the classification of
 tile (0,0) — the first tile gets the same params as the other 255.
 `setWorldMapSeed` (the **regen** button)
 recomputes every materialized tile's water level *and* edge modes from the
-new map.
+new map. **New terrain and the world**: `newTerrain()` (the terrain dialog's
+**new terrain** button) rebuilds the active tile from the live state —
+`flushWorld()` rewrites `world.tiles[active]` from the current gen params +
+edge modes + water level (its delta stays empty, as on a fresh tile) and
+persists it; the world view is re-rendered if open. Without this, the world
+view would keep rendering the pre-“new terrain” terrain from the in-memory
+tile, since the debounced scene save only writes to `localStorage` and never
+updates the in-memory world.
 
 The mini map draws the 16×16 world-tile grid (`rgba(0, 0, 0, 0.25)`, 1 px —
 the same split used to classify the coastlines) and outlines the selected
@@ -1757,13 +1767,14 @@ present); and that the seed, per-tile water and all 256 tiles persist across
 a reload.
 
 `world-classify-e2e.js` verifies the per-tile classification: that every tile
-gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water` or
-`land`, that the water level matches the class (0.65/0.5/0.35), that all three
+gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water`, `land`
+or `free`, that the water level matches the class (0.65/0.5/0.35), that all three
 types are present, that the corner tile (0,0) is sea with all water edges and
 the center tile (7,7) is inland with all land edges (both guaranteed by the
-mask, independent of the seed), that every coastal tile has both a water and a
-land edge (no interior lake or water ring), that the edge rule matches an
-independent recount of the land array, that `freshTile` carries the
+mask, independent of the seed), that coastal tiles use `free` (never `land`) on
+land-majority edges while non-coastal tiles never use `free`, that every coastal
+tile has at least one free edge (an all-water edge set would be sea), that the
+edge rule matches an independent recount of the land array, that `freshTile` carries the
 classification's water level and edge modes for all 256 tiles, that
 `setWorldMapSeed` recomputes both for every materialized tile, that the
 rendered mini map shows all 15 internal grid boundaries — checked in the sea
