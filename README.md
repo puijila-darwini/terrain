@@ -1058,22 +1058,21 @@ scene moves between the box and the GitHub Pages copy.
 
 ## World map
 
-The scene is organised as a **world**: a 16×16 grid of local maps (256 tiles),
+The scene is organised as a **world**: a 32×32 grid of local maps (1024 tiles),
 each tile one complete, self-contained map. The world is authoritative; the
 `terrain-scene-v1` key (full heightmap) is kept in sync for the *active* tile
 so the existing scene-based behaviour and tests keep working.
 
-**Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 16`, `activeTile`
-(a `"row-col"` string, e.g. `"0-0"`), `tiles` (256 entries), `rivers`
+**Storage** (`terrain-world-v1`, versioned): `version: 1`, `n: 32`, `activeTile`
+(a `"row-col"` string, e.g. `"0-0"`), `tiles` (1024 entries), `rivers`
 (world-level river paths, one entry per world river — each
 `{enter: {edge, offset}, exit: {edge, offset}, width, depth, slope,
 valleySlope}`, see below), and `worldMap` (the island heightmap spec —
-`{seed}`, see below). Legacy 4×4 saves
-(`n: 4`, 16 tiles) are still accepted by `readWorld` and extended in place by
-`loadWorld`: the old tiles keep their `(row, col)` in the new grid (old index
-`i` moves to `floor(i/4)·16 + i%4`), and the remaining 240 tiles become fresh
-tiles carrying the active tile's gen params. The version stays 1 — the
-migration is driven by `n`, not the version.
+`{seed}`, see below). `readWorld` rejects any world whose `n` is not the
+current `WORLD_N` (32) — legacy saves (`n: 4`, 16 tiles, or the 16×16 grid
+added in 2026-12-30) are dropped and the world starts fresh rather than
+being extended, so the version stays 1 and the size is the only migration
+gate.
 
 **Each tile is self-contained.** A tile stores its own generation params (`gen`),
 biome params (`biome`), `heightScale`, `water`, `name`, `N`, and a **sparse
@@ -1113,7 +1112,7 @@ each tile's bed by `bedFactor = clamp(1 − slope·t0, 0, 1)` and matching the
 local longitudinal slope so the bed at the tile's exit equals the global bed
 `1 − slope·t1` (the e2e suite verifies this algebra independently by
 recomputing `t0`/`t1` from the derived enter/exit points). A river aligned with
-a tile boundary (e.g. n→s at offset 0.5) crosses both adjacent columns — 32
+a tile boundary (e.g. n→s at offset 0.5) crosses both adjacent columns — 64
 tiles — because the centreline runs along the boundary. World rivers are
 **live on their crossed tiles** — unlike the other terrain-dialog params, they
 apply on set, not on *new terrain*. `setWorldRiver` first turns off the
@@ -1121,13 +1120,13 @@ previous world river's crossed tiles, and `clearWorldRiver` only turns off the
 current world river's crossed tiles — a tile's local river is never touched.
 
 **World map (island heightmap)**: the world view's side panel also carries a
-**world map** — a 256×256 heightmap of the *whole world*, rendered as a
-260×260 mini map above the per-tile schematic. It is the single source of
+**world map** — a 512×512 heightmap of the *whole world*, rendered as a
+520×520 mini map above the per-tile schematic. It is the single source of
 each tile's water level: a fresh tile's datum is initialised from the
 classification of its 16×16 patch (ocean → 0.65, coast and inland → 0.35,
 see `tileWorldWaterLevel`), and changing the map never alters any tile's
 heightmap — only the water datums. Land is a **noise-modulated disk** centred
-on the map: `land = (d + 0.10 · (fbm − 0.5)) < 0.42` where `d = hypot(u − 0.5, v − 0.5)` is the Euclidean distance from the map centre (edge midpoint = 0.5). The fBm layer — the same noise code as the tiles (seed, scale 16, 5 octaves, persistence 0.5, lacunarity 2) — modulates the island's radius, so the coastline is irregular (a real island, not a square); the radius stays inside the map edge (the island reaches at most 0.47 < 0.5), so water always surrounds the island on all four sides. The seed defaults to 1337 and is persisted in `world.worldMap`;
+on the map: `land = (d + 0.10 · (fbm − 0.5)) < 0.42` where `d = hypot(u − 0.5, v − 0.5)` is the Euclidean distance from the map centre (edge midpoint = 0.5). The fBm layer — the same noise code as the tiles (seed, scale 32, 5 octaves, persistence 0.5, lacunarity 2) — modulates the island's radius, so the coastline is irregular (a real island, not a square); the radius stays inside the map edge (the island reaches at most 0.47 < 0.5), so water always surrounds the island on all four sides. The seed defaults to 1337 and is persisted in `world.worldMap`;
 the world panel carries a seed input (integer 0–999999) and a **regen**
 button — changing the seed regenerates the map and recomputes every tile's
 water level and edge modes (heightmaps are untouched). The world river's
@@ -1161,7 +1160,7 @@ terrain dialog) and `water` from it, and
 `.water` (single source of truth). The active tile on a fresh load is
 materialised from the live scene (not `freshTile`), so `loadWorld` syncs the
 dialog's global edge modes *and* water level from the classification of
-tile (0,0) — the first tile gets the same params as the other 255.
+tile (0,0) — the first tile gets the same params as the other 1023.
 `setWorldMapSeed` (the **regen** button)
 recomputes every materialized tile's water level *and* edge modes from the
 new map. **New terrain and the world**: `newTerrain()` (the terrain dialog's
@@ -1173,7 +1172,7 @@ view would keep rendering the pre-“new terrain” terrain from the in-memory
 tile, since the debounced scene save only writes to `localStorage` and never
 updates the in-memory world.
 
-The mini map draws the 16×16 world-tile grid (`rgba(0, 0, 0, 0.25)`, 1 px —
+The mini map draws the 32×32 world-tile grid (`rgba(0, 0, 0, 0.25)`, 1 px —
 the same split used to classify the coastlines) and outlines the selected
 tile in straw (`#F2E6A6`, 2 px). Clicking the mini map selects the tile
 under the cursor (`selectWorldTile`); the side panel then carries a
@@ -1186,7 +1185,7 @@ the tile river centres) as a display-only overlay. The river itself is a
 single world-level object defined in the world panel (see World rivers).
 
 **World view**: the **world** button (in the `#controls` card) opens a full
-screen overlay with a 16×16 grid of flat 2D overhead tiles — one canvas per
+screen overlay with a 32×32 grid of flat 2D overhead tiles — one canvas per
 tile, seen straight down (no isometric mini-terrain): water flat at the tile's
 own datum, land coloured by height band, the shoreline along the water/land
 boundary, and the river centreline (enter → exit) drawn when the tile has
@@ -1207,13 +1206,13 @@ map above).
 **Loading**: if a world is present on load, the active tile is applied (fresh
 tiles regenerate via the base pipeline). `loadTile` saves the current tile
 before switching, so unsaved edits are never lost. If no world exists, the
-legacy scene is migrated into tile 0-0 (the other 255 tiles fresh), or a fresh
+legacy scene is migrated into tile 0-0 (the other 1023 tiles fresh), or a fresh
 world is created; either way the `terrain-scene-v1` key is written for the
 active tile (full `H`) so the scene key and the world never disagree.
 
 **Cost / limit**: with the null-texture optimisation a typical tile is ~0.3 MB;
-256 fully-dense tiles can reach ~86 MB, which exceeds the ~5 MB `localStorage`
-limit by an order of magnitude. A fresh, unedited world is small (each tile is
+1024 fully-dense tiles can reach ~340 MB, which exceeds the ~5 MB `localStorage`
+limit by more than an order of magnitude. A fresh, unedited world is small (each tile is
 just gen + biome params plus an empty delta), but a world with many
 heavily-edited tiles may not fit — keep the world to a handful of dense maps.
 
@@ -1720,16 +1719,16 @@ out-of-zone walker is drawn in muted orange (`#E08A4E`) while an in-zone one
 is not. It also asserts no unexpected page/console errors.
 
 `world-river-e2e.js` verifies the world-level river: that `deriveWorldRiver`
-splits a vertical river (n→s at offset 0.5) into the 32 crossed tiles — the
-centreline runs along the boundary between cols 7 and 8, so both boundary
+splits a vertical river (n→s at offset 0.5) into the 64 crossed tiles — the
+centreline runs along the boundary between cols 15 and 16, so both boundary
 columns are counted (the crossed-tile set is asserted — count + cols/rows —
 not the exact enter/exit edges, which are ambiguous for a boundary-aligned
-river), that a horizontal river (w→e at offset 0.5) likewise crosses 32 tiles
-(rows 7 and 8, all 16 cols), that a diagonal river (n/0.25→s/0.75) crosses
-exactly 16 tiles (the expected set, all within the 16×16 world), that a
-corner river (n/0.05→w/0.05) crosses exactly one tile — (0,0), entering
-n/0.8 and exiting w/0.2, with `bedFactor` 1 and the full slope — and that a
-diagonal persistence river (n/0.2→e/0.6) crosses exactly 22 tiles with the
+river), that a horizontal river (w→e at offset 0.5) likewise crosses 64 tiles
+(rows 15 and 16, all 32 cols), that a diagonal river (n/0.25→s/0.75) crosses
+exactly 32 tiles (the expected set, all within the 32×32 world), that a
+corner river (n/0.015→w/0.015) crosses exactly one tile — (0,0), entering
+n/0.48 and exiting w/0.52, with `bedFactor` 1 and the full slope — and that a
+diagonal persistence river (n/0.2→e/0.6) crosses exactly 45 tiles with the
 entry/exit tiles at the expected offsets; that the bed continuity algebra
 holds on every crossed tile of every river (verified independently by
 recomputing the segment parameters `t0`/`t1` from the derived enter/exit
@@ -1745,14 +1744,14 @@ leaves an unrelated local river untouched, and returns false when no world
 river is set; that the whole world river persists across a reload (river
 entry, crossed tiles, `bedFactor`, and the live active tile — including a
 corner river that crosses the active tile); and that the world view renders
-all 256 overhead canvases (non-blank), highlights the active tile, shows the
+all 1024 overhead canvases (non-blank), highlights the active tile, shows the
 river centreline on a crossed tile but not on a non-crossed one (counted by
 the `g>r && b>r && r>140` classifier — water never reaches r>140), and that
 clicking a tile selects it (view stays open) while the open-tile button loads
 it and hides the view.
 
 `world-view-e2e.js` verifies the flat 2D world view itself: the overlay is
-visible with 256 canvases and a highlighted active tile, every canvas is
+visible with 1024 canvases and a highlighted active tile, every canvas is
 painted (the flat-land and flat-water tiles render uniformly with the right
 dominant colour), the side panel shows the selected tile's gen params, clicking
 a tile selects it (pill + selected outline, view stays open), and the open-tile
@@ -1760,54 +1759,57 @@ button loads the selected tile and hides the overlay.
 
 `world-map-e2e.js` verifies the world map (island heightmap — the single
 source of every tile's water level): that `generateWorldMap` returns a
-256×256 fbm in [0,1] with water on all four edges (no interior lakes), ~55%
+512×512 fbm in [0,1] with water on all four edges (no interior lakes), ~55%
 interior land, and caches by seed (same seed → same object, different seed →
 different object); that `worldMapPoint` maps edges to the map boundary in
-map-space (R = 255, offset 0.5 → midpoint 127.5, corners included); that
-`worldMapEndpoint` maps edges to tile-space (R = 16, offset 0.5 → 8); that
+map-space (R = 511, offset 0.5 → midpoint 255.5, corners included); that
+`worldMapEndpoint` maps edges to tile-space (R = 32, offset 0.5 → 16); that
 `tileWorldWaterLevel` classifies the tile's 16×16 patch into three classes —
-corner (0,0) ocean (0.65), center (7,7) land (0.35), edge (0,7) ocean — with
-all three classes present, land the inner majority (>60 tiles) and ocean the
-outer border (>40 tiles); that the rendered mini map (260×260, world view open)
+corner (0,0) ocean (0.65), center (15,15) land (0.35), edge (0,15) ocean — with
+all three classes present, land the inner majority (>400 tiles) and ocean the
+outer border (>200 tiles); that the rendered mini map (520×520, world view open)
 has sea corners (17,44,69) with sea and land both dominant, no river pixels
 initially (centreline signature count = 0) and the pill reading "no rivers";
 that `setWorldMapSeed` rejects invalid values (abc, −1, 1000000, NaN — the
 seed stays 1337), rounds 0.5 to 1, accepts 4321, and recomputes every tile's
 water level to match the new map (0 mismatches, all three classes still
-present); and that the seed, per-tile water and all 256 tiles persist across
+present); and that the seed, per-tile water and all 1024 tiles persist across
 a reload.
 
 `world-classify-e2e.js` verifies the per-tile classification: that every tile
 gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water` or
-`free` (never `land`), that the water level matches the class (0.65/0.5/0.35),
-that all three types are present, that the corner tile (0,0) is sea with all
-water edges and the center tile (7,7) is inland with all free edges (both
-guaranteed by the mask, independent of the seed), that the edge rule matches
-an independent recount of the land array, that `freshTile` carries the
-classification's water level and edge modes for all 256 tiles, that
-`setWorldMapSeed` recomputes both for every materialized tile, that the
-rendered mini map shows all 15 internal grid boundaries — checked in the sea
-rows, where only the grid lines darken the pixels; it must run on the *first*
-`showWorldView` render, before any selection, because the selected-tile
-highlight is drawn at the same x as boundary i=1 and would cover it — that
-clicking a tile on the mini map selects it (idx, pill, `selected` class on the
-grid canvas), that the selection highlight changes the canvas (pixel diff),
-and that the side panel's coastline row shows the type and the coastal edges.
+`free` (never `land`), that the water level matches the class
+(0.65 sea / 0.35 inland & coastal), that all three types are present, that the
+corner tile (0,0) is sea with all water edges and the center tile (15,15) is
+inland with all free edges (both guaranteed by the mask, independent of the
+seed), that the edge rule matches an independent recount of the land array,
+that `freshTile` carries the classification's water level and edge modes for
+all 1024 tiles, that `setWorldMapSeed` recomputes both for every materialized
+tile, that the rendered mini map shows all 31 internal grid boundaries —
+checked in the sea rows, where only the grid lines darken the pixels; it must
+run on the *first* `showWorldView` render, before any selection, because the
+selected-tile highlight is drawn at the same x as boundary i=1 and would cover
+it — that clicking a tile on the mini map selects it (idx, pill, `selected`
+class on the grid canvas), that the selection highlight changes the canvas
+(pixel diff), and that the side panel's coastline row shows the type and the
+coastal edges.
 
 `settings-e2e.js` verifies the **settings** dialog and its **purge all state**
-button. It seeds a stale *legacy* world — a 4×4 grid (n: 4) of 16 tiles with
-distinct generation seeds — into `localStorage` via `addInitScript` guarded by
-a load counter — it seeds only on the first load, so the page loads the stale
-world into memory exactly like a user's scenario, and the counter survives the
+button. It seeds a stale world — a 32×32 grid (n: 32) of 1024 tiles with 16
+distinct generation seeds (seed `1000 + (i % 16)`, so the seed depends only on
+the column) — into `localStorage` via `addInitScript` guarded by a load
+counter — it seeds only on the first load, so the page loads the stale world
+into memory exactly like a user's scenario, and the counter survives the
 purge reload, so the purge reload reads empty storage and starts fresh. It
 asserts the dialog exists, is hidden by default, opens/closes via the bar
-button and ×, and that the stale world loads as 256 tiles with 16 distinct
-legacy seeds (the old tiles migrated to their `row*16+col` positions, the rest
-fresh tiles with the active tile's seed) and renders non-identically in the
+button and ×, and that the stale world loads as 1024 tiles with 16 distinct
+seeds (the seeded pattern survives: tile 0 keeps its seed, which
+`buildScene` carries into the active tile) and renders non-identically in the
 world view (the reported bug). It then stubs `confirm()`, clicks **purge all
-state**, and asserts that after the reload the world has 256 tiles all sharing
-one gen seed, with empty deltas, a persisted world that is identical (stale
-state cleared from storage), and 256 pixel-identical world-view canvases. The
+state**, and asserts that after the reload the world has 1024 tiles all
+sharing one gen seed, with empty deltas, a persisted world that is identical
+(stale state cleared from storage), and 1024 pixel-identical world-view
+canvases. The
 purge also proves the
 `_suppressSave` fix: the page's `beforeunload`/`visibilitychange` auto-save
 (`flushScene`) would otherwise write the in-memory scene back to storage during

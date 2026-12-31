@@ -207,7 +207,7 @@
   #objectDialog .zone-forbidden label{font-size:10px;color:var(--straw-soft);display:flex;align-items:center;gap:4px;cursor:pointer}
   #objectDialog .zone-forbidden input{accent-color:var(--straw)}
 
-  /* --- world view: full-screen overlay of the 16x16 flat 2D overhead tiles --- */
+  /* --- world view: full-screen overlay of the 32x32 flat 2D overhead tiles --- */
   #worldView{
     position:fixed;inset:0;z-index:30;
     background:rgba(7,19,16,0.88);
@@ -219,7 +219,7 @@
   #worldView .world-head button{padding:4px 14px}
   #worldView .world-body{display:flex;gap:10px;align-items:flex-start;width:100%;max-width:1150px;max-height:calc(100vh - 64px);overflow-y:auto}
   #worldGrid{
-    display:grid;grid-template-columns:repeat(16, 1fr);grid-template-rows:repeat(16, 1fr);
+    display:grid;grid-template-columns:repeat(32, 1fr);grid-template-rows:repeat(32, 1fr);
     gap:6px;flex:0 0 auto;width:min(820px, calc(100% - 310px));aspect-ratio:1/1;
   }
   #worldGrid canvas{width:100%;height:100%;display:block;border:1px solid var(--phthalo-border);border-radius:2px;background:var(--phthalo)}
@@ -858,12 +858,12 @@
 </div>
 
 <div id="worldView" style="display:none">
-  <div class="world-head"><span>world map — 16×16</span><button id="worldClose" type="button" title="close">close</button></div>
+  <div class="world-head"><span>world map — 32×32</span><button id="worldClose" type="button" title="close">close</button></div>
   <div class="world-body">
     <div id="worldGrid"></div>
     <div id="worldPanel">
       <div class="cardhead"><h3>world map</h3><span class="pill" id="worldPanelMap"></span></div>
-      <canvas id="worldMapCanvas" width="260" height="260"></canvas>
+      <canvas id="worldMapCanvas" width="520" height="520"></canvas>
       <h4>river</h4>
       <div class="row">
         <div class="cornerrow">
@@ -6270,7 +6270,7 @@ let _suppressSave = false;
 // large-scale height differences can vary tile to tile — there is no world
 // datum or world heightfield.
 const WORLD_KEY = 'terrain-world-v1';
-const WORLD_N = 16;
+const WORLD_N = 32;
 let world = null; // { version, n, activeTile, tiles[], rivers[] } or null
 
 // Build the scene object from the current state.
@@ -6350,7 +6350,7 @@ function readScene(){
   } catch (e) { return null; }
 }
 
-// ---------- world functions: a 16×16 grid of local maps ----------
+// ---------- world functions: a 32×32 grid of local maps ----------
 // "row-col" string <-> tile index (row = floor(idx / n), col = idx % n)
 function worldTileIndex(rc){
   if (typeof rc !== 'string') return -1;
@@ -6383,7 +6383,7 @@ function ensureActiveTile(){
 // by bedFactor and matching the local longitudinal slope (see deriveWorldRiver).
 
 // World-tile-coord position of a world-map river endpoint {edge, offset},
-// using the worldMapPoint (display) convention scaled to the 16-tile world:
+// using the worldMapPoint (display) convention scaled to the WORLD_N-tile world:
 // offsets run corner-to-corner, no edge reversal.
 function worldMapEndpoint(ep){
   const R = WORLD_N;
@@ -6562,7 +6562,7 @@ function clearWorldRiver(){
 // by the land fraction of the tile's 16×16 patch). The world river is a
 // straight segment between two world-map edges; it is clipped into the tiles
 // it crosses, and each crossed tile gets a local river (see deriveWorldRiver).
-const WORLD_MAP_RES = 256;          // world map resolution (samples)
+const WORLD_MAP_RES = 512;          // world map resolution (samples)
 // The island is a big, centred disk whose radius is modulated by the fBm
 // value at each pixel, so the coastline is irregular (like a real island)
 // rather than a square. The radius stays inside the map edge (edge midpoint
@@ -6576,7 +6576,7 @@ const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in wor
 // land) stay 'free' while edges that are genuinely on the sea are marked
 // 'water' — matching the coastline the world map actually shows.
 const WORLD_MAP_EDGE_WATER = 0.3;
-const WORLD_MAP_NOISE = { scale: 16, octaves: 5, persistence: 0.5, lacunarity: 2 };
+const WORLD_MAP_NOISE = { scale: 32, octaves: 5, persistence: 0.5, lacunarity: 2 };
 // tile water levels, by the land fraction of the tile's patch on the world map:
 // mostly ocean -> high water; mostly land (and coast) -> low water. The coast
 // tile shares the land datum (0.35) because the coast edge forcing alone
@@ -6643,7 +6643,7 @@ function worldMapPoint(edge, offset){
 function tileWorldClassification(c, r){
   const { land } = generateWorldMap(worldMapSeed());
   const R = WORLD_MAP_RES;
-  const pw = R / WORLD_N; // 16: the world map is WORLD_N×WORLD_N tiles
+  const pw = R / WORLD_N; // px per tile (WORLD_MAP_RES / WORLD_N)
   let landPx = 0;
   for (let y = r * pw; y < (r + 1) * pw; y++){
     const row = y * R;
@@ -6749,7 +6749,7 @@ function renderWorldMap(){
     }
   }
   g.putImageData(img, 0, 0);
-  // the 16×16 world-tile grid: tile (c, r) occupies the map pixels
+  // the 32×32 world-tile grid: tile (c, r) occupies the map pixels
   // [c·16, (c+1)·16) × [r·16, (r+1)·16) — the same split used to classify
   // each tile's coastline
   g.strokeStyle = 'rgba(0, 0, 0, 0.25)';
@@ -6881,13 +6881,13 @@ function generateTileBase(tile){
   return out;
 }
 
-// ---------- world view: a 16x16 grid of flat 2D overhead tiles ----------
+// ---------- world view: a 32x32 grid of flat 2D overhead tiles ----------
 // A full-screen overlay that draws every world tile as a small flat 2D
 // overhead map (regenerated from its stored params) so the whole world is
 // visible at a glance: water, land, shoreline and the river centreline, with
 // a side panel showing the selected tile's topology schematic and gen
 // params. Clicking a tile selects it in the panel; "open tile" loads it.
-const WORLD_VIEW_TILE = 180; // mini-terrain canvas size in px
+const WORLD_VIEW_TILE = Math.round(180 * 16 / WORLD_N); // mini-terrain canvas size in px (scales down as the grid grows)
 let worldViewOpen = false;
 let worldSelectedTile = null; // index of the tile shown in the side panel
 
@@ -7151,29 +7151,7 @@ function freshTiles(count){
   for (let i = 0; i < count; i++) out.push(freshTile(i % WORLD_N, Math.floor(i / WORLD_N)));
   return out;
 }
-// Extend a legacy (smaller) world into the current WORLD_N×WORLD_N grid in
-// place: each existing tile keeps its (row, col) position in the new grid,
-// and the rest is filled with fresh tiles. The size upgrade is
-// non-destructive — no saved tile is lost, and the activeTile string stays
-// valid because the (row, col) it names is preserved. Fresh tiles pick up the
-// current generation params (set by the caller, so the active tile's params).
-function extendWorld(world){
-  if (world.n === WORLD_N) return world;
-  if (world.n <= 0 || world.n > WORLD_N || !Array.isArray(world.tiles)) return world;
-  const oldN = world.n;
-  const tiles = new Array(WORLD_N * WORLD_N).fill(null);
-  for (let i = 0; i < world.tiles.length; i++){
-    const r = Math.floor(i / oldN);
-    const c = i % oldN;
-    const nidx = r * WORLD_N + c;
-    if (nidx < tiles.length) tiles[nidx] = world.tiles[i];
-  }
-  for (let idx = 0; idx < tiles.length; idx++)
-    if (!tiles[idx]) tiles[idx] = freshTile(idx % WORLD_N, Math.floor(idx / WORLD_N));
-  world.n = WORLD_N;
-  world.tiles = tiles;
-  return world;
-}
+
 // Sparse vertex delta of the live H against the base regenerated from the
 // current generation params: a flat [p, h, p, h, ...] of positions where
 // |H[p] - base[p]| > 1e-9, storing the full height (not the diff) at each
@@ -7214,9 +7192,9 @@ function readWorld(){
     if (!raw) return null;
     const w = JSON.parse(raw);
     if (!w || w.version !== 1) return null;
-    // accept the current size (WORLD_N) and the legacy 4×4 size, which
-    // loadWorld extends in place; reject everything else
-    if (w.n !== WORLD_N && w.n !== 4) return null;
+    // reject any world that isn't the current size (legacy worlds are dropped;
+    // a new world starts fresh rather than extending an old grid)
+    if (w.n !== WORLD_N) return null;
     if (!Array.isArray(w.tiles) || w.tiles.length !== w.n * w.n) return null;
     if (typeof w.activeTile !== 'string') return null;
     return w;
@@ -7370,12 +7348,10 @@ function applyScene(scene){
 function loadWorld(){
   const w = readWorld();
   if (w){
-    // a legacy (smaller) world: resolve the active tile in the world's own
-    // grid before extending, so the active tile is loaded and the fresh tiles
-    // inherit the active tile's generation params
-    const oldN = (w.n === WORLD_N) ? WORLD_N : w.n;
+    // readWorld guarantees w.n === WORLD_N, so resolve the active tile in the
+    // world's own grid
     const [ar, ac] = String(w.activeTile).split('-').map(Number);
-    const idx = (Number.isInteger(ar) && Number.isInteger(ac)) ? ar * oldN + ac : -1;
+    const idx = (Number.isInteger(ar) && Number.isInteger(ac)) ? ar * WORLD_N + ac : -1;
     if (idx >= 0 && idx < w.tiles.length && w.tiles[idx]){
       applyScene(w.tiles[idx]);
     } else {
@@ -7386,14 +7362,11 @@ function loadWorld(){
       else w.activeTile = worldRc(0);
     }
     // world map (island heightmap): normalize to the current schema (legacy
-    // saves predate it); set the world before extending so fresh tiles pick
-    // up their water level from the world's own map seed
+    // saves predate it)
     if (!w.worldMap || typeof w.worldMap !== 'object') w.worldMap = {};
     w.worldMap.seed = typeof w.worldMap.seed === 'number' ? w.worldMap.seed : WORLD_MAP_SEED;
     if (!Array.isArray(w.rivers)) w.rivers = [];
     world = w;
-    // extend a legacy world to the current size (a no-op if already sized)
-    extendWorld(w);
     flushScene();
     return;
   }
@@ -7418,9 +7391,9 @@ function loadWorld(){
     loadFields();
     loadZones();
   }
-  // tiles[idx] is the tile at (idx % WORLD_N, floor(idx / WORLD_N)) — the
-  // same convention as extendWorld(); the active tile (0,0) stays null until
-  // it is flushed into the world (renderWorldView/loadTile materialise it)
+  // tiles[idx] is the tile at (idx % WORLD_N, floor(idx / WORLD_N)); the active
+  // tile (0,0) stays null until it is flushed into the world (renderWorldView/
+  // loadTile materialise it)
   const tiles = new Array(WORLD_N * WORLD_N).fill(null);
   for (let idx = 1; idx < WORLD_N * WORLD_N; idx++)
     tiles[idx] = freshTile(idx % WORLD_N, Math.floor(idx / WORLD_N));
