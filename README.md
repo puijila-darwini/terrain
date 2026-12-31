@@ -1133,10 +1133,36 @@ tiles (seed, scale 16, 5 octaves, persistence 0.5, lacunarity 2) — carves the
 coast detail. The seed defaults to 1337 and is persisted in `world.worldMap`;
 the world panel carries a seed input (integer 0–999999) and a **regen**
 button — changing the seed regenerates the map and recomputes every tile's
-water level (heightmaps are untouched). The world river's centreline is
-drawn on the mini map as well. The sea is rendered in the palette's deepest
-water colour (`waterColorNum(1)` = `[17, 44, 69]`) and land in the height
-bands (`bandColorNum`).
+water level and edge modes (heightmaps are untouched). The world river's
+centreline is drawn on the mini map as well. The sea is rendered in the
+palette's deepest water colour (`waterColorNum(1)` = `[17, 44, 69]`) and
+land in the height bands (`bandColorNum`).
+
+**Tile classification** (`tileWorldClassification`): each tile is classified
+from its 16×16 patch on the world map and returns `{ type, edges, water }`.
+`type` follows the patch's land fraction — `< 0.25` → `sea`, `> 0.75` →
+`inland`, else `coastal` — and `water` is the datum for the class
+(`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.5,
+`WORLD_MAP_WATER_LAND` = 0.35). Each edge is classified from its 16 boundary
+pixels: a strict land majority (> 8) makes it `land`, otherwise `water` (a
+tied edge is water). The classification feeds the tile's generation params
+directly: `freshTile` initialises `gen.edgeModes` (N/E/S/W — the per-edge
+water/land constraints of the terrain dialog) and `water` from it, and
+`tileWorldWaterLevel` is now a thin wrapper returning the classification's
+`.water` (single source of truth). The active tile on a fresh load is
+materialised from the live scene (not `freshTile`), so `loadWorld` syncs the
+dialog's global edge modes *and* water level from the classification of
+tile (0,0) — the first tile gets the same params as the other 255.
+`setWorldMapSeed` (the **regen** button)
+recomputes every materialized tile's water level *and* edge modes from the
+new map.
+
+The mini map draws the 16×16 world-tile grid (`rgba(0, 0, 0, 0.25)`, 1 px —
+the same split used to classify the coastlines) and outlines the selected
+tile in straw (`#F2E6A6`, 2 px). Clicking the mini map selects the tile
+under the cursor (`selectWorldTile`); the side panel then carries a
+**coastline** row — the tile's type and its water edges (`N S`, `all four`,
+or `none`) — between the **edges** and **river** rows.
 
 **Map rivers**: there is no independent per-map river — the world map draws
 the *world* river's centreline (`rgba(180, 225, 235, 0.9)` at 2px, matching
@@ -1730,6 +1756,24 @@ water level to match the new map (0 mismatches, all three classes still
 present); and that the seed, per-tile water and all 256 tiles persist across
 a reload.
 
+`world-classify-e2e.js` verifies the per-tile classification: that every tile
+gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water` or
+`land`, that the water level matches the class (0.65/0.5/0.35), that all three
+types are present, that the corner tile (0,0) is sea with all water edges and
+the center tile (7,7) is inland with all land edges (both guaranteed by the
+mask, independent of the seed), that every coastal tile has both a water and a
+land edge (no interior lake or water ring), that the edge rule matches an
+independent recount of the land array, that `freshTile` carries the
+classification's water level and edge modes for all 256 tiles, that
+`setWorldMapSeed` recomputes both for every materialized tile, that the
+rendered mini map shows all 15 internal grid boundaries — checked in the sea
+rows, where only the grid lines darken the pixels; it must run on the *first*
+`showWorldView` render, before any selection, because the selected-tile
+highlight is drawn at the same x as boundary i=1 and would cover it — that
+clicking a tile on the mini map selects it (idx, pill, `selected` class on the
+grid canvas), that the selection highlight changes the canvas (pixel diff),
+and that the side panel's coastline row shows the type and the coastal edges.
+
 `settings-e2e.js` verifies the **settings** dialog and its **purge all state**
 button. It seeds a stale *legacy* world — a 4×4 grid (n: 4) of 16 tiles with
 distinct generation seeds — into `localStorage` via `addInitScript` guarded by
@@ -1832,7 +1876,7 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `setWorldRiver`, `clearWorldRiver`, `deriveWorldRiver`, `generateTileBase`,
 `showWorldView`, `hideWorldView`, `renderWorldView`, `renderMiniTerrain`,
 `renderTileTopdown`, `selectWorldTile`, `generateWorldMap`, `worldMapSeed`,
-`worldMapPoint`, `worldMapEndpoint`, `tileWorldWaterLevel`,
+`worldMapPoint`, `worldMapEndpoint`, `tileWorldWaterLevel`, `tileWorldClassification`,
 `setWorldMapSeed`, `renderWorldMap`, `syncWorldMapInputs`,
 `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the

@@ -4758,6 +4758,19 @@ document.getElementById('worldOpen').addEventListener('click', () => {
   loadTile(worldSelectedTile);
   hideWorldView();
 });
+// Click a tile on the world map to select it: convert the click to map
+// space (1:1 with the land pixels), then take the tile whose 16×16 patch
+// contains that pixel.
+document.getElementById('worldMapCanvas').addEventListener('click', (e) => {
+  const canvas = document.getElementById('worldMapCanvas');
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (WORLD_MAP_RES - 1) / canvas.width;
+  const y = (e.clientY - rect.top) * (WORLD_MAP_RES - 1) / canvas.height;
+  const pw = WORLD_MAP_RES / WORLD_N;
+  const c = Math.min(WORLD_N - 1, Math.floor(x / pw));
+  const r = Math.min(WORLD_N - 1, Math.floor(y / pw));
+  selectWorldTile(r * WORLD_N + c);
+});
 
 // ---------- dialog visibility: open/close the four dialogs from one place ----------
 function showDialog(id, visible){
@@ -6207,6 +6220,7 @@ window.__terrain = {
   worldMapPoint,
   worldMapEndpoint,
   tileWorldWaterLevel,
+  tileWorldClassification,
   setWorldMapSeed,
   renderWorldMap,
   syncWorldMapInputs,
@@ -6590,11 +6604,14 @@ function worldMapPoint(edge, offset){
   return [R, offset * R]; // e
 }
 
-// Water level for the tile at world position (c, r): its 16×16 patch on the
-// world map is classified by land fraction — mostly ocean (high water), mostly
-// land (low water), coast (in between). The patch is read from the cached map
-// (see generateWorldMap), so changing the seed recomputes every tile's level.
-function tileWorldWaterLevel(c, r){
+// Classify the tile at world position (c, r) from its 16×16 patch on the
+// world map: inland (mostly land), sea (mostly ocean) or coastal (mixed). The
+// water level follows the overall land fraction (ocean / coast / land); each
+// edge is classified from its 16 boundary pixels — a strict land majority
+// makes it 'land', otherwise 'water' (a tied edge is water). The patch is read
+// from the cached map (see generateWorldMap), so changing the seed recomputes
+// every tile's classification.
+function tileWorldClassification(c, r){
   const { land } = generateWorldMap(worldMapSeed());
   const R = WORLD_MAP_RES;
   const pw = R / WORLD_N; // 16: the world map is WORLD_N×WORLD_N tiles
@@ -6606,15 +6623,39 @@ function tileWorldWaterLevel(c, r){
     }
   }
   const frac = landPx / (pw * pw);
-  if (frac < 0.25) return WORLD_MAP_WATER_OCEAN;
-  if (frac > 0.75) return WORLD_MAP_WATER_LAND;
-  return WORLD_MAP_WATER_COAST;
+  const edgeLand = (edge) => {
+    let n = 0;
+    if (edge === 'n'){
+      const row = r * pw;
+      for (let x = c * pw; x < (c + 1) * pw; x++) if (land[row * R + x]) n++;
+    } else if (edge === 's'){
+      const row = (r + 1) * pw - 1;
+      for (let x = c * pw; x < (c + 1) * pw; x++) if (land[row * R + x]) n++;
+    } else if (edge === 'w'){
+      for (let y = r * pw; y < (r + 1) * pw; y++) if (land[y * R + c * pw]) n++;
+    } else if (edge === 'e'){
+      for (let y = r * pw; y < (r + 1) * pw; y++) if (land[y * R + (c + 1) * pw - 1]) n++;
+    }
+    return n / pw;
+  };
+  const edges = {};
+  for (const e of ['n', 'e', 's', 'w']) edges[e] = edgeLand(e) > 0.5 ? 'land' : 'water';
+  const water = frac < 0.25 ? WORLD_MAP_WATER_OCEAN : frac > 0.75 ? WORLD_MAP_WATER_LAND : WORLD_MAP_WATER_COAST;
+  const type = frac < 0.25 ? 'sea' : frac > 0.75 ? 'inland' : 'coastal';
+  return { type, edges, water };
+}
+
+// Water level for the tile at world position (c, r): the classification's
+// water level (mostly ocean -> high water, mostly land -> low water, coast ->
+// in between).
+function tileWorldWaterLevel(c, r){
+  return tileWorldClassification(c, r).water;
 }
 
 // Change the world map seed: recompute the map (cached by seed), then
-// recompute every tile's water level from its patch — overwriting any
-// per-tile water override (no override tracking). The active tile is
-// regenerated in place so the live heightmap reflects the new datum.
+// recompute every tile's water level and coastline edges from its patch —
+// overwriting any per-tile override (no override tracking). The active tile
+// is regenerated in place so the live heightmap reflects the new datum.
 function setWorldMapSeed(seed){
   if (!world) return false;
   seed = Math.round(Number(seed));
@@ -6629,9 +6670,10 @@ function setWorldMapSeed(seed){
     const t = world.tiles[idx];
     if (!t) continue;
     const c = idx % WORLD_N, r = Math.floor(idx / WORLD_N);
-    const w = tileWorldWaterLevel(c, r);
-    t.water = w;
-    t.gen.water = w;
+    const cls = tileWorldClassification(c, r);
+    t.water = cls.water;
+    t.gen.water = cls.water;
+    t.gen.edgeModes = cls.edges;
   }
   applyScene(world.tiles[activeIdx]);
   syncSliders();
@@ -6675,6 +6717,22 @@ function renderWorldMap(){
     }
   }
   g.putImageData(img, 0, 0);
+  // the 16×16 world-tile grid: tile (c, r) occupies the map pixels
+  // [c·16, (c+1)·16) × [r·16, (r+1)·16) — the same split used to classify
+  // each tile's coastline
+  g.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+  g.lineWidth = 1;
+  for (let i = 0; i <= WORLD_N; i++){
+    const p = i * (R / WORLD_N) * (W - 1) / (R - 1);
+    g.beginPath();
+    g.moveTo(p, 0);
+    g.lineTo(p, H - 1);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(0, p);
+    g.lineTo(W - 1, p);
+    g.stroke();
+  }
   const rivers = world.rivers || [];
   const pill = document.getElementById('worldPanelMap');
   if (pill) pill.textContent = rivers.length ? (rivers.length + ' river' + (rivers.length > 1 ? 's' : '')) : 'no rivers';
@@ -6690,6 +6748,15 @@ function renderWorldMap(){
       g.lineTo(bx * (W - 1) / (R - 1), by * (H - 1) / (R - 1));
       g.stroke();
     }
+  }
+  // highlight the selected tile (the one shown in the side panel)
+  if (worldSelectedTile != null){
+    const c = worldSelectedTile % WORLD_N;
+    const r = Math.floor(worldSelectedTile / WORLD_N);
+    const p = (t) => t * (R / WORLD_N) * (W - 1) / (R - 1);
+    g.strokeStyle = '#F2E6A6';
+    g.lineWidth = 2;
+    g.strokeRect(p(c), p(r), p(c + 1) - p(c), p(r + 1) - p(r));
   }
 }
 
@@ -6922,6 +6989,10 @@ function renderWorldPanel(idx){
   const params = document.getElementById('worldParams');
   if (!params) return;
   const g = tile.gen;
+  const tc = idx % WORLD_N, tr = Math.floor(idx / WORLD_N);
+  const cls = tileWorldClassification(tc, tr);
+  const coastal = ['n', 'e', 's', 'w'].filter(e => cls.edges[e] === 'water').map(e => e.toUpperCase()).join(' ');
+  const coastalLabel = coastal.length === 0 ? 'none' : coastal.length === 4 ? 'all four' : coastal;
   const rows = [
     ['generation', [
       ['seed', g.seed], ['noise scale', g.noiseScale], ['octaves', g.octaves],
@@ -6933,6 +7004,10 @@ function renderWorldPanel(idx){
     ['edges', [
       ['N', g.edgeModes.n], ['E', g.edgeModes.e], ['S', g.edgeModes.s], ['W', g.edgeModes.w],
       ['edge radius', g.edgeRadius],
+    ]],
+    ['coastline', [
+      ['type', cls.type],
+      ['coastal edges', coastalLabel],
     ]],
     ['river', [
       ['on', g.river.on ? 'yes' : 'no'],
@@ -6955,7 +7030,8 @@ function renderWorldPanel(idx){
   ).join('');
 }
 
-// Select a tile in the world view: highlight it and refresh the side panel.
+// Select a tile in the world view: highlight it on the grid and on the
+// world map, and refresh the side panel.
 function selectWorldTile(idx){
   if (!world) return;
   worldSelectedTile = idx;
@@ -6965,6 +7041,7 @@ function selectWorldTile(idx){
     grid.children[i].classList.toggle('selected', i === idx);
   }
   renderWorldPanel(idx);
+  renderWorldMap(); // keep the selected-tile highlight on the map in sync
 }
 
 // Render every tile in the world into the overhead grid (building the
@@ -7018,15 +7095,15 @@ function hideWorldView(){
 // Biomes are not stored (they are regenerated from the final height); on load,
 // makeDemo() regenerates the base heightmap from these params.
 function freshTile(c, r){
-  // the water level follows the world map: the tile's 16×16 patch classifies
-  // as ocean / coast / land, and the tile's datum is set from that (the
-  // per-tile water slider can override it locally, with no override tracking)
-  const waterLevel = tileWorldWaterLevel(c, r);
+  // the water level and the coastline edges follow the world map: the tile's
+  // 16×16 patch classifies as ocean / coast / land (the per-tile water slider
+  // and edge sliders can override them locally, with no override tracking)
+  const cls = tileWorldClassification(c, r);
   return {
-    gen: { seed: genSeed, noiseScale: genNoiseScale, water: waterLevel, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: { n: edgeModes.n, e: edgeModes.e, s: edgeModes.s, w: edgeModes.w }, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset, bedFactor: 1 } },
+    gen: { seed: genSeed, noiseScale: genNoiseScale, water: cls.water, octaves: genOctaves, persistence: genPersistence, lacunarity: genLacunarity, edgeModes: cls.edges, edgeRadius, river: { on: riverOn, enter: riverEnter, exit: riverExit, width: riverWidth, depth: riverDepth, slope: riverSlope, valleySlope, enterOffset: riverEnterOffset, exitOffset: riverExitOffset, bedFactor: 1 } },
     biome: { seed: biomeSeed, scale: biomeScale, grassland: biomeWeights.grassland, scrubland: biomeWeights.scrubland, forest: biomeWeights.forest },
     heightScale,
-    water: waterLevel,
+    water: cls.water,
     name: 'New Terrain',
     N,
     // a fresh tile has no edits, so its delta is empty; carried for a
@@ -7290,9 +7367,12 @@ function loadWorld(){
   if (scene){
     applyScene(scene);
   } else {
-    // the fresh active tile's water level follows the world map (the world is
-    // not set yet, so the default seed is used — matching the world below)
-    water = pendingWater = tileWorldWaterLevel(0, 0);
+    // the fresh active tile's water level and coastline edges follow the
+    // world map (the world is not set yet, so the default seed is used —
+    // matching the world below; the other tiles pick these up in freshTile)
+    const cls0 = tileWorldClassification(0, 0);
+    edgeModes = { n: cls0.edges.n, e: cls0.edges.e, s: cls0.edges.s, w: cls0.edges.w };
+    water = pendingWater = cls0.water;
     makeDemo();
     resetView();
     loadCustomTextures();
