@@ -867,7 +867,7 @@
       <h4>rivers</h4>
       <div class="row">
         <label>river count <span class="val" id="wMapRiverCountVal">4</span></label>
-        <input type="number" id="wMapRiverCountInput" min="0" max="16" step="1" value="4" title="how many rivers (the N largest drainage basins)">
+        <input type="number" id="wMapRiverCountInput" min="0" max="16" step="1" value="4" title="how many rivers (higher = a denser network, reaching further into the highlands)">
       </div>
       <div class="row">
         <label>erosion <span class="val" id="wMapErosionVal">0.15</span></label>
@@ -6366,13 +6366,14 @@ function ensureActiveTile(){
 // the world is a definite island centred on the map with sea on every map
 // edge — the falloff shapes the relief; the level crossing still sets the
 // coast. It drives every tile's water level at generation time (ocean / coast
-// / land, by the land fraction of the tile's 16×16 patch). The rivers are
-// computed by D8 flow accumulation over the heightmap: the N largest drainage
-// basins (by mouth flow) become the rivers, and their channels are carved
-// into the surface (erosion) — so they start in the highlands, form
-// confluences as tributaries merge, and flow downhill to the sea; where the
-// carved bed falls below the water level the channel is water, above it a
-// dry valley (see computeWorldRivers).
+// / land, by the land fraction of the tile's 16×16 patch). The rivers are a
+// D8-flow hydrology simulation over the heightmap: every cell drains to the
+// sea (fill-to-spill, boundary ring = sea), flow is accumulated highest-first,
+// and the channels — every basin above a flow threshold set by riverCount —
+// are carved into the surface (erosion). The network spans every basin, so
+// the rivers start in the highlands, form confluences as tributaries merge,
+// and flow downhill to the sea; where the carved bed falls below the water
+// level the channel is water, above it a dry valley (see computeWorldRivers).
 const WORLD_MAP_RES = 512;          // world map resolution (samples)
 const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in world.worldMap)
 // An edge is 'water' only when it is predominantly water (land fraction
@@ -6409,16 +6410,14 @@ const WORLD_MAP_COAST_OFFSET = 0.10;
 // deep sea: waterColorNum(1) at the deepest band (k=1, top=B), so the palette
 // matches the tiles' water gradient
 const WORLD_MAP_SEA = [17, 44, 69];
-// How many rivers the world map has: the N boundary cells with the highest
-// accumulated flow become the river mouths (N = 0 gives no rivers).
+// How many rivers the world map has: this sets the minimum flow accumulation
+// a cell needs to be part of a channel (more rivers = lower threshold = a
+// denser network reaching further upstream; 0 gives no rivers).
 const WORLD_MAP_RIVER_COUNT = 4;
 // How much the rivers erode the pristine fBm surface: the maximum carve
 // depth at the main stem, in normalised height units (0 = untouched, 0.5 =
 // the deepest possible valleys).
 const WORLD_MAP_EROSION = 0.15;
-// Minimum flow accumulation (in cells) for a cell to be part of a channel —
-// prunes the smallest tributaries so the network reads as rivers, not noise.
-const WORLD_MAP_RIVER_THRESHOLD = 16;
 
 let worldMapData = null; // cached { key, seed, scale, octaves, persistence, lacunarity, water, riverCount, erosion, fbmH, land, channels }
 // World map parameters: the persisted world.worldMap, with defaults filled
@@ -6460,81 +6459,224 @@ function generateWorldMap(params){
       fbmH[y * R + x] = (1 - d * d) * (0.5 + 0.5 * raw[y * R + x]);
     }
   }
-  // the rivers: D8 flow accumulation picks the N largest drainage basins, the
-  // channels are carved into the surface (erosion), and the land mask follows
-  // the carved height — a channel is water where its bed falls below the water
-  // level and a dry valley where it stays above
+  // the rivers: a D8-flow hydrology spans every basin, the channels are
+  // carved into the surface (erosion), and the land mask follows the carved
+  // height — a channel is water where its bed falls below the water level and
+  // a dry valley where it stays above
   const { fbmH: H, land, channels } = computeWorldRivers(fbmH, R, riverCount, erosion, params.water);
   worldMapData = { key, seed: params.seed, scale: params.scale, octaves: params.octaves, persistence: params.persistence, lacunarity: params.lacunarity, water: params.water, riverCount, erosion, fbmH: H, land, channels };
   return worldMapData;
 }
 
-// The world map river hydrology: D8 flow accumulation over the heightmap.
-// Every interior cell drains to its lowest neighbour (ties broken by linear
-// index); boundary cells are sinks (the sea). The N boundary cells with the
-// highest accumulated flow become river mouths, and every interior cell that
-// is land (above the water level) and drains into one of them with at least
-// WORLD_MAP_RIVER_THRESHOLD units of flow is a channel cell. Restricting the
-// channels to land keeps the rivers in the highlands — they start in the middle
-// of the map and terminate where they hit the shore, rather than forming
-// across the surrounding sea. The channels are carved into the heightmap: the
-// carve depth is erosion · (0.3 + 0.7 · sqrt(A/Amax)) — the main stem is
-// deepest, tributaries shallower — smoothed with a 3×3 box blur. Because the
-// land mask follows the carved height, a channel becomes water where the bed
-// drops below the water level and a dry valley where the highland stays
-// above it — rivers start in the highlands, form confluences as tributaries
-// merge, and flow downhill to the sea.
+// The world map river hydrology: a D8 flow simulation over the heightmap.
+// Every cell is filled to its spill level (Dijkstra minimax: each cell's
+// spill is the lowest, over all paths from it to the sea, of the highest
+// height along the path — the boundary ring is the sea at level 0). Flow
+// follows the filled height (Hp = max(fbmH, dist)): each cell drains to its
+// lowest neighbour, and flat areas are resolved by a BFS within each flat
+// component, each cell flowing to the neighbour with the smallest distance to
+// the component's exit (a cell that has a strictly lower neighbour). The fill
+// guarantees every component has an exit, so the flow field is acyclic by
+// construction and every cell drains to the sea. Flow is accumulated
+// highest-first; a channel cell is an interior cell that is land (above the
+// water level on the pristine heightmap) with at least the threshold of
+// accumulated flow. The threshold comes from riverCount (more rivers = lower
+// threshold = a denser network reaching further upstream; riverCount = 0 is no
+// rivers), and the network spans every basin — no mouth restriction — so the
+// rivers start in the highlands (the centre of the island), form confluences
+// as tributaries merge, and flow downhill to the sea, instead of being short
+// stubs near the shore. The channels are carved into the heightmap: the carve
+// depth is erosion · (0.3 + 0.7 · sqrt(A/Amax)) — the main stem is deepest,
+// tributaries shallower — smoothed with a 3×3 box blur. Because the land mask
+// follows the carved height, a channel becomes water where the bed drops
+// below the water level and a dry valley where the highland stays above it.
 function computeWorldRivers(fbmH, R, riverCount, erosion, water){
   const N = R * R;
   const isBoundary = i => { const x = i % R, y = Math.floor(i / R); return x === 0 || x === R - 1 || y === 0 || y === R - 1; };
   const dx = [1, -1, 0, 0, 1, 1, -1, -1];
   const dy = [0, 0, 1, -1, 1, -1, 1, -1];
-  // each interior cell drains to its lowest neighbour (total order: height,
-  // then linear index) — the boundary ring is the sink (the sea)
-  const lower = new Int32Array(N).fill(-1);
-  for (let y = 1; y < R - 1; y++){
-    for (let x = 1; x < R - 1; x++){
-      const i = y * R + x;
-      let best = -1, bestH = Infinity;
-      for (let k = 0; k < 8; k++){
-        const nx = x + dx[k], ny = y + dy[k];
-        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
-        const ni = ny * R + nx;
-        const h = fbmH[ni];
-        if (h < bestH || (h === bestH && (best === -1 || ni < best))){ bestH = h; best = ni; }
+  const heightOf = i => isBoundary(i) ? 0 : fbmH[i]; // boundary = sea (level 0)
+  // Step 1: Dijkstra minimax fill-to-spill: dist[i] = the lowest spill level
+  // over all paths from i to the boundary (the max height along the path)
+  const dist = new Float64Array(N).fill(Infinity);
+  const heap = []; // [dist, index]
+  const heapPush = (d, i) => {
+    heap.push([d, i]);
+    let p = heap.length - 1;
+    while (p > 0){
+      const parent = (p - 1) >> 1;
+      if (heap[parent][0] <= heap[p][0]) break;
+      const t = heap[parent]; heap[parent] = heap[p]; heap[p] = t;
+      p = parent;
+    }
+  };
+  const heapPop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0){
+      heap[0] = last;
+      let p = 0;
+      for (;;){
+        const l = 2 * p + 1, r = 2 * p + 2;
+        let smallest = p;
+        if (l < heap.length && heap[l][0] < heap[smallest][0]) smallest = l;
+        if (r < heap.length && heap[r][0] < heap[smallest][0]) smallest = r;
+        if (smallest === p) break;
+        const t = heap[p]; heap[p] = heap[smallest]; heap[smallest] = t;
+        p = smallest;
       }
-      lower[i] = best;
+    }
+    return top;
+  };
+  for (let i = 0; i < N; i++){ if (isBoundary(i)){ dist[i] = 0; heapPush(0, i); } }
+  while (heap.length > 0){
+    const top = heapPop();
+    const d = top[0], v = top[1];
+    if (d > dist[v]) continue; // stale entry
+    const x = v % R, y = Math.floor(v / R);
+    const cand = Math.max(heightOf(v), dist[v]);
+    for (let k = 0; k < 8; k++){
+      const nx = x + dx[k], ny = y + dy[k];
+      if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+      const u = ny * R + nx;
+      if (cand < dist[u]){ dist[u] = cand; heapPush(cand, u); }
     }
   }
-  // process highest-first so the accumulation flows downhill
-  const order = new Array(N).fill(0).map((_, i) => i).sort((a, b) => (fbmH[a] - fbmH[b]) || (a - b));
-  const A = new Float32Array(N).fill(1);
-  for (let i = N - 1; i >= 0; i--){
-    const c0 = order[i];
-    const t = lower[c0];
-    if (t >= 0) A[t] += A[c0];
+  // Step 2: filled height — the terrain raised by its spill level, the
+  // boundary stays at 0 (the sea)
+  const Hp = new Float64Array(N);
+  for (let i = 0; i < N; i++) Hp[i] = isBoundary(i) ? 0 : Math.max(fbmH[i], dist[i]);
+  // Step 3: flow field — every cell drains to its lowest neighbour under Hp;
+  // flat areas are resolved by a BFS within each flat component, each cell
+  // flowing to the neighbour with the smallest distance to the component's
+  // exit (acyclic by construction)
+  const lo = new Int32Array(N).fill(-1);
+  const visited = new Uint8Array(N);
+  for (let i = 1; i < N - 1; i++){
+    if (isBoundary(i) || visited[i]) continue;
+    const cells = [];
+    const q = [i]; visited[i] = 1; let qh = 0;
+    while (qh < q.length){
+      const cc = q[qh++]; cells.push(cc);
+      for (let k = 0; k < 8; k++){
+        const nx = cc % R + dx[k], ny = Math.floor(cc / R) + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        if (Hp[ni] === Hp[cc] && !visited[ni]){ visited[ni] = 1; q.push(ni); }
+      }
+    }
+    const distArr = new Int32Array(cells.length).fill(-1);
+    const exitQueue = [];
+    for (let c2 = 0; c2 < cells.length; c2++){
+      const cc = cells[c2];
+      let hasLower = false;
+      for (let k = 0; k < 8; k++){
+        const nx = cc % R + dx[k], ny = Math.floor(cc / R) + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        if (Hp[ni] < Hp[cc]){ hasLower = true; break; }
+      }
+      if (hasLower){ distArr[c2] = 0; exitQueue.push(c2); }
+    }
+    const locMap = new Map();
+    for (let c2 = 0; c2 < cells.length; c2++) locMap.set(cells[c2], c2);
+    let h2 = 0;
+    while (h2 < exitQueue.length){
+      const c2 = exitQueue[h2++];
+      const cc = cells[c2];
+      for (let k = 0; k < 8; k++){
+        const nx = cc % R + dx[k], ny = Math.floor(cc / R) + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        if (Hp[ni] === Hp[cc] && visited[ni]){
+          const c2n = locMap.get(ni);
+          if (c2n !== undefined && distArr[c2n] < 0){ distArr[c2n] = distArr[c2] + 1; exitQueue.push(c2n); }
+        }
+      }
+    }
+    for (let c2 = 0; c2 < cells.length; c2++){
+      const cc = cells[c2];
+      let best = -1, bestH = Infinity, bestD = Infinity;
+      for (let k = 0; k < 8; k++){
+        const nx = cc % R + dx[k], ny = Math.floor(cc / R) + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        const nh = Hp[ni];
+        if (nh < Hp[cc]){
+          const d = Math.min(nx, R - 1 - nx, ny, R - 1 - ny);
+          if (nh < bestH || (nh === bestH && (d < bestD || (d === bestD && ni < best)))){
+            bestH = nh; best = ni; bestD = d;
+          }
+        }
+      }
+      if (best >= 0){ lo[cc] = best; continue; }
+      let bd = Infinity, bn = -1;
+      for (let k = 0; k < 8; k++){
+        const nx = cc % R + dx[k], ny = Math.floor(cc / R) + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        if (Hp[ni] === Hp[cc] && visited[ni]){
+          const c2n = locMap.get(ni);
+          const d = distArr[c2n];
+          if (d >= 0 && (d < bd || (d === bd && ni < bn))){ bd = d; bn = ni; }
+        }
+      }
+      if (bn >= 0) lo[cc] = bn;
+    }
   }
-  // the mouths: the N boundary cells with the highest accumulated flow
-  const boundary = [];
-  for (let i = 0; i < N; i++) if (isBoundary(i)) boundary.push(i);
-  boundary.sort((a, b) => (A[b] - A[a]) || (a - b));
-  const isOutlet = new Uint8Array(N);
-  for (let i = 0; i < Math.min(riverCount, boundary.length); i++) isOutlet[boundary[i]] = 1;
-  // which mouth every cell drains into
+  // Step 4: depth + outlet (walk the flow field; status 0/1/2 = unvisited /
+  // on the current walk / resolved)
+  const depth = new Int32Array(N).fill(-1);
   const outlet = new Int32Array(N).fill(-1);
-  for (let i = 0; i < N; i++){
-    const c0 = order[i];
-    if (isBoundary(c0)) outlet[c0] = c0;
-    else outlet[c0] = outlet[lower[c0]];
+  const status = new Int8Array(N).fill(0);
+  for (let start = 1; start < N - 1; start++){
+    if (isBoundary(start) || status[start] === 2) continue;
+    const stack = [];
+    let cur = start;
+    while (cur >= 0 && !isBoundary(cur) && status[cur] === 0){
+      status[cur] = 1;
+      stack.push(cur);
+      cur = lo[cur];
+    }
+    if (cur >= 0 && isBoundary(cur)){
+      let d = 0, o = cur;
+      for (let k = stack.length - 1; k >= 0; k--){
+        const cc = stack[k]; d++; depth[cc] = d; outlet[cc] = o; status[cc] = 2;
+      }
+    } else if (cur >= 0 && status[cur] === 2){
+      let d = depth[cur], o = outlet[cur];
+      for (let k = stack.length - 1; k >= 0; k--){
+        const cc = stack[k]; d++; depth[cc] = d; outlet[cc] = o; status[cc] = 2;
+      }
+    } else {
+      // cycle or missing flow (cannot happen with the filled height, but
+      // keep those cells out of the network rather than loop forever)
+      for (const cc of stack){ depth[cc] = -1; outlet[cc] = -1; status[cc] = 2; }
+    }
   }
-  // channel cells: interior, land (above the water level), draining into a
-  // mouth, with enough accumulated flow. Restricting to land keeps the rivers
-  // in the highlands: they start in the middle of the map and terminate where
-  // they hit the shore, instead of forming across the surrounding sea.
+  // Step 5: flow accumulation, highest-first (topological: depth strictly
+  // decreases along the flow field)
+  const order = new Array(N);
+  for (let i = 0; i < N; i++) order[i] = i;
+  order.sort((a, b) => depth[b] - depth[a]);
+  const A = new Float64Array(N).fill(1);
+  for (let p = 0; p < N; p++){
+    const i = order[p];
+    if (isBoundary(i) || depth[i] < 0) continue;
+    const j = lo[i];
+    if (j >= 0) A[j] += A[i];
+  }
+  // Step 6: channels. The river count sets the flow threshold: more rivers =
+  // a lower threshold = a denser network that reaches further upstream (to
+  // the highlands). riverCount = 0 gives no rivers. The network spans every
+  // basin — no mouth restriction — so the rivers start in the highlands and
+  // flow downhill to the sea, forming confluences as tributaries merge.
+  const threshold = riverCount <= 0 ? Infinity : Math.max(2, Math.round(64 / riverCount));
   const channels = new Uint8Array(N);
   let Amax = 0;
-  for (let i = 0; i < N; i++){
-    if (!isBoundary(i) && fbmH[i] > water && isOutlet[outlet[i]] && A[i] >= WORLD_MAP_RIVER_THRESHOLD){
+  for (let i = 1; i < N - 1; i++){
+    if (isBoundary(i)) continue;
+    if (fbmH[i] > water && A[i] >= threshold && outlet[i] >= 0){
       channels[i] = 1;
       if (A[i] > Amax) Amax = A[i];
     }
