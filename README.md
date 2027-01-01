@@ -1067,8 +1067,9 @@ so the existing scene-based behaviour and tests keep working.
 (a `"row-col"` string, e.g. `"0-0"`), `tiles` (1024 entries), `rivers`
 (world-level river paths, one entry per world river — each
 `{enter: {edge, offset}, exit: {edge, offset}, width, depth, slope,
-valleySlope}`, see below), and `worldMap` (the island heightmap spec —
-`{seed}`, see below). `readWorld` rejects any world whose `n` is not the
+valleySlope}`, see below), and `worldMap` (the world map generation
+params — `{seed, scale, octaves, persistence, lacunarity, water}`, see
+below). `readWorld` rejects any world whose `n` is not the
 current `WORLD_N` (32) — legacy saves (`n: 4`, 16 tiles, or the 16×16 grid
 added in 2026-12-30) are dropped and the world starts fresh rather than
 being extended, so the version stays 1 and the size is the only migration
@@ -1119,20 +1120,28 @@ apply on set, not on *new terrain*. `setWorldRiver` first turns off the
 previous world river's crossed tiles, and `clearWorldRiver` only turns off the
 current world river's crossed tiles — a tile's local river is never touched.
 
-**World map (island heightmap)**: the world view's side panel also carries a
+**World map (fBm heightmap)**: the world view's side panel also carries a
 **world map** — a 512×512 heightmap of the *whole world*, rendered as a
 520×520 mini map above the per-tile schematic. It is the single source of
 each tile's water level: a fresh tile's datum is initialised from the
 classification of its 16×16 patch (ocean → 0.65, coast and inland → 0.35,
 see `tileWorldWaterLevel`), and changing the map never alters any tile's
-heightmap — only the water datums. Land is a **noise-modulated disk** centred
-on the map: `land = (d + 0.10 · (fbm − 0.5)) < 0.42` where `d = hypot(u − 0.5, v − 0.5)` is the Euclidean distance from the map centre (edge midpoint = 0.5). The fBm layer — the same noise code as the tiles (seed, scale 32, 5 octaves, persistence 0.5, lacunarity 2) — modulates the island's radius, so the coastline is irregular (a real island, not a square); the radius stays inside the map edge (the island reaches at most 0.47 < 0.5), so water always surrounds the island on all four sides. The seed defaults to 1337 and is persisted in `world.worldMap`;
-the world panel carries a seed input (integer 0–999999) and a **regen**
-button — changing the seed regenerates the map and recomputes every tile's
-water level and edge modes (heightmaps are untouched). The world river's
-centreline is drawn on the mini map as well. The sea is rendered in the
-palette's deepest water colour (`waterColorNum(1)` = `[17, 44, 69]`) and
-land in the height bands (`bandColorNum`).
+heightmap — only the water datums. The map is generated with the **same
+noise code as the tiles** (`fbm()`): land is every sample above the water
+level (`land = fbmH > water`), so the coastline is the fBm level crossing —
+irregular, undulating, with real relief, and no radial falloff (land may
+reach any map edge; lakes form where the terrain falls below the level). All
+six parameters — seed (0–999999), noise scale (2–256), octaves (1–8),
+persistence (0–1), lacunarity (1–4), water level (0–1) — default to
+`{1337, 32, 5, 0.5, 2, 0.5}`, are persisted in `world.worldMap`, and are
+exposed in the world panel (seed, scale, octaves, persistence, lacunarity,
+water level) with a **regen** button — changing any of them regenerates the
+map and recomputes every tile's water level and edge modes (heightmaps are
+untouched). The world river's centreline is drawn on the mini map as well.
+The sea is rendered in the palette's deepest water colour
+(`waterColorNum(1)` = `[17, 44, 69]`) and land in the height bands
+(`bandColorNum`, rescaled over `[water, 1]` so the bands always track the
+terrain above the waterline).
 
 **Tile classification** (`tileWorldClassification`): each tile is classified
 from its 16×16 patch on the world map and returns `{ type, edges, water }`.
@@ -1143,7 +1152,7 @@ from its 16×16 patch on the world map and returns `{ type, edges, water }`.
 classified from its 16 boundary
 pixels: an edge whose land fraction is below `WORLD_MAP_EDGE_WATER` (0.3)
 is `water`, otherwise `free` (freeform — the land rises out of the height
-field, not a forced land edge). The low water threshold is deliberate: with the disk shape a coastal tile's
+field, not a forced land edge). The low water threshold is deliberate: a coastal tile's
 *non-coast* edges face inland (mostly land) and must stay `free`, while only
 edges that are predominantly sea (land fraction < 0.3) are marked `water` —
 matching the coastline the world map actually shows. A strict 0.5 majority
@@ -1161,7 +1170,8 @@ terrain dialog) and `water` from it, and
 materialised from the live scene (not `freshTile`), so `loadWorld` syncs the
 dialog's global edge modes *and* water level from the classification of
 tile (0,0) — the first tile gets the same params as the other 1023.
-`setWorldMapSeed` (the **regen** button)
+`setWorldMapParams` (the **regen** button, which reads all six parameters
+from the panel inputs)
 recomputes every materialized tile's water level *and* edge modes from the
 new map. **New terrain and the world**: `newTerrain()` (the terrain dialog's
 **new terrain** button) rebuilds the active tile from the live state —
@@ -1200,8 +1210,9 @@ schematic canvas (`#worldSchematic`), and the view stays open. The **open
 tile** button loads the selected tile as the active map and closes the view.
 The side panel also carries the **world river** controls — enter/exit edge and
 offset, width, depth, slope, valley slope, and **set river** / **clear river**
-buttons — and the **world map** seed input with a **regen** button (see World
-map above).
+buttons — and the **world map** generation params (seed, noise scale,
+octaves, persistence, lacunarity, water level) with a **regen** button (see
+World map above).
 
 **Loading**: if a world is present on load, the active tile is applied (fresh
 tiles regenerate via the base pipeline). `loadTile` saves the current tile
@@ -1757,42 +1768,49 @@ dominant colour), the side panel shows the selected tile's gen params, clicking
 a tile selects it (pill + selected outline, view stays open), and the open-tile
 button loads the selected tile and hides the overlay.
 
-`world-map-e2e.js` verifies the world map (island heightmap — the single
+`world-map-e2e.js` verifies the world map (fBm heightmap — the single
 source of every tile's water level): that `generateWorldMap` returns a
-512×512 fbm in [0,1] with water on all four edges (no interior lakes), ~55%
-interior land, and caches by seed (same seed → same object, different seed →
-different object); that `worldMapPoint` maps edges to the map boundary in
-map-space (R = 511, offset 0.5 → midpoint 255.5, corners included); that
-`worldMapEndpoint` maps edges to tile-space (R = 32, offset 0.5 → 16); that
-`tileWorldWaterLevel` classifies the tile's 16×16 patch into three classes —
-corner (0,0) ocean (0.65), center (15,15) land (0.35), edge (0,15) ocean — with
-all three classes present, land the inner majority (>400 tiles) and ocean the
-outer border (>200 tiles); that the rendered mini map (520×520, world view open)
-has sea corners (17,44,69) with sea and land both dominant, no river pixels
-initially (centreline signature count = 0) and the pill reading "no rivers";
-that `setWorldMapSeed` rejects invalid values (abc, −1, 1000000, NaN — the
-seed stays 1337), rounds 0.5 to 1, accepts 4321, and recomputes every tile's
-water level to match the new map (0 mismatches, all three classes still
-present); and that the seed, per-tile water and all 1024 tiles persist across
-a reload.
+512×512 fbm in [0,1] with an exact land pixel count (seed 1337, water 0.5 →
+123393 land pixels — the level crossing, no radial falloff) and substantial
+land (30–70% of the map), cached by the full parameter set (same params →
+same object, different params → different object); that `worldMapPoint`
+maps edges to the map boundary in map-space (R = 511, offset 0.5 → midpoint
+255.5, corners included); that `worldMapEndpoint` maps edges to tile-space
+(R = 32, offset 0.5 → 16); that `tileWorldWaterLevel` classifies the tile's
+16×16 patch into three classes — corner (0,0) ocean (0.65), center (15,15)
+land (0.35), left-edge (0,15) inland (0.35) — with exactly two water levels
+present, the exact 3-class distribution at the defaults (405 ocean / 330
+inland / 289 coastal), and land the inner majority (>400 tiles); that the
+rendered mini map (520×520, world view open) has sea corners (17,44,69) with
+sea and land both dominant, no river pixels initially (centreline signature
+count = 0) and the pill reading "no rivers"; that `setWorldMapParams` rejects
+invalid values (null, non-object, missing field, out-of-range
+seed/scale/octaves/persistence/lacunarity/water — `world.worldMap` untouched),
+rounds a fractional seed (0.5 → 1), accepts 4321 and recomputes every tile's
+water level to match the new map (0 mismatches, exact distribution 452 ocean
+/ 313 inland / 259 coastal), that the water-level param itself changes the
+classification (4321 @ 0.55 → center is ocean, 596 / 174 / 254), and that
+the full param set and per-tile water consistency persist across a reload.
 
 `world-classify-e2e.js` verifies the per-tile classification: that every tile
 gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water` or
 `free` (never `land`), that the water level matches the class
 (0.65 sea / 0.35 inland & coastal), that all three types are present, that the
-corner tile (0,0) is sea with all water edges and the center tile (15,15) is
-inland with all free edges (both guaranteed by the mask, independent of the
-seed), that the edge rule matches an independent recount of the land array,
-that `freshTile` carries the classification's water level and edge modes for
-all 1024 tiles, that `setWorldMapSeed` recomputes both for every materialized
-tile, that the rendered mini map shows all 31 internal grid boundaries —
-checked in the sea rows, where only the grid lines darken the pixels; it must
-run on the *first* `showWorldView` render, before any selection, because the
-selected-tile highlight is drawn at the same x as boundary i=1 and would cover
-it — that clicking a tile on the mini map selects it (idx, pill, `selected`
-class on the grid canvas), that the selection highlight changes the canvas
-(pixel diff), and that the side panel's coastline row shows the type and the
-coastal edges.
+corner tile (0,0) is sea with at least one water edge, the center tile (15,15)
+is inland with all free edges, and the left-edge tile (0,15) is inland —
+land reaches the map edge (not a disk) — that the edge rule matches an
+independent recount of the land array, that `freshTile` carries the
+classification's water level and edge modes for all 1024 tiles, that
+`setWorldMapParams` recomputes both for every materialized tile, that the
+rendered mini map shows all 31 internal grid boundaries — checked along each
+line's full height, where dark (r < 16) pixels only exist where the line
+crosses sea (over the darkest land band the line only darkens to r ≈ 40); it
+must run on the *first* `showWorldView` render, before any selection, because
+the selected-tile highlight is drawn at the same x as boundary i=1 and would
+cover it — that clicking a tile on the mini map selects it (idx, pill,
+`selected` class on the grid canvas), that the selection highlight changes
+the canvas (pixel diff), and that the side panel's coastline row shows the
+type and the coastal edges.
 
 `settings-e2e.js` verifies the **settings** dialog and its **purge all state**
 button. It seeds a stale world — a 32×32 grid (n: 32) of 1024 tiles with 16
@@ -1897,9 +1915,9 @@ day-cycle/default FPS, gridPos cost, and per-frame DOM dialog work.
 `generateBase`, `freshTile`, `freshTiles`,
 `setWorldRiver`, `clearWorldRiver`, `deriveWorldRiver`, `generateTileBase`,
 `showWorldView`, `hideWorldView`, `renderWorldView`, `renderMiniTerrain`,
-`renderTileTopdown`, `selectWorldTile`, `generateWorldMap`, `worldMapSeed`,
+`renderTileTopdown`, `selectWorldTile`, `generateWorldMap`, `worldMapParams`,
 `worldMapPoint`, `worldMapEndpoint`, `tileWorldWaterLevel`, `tileWorldClassification`,
-`setWorldMapSeed`, `renderWorldMap`, `syncWorldMapInputs`,
+`setWorldMapParams`, `renderWorldMap`, `syncWorldMapInputs`,
 `state` for
 programmatic driving (used by the harness). `tileScreenPos(i, j)` returns the
 screen coordinates of a tile's top-face centre (the inverse of `pickTile`).
