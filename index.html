@@ -904,12 +904,12 @@
         <input type="number" id="worldMapSeedInput" min="0" max="999999" step="1" value="1337">
       </div>
       <div class="row">
-        <label>noise scale <span class="val" id="worldMapScaleVal">32</span></label>
-        <input type="number" id="worldMapScaleInput" min="2" max="256" step="1" value="32">
+        <label>noise scale <span class="val" id="worldMapScaleVal">100</span></label>
+        <input type="range" id="worldMapScaleInput" min="2" max="256" step="1" value="100">
       </div>
       <div class="row">
         <label>octaves <span class="val" id="worldMapOctavesVal">5</span></label>
-        <input type="number" id="worldMapOctavesInput" min="1" max="8" step="1" value="5">
+        <input type="range" id="worldMapOctavesInput" min="1" max="8" step="1" value="5">
       </div>
       <div class="row">
         <label>persistence <span class="val" id="worldMapPersistenceVal">0.50</span></label>
@@ -6584,13 +6584,15 @@ function clearWorldRiver(){
 // The world map is a single fBm heightmap of the whole world, generated with
 // the exact same noise code as the tile terrain: land is every sample above
 // the water level, so the coastline is the fBm level crossing — irregular,
-// undulating, with real relief. There is no radial falloff: the result is a
-// true archipelago (land may reach any edge of the map, and lakes form where
-// the terrain falls below the level). It drives every tile's water level at
-// generation time (ocean / coast / land, by the land fraction of the tile's
-// 16×16 patch). The world river is a straight segment between two world-map
-// edges; it is clipped into the tiles it crosses, and each crossed tile gets
-// a local river (see deriveWorldRiver).
+// undulating, with real relief. The height is scaled by a radial falloff
+// (1 − d², d = distance from the map centre, normalised to the corner), so
+// the world is a definite island centred on the map with sea on every map
+// edge — the falloff shapes the relief; the level crossing still sets the
+// coast. It drives every tile's water level at generation time (ocean / coast
+// / land, by the land fraction of the tile's 16×16 patch). The world river is
+// a straight segment between two world-map edges; it is clipped into the
+// tiles it crosses, and each crossed tile gets a local river (see
+// deriveWorldRiver).
 const WORLD_MAP_RES = 512;          // world map resolution (samples)
 const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in world.worldMap)
 // An edge is 'water' only when it is predominantly water (land fraction
@@ -6601,16 +6603,17 @@ const WORLD_MAP_EDGE_WATER = 0.3;
 // fBm noise parameters for the world map (the same knobs as the tile terrain);
 // the water level is a separate parameter — it is the height threshold that
 // sets the coastline, and it is what the user tweaks at generation time.
-const WORLD_MAP_NOISE = { scale: 32, octaves: 5, persistence: 0.5, lacunarity: 2 };
-const WORLD_MAP_WATER = 0.5;        // water level: fbmH > water is land
+const WORLD_MAP_NOISE = { scale: 100, octaves: 5, persistence: 0.5, lacunarity: 2 };
+const WORLD_MAP_WATER = 0.55;       // water level: fbmH > water is land
 // tile water levels, by the land fraction of the tile's patch on the world map:
 // mostly ocean -> high water; mostly land (and coast) -> low water. The coast
-// tile shares the land datum (0.35) because the coast edge forcing alone
+// tile shares the land datum (0.30) because the coast edge forcing alone
 // places its water — at the land datum the interior is land, so the forced
-// water edges read as a distinct band rather than blending into interior water.
+// water edges read as a distinct band rather than blending into interior
+// water. 0.30 (down from 0.35) keeps the island from fragmenting into lakes.
 const WORLD_MAP_WATER_OCEAN = 0.65;
-const WORLD_MAP_WATER_COAST = 0.35;
-const WORLD_MAP_WATER_LAND = 0.35;
+const WORLD_MAP_WATER_COAST = 0.30;
+const WORLD_MAP_WATER_LAND = 0.30;
 // deep sea: waterColorNum(1) at the deepest band (k=1, top=B), so the palette
 // matches the tiles' water gradient
 const WORLD_MAP_SEA = [17, 44, 69];
@@ -6630,18 +6633,30 @@ function worldMapParams(){
   };
 }
 // Generate (and cache) the world map: the fBm heightmap plus the land mask.
-// The land mask is every sample above the water level — the fBm level
-// crossing gives the undulating coastline and the real relief (no disk
-// falloff).
+// The height is the fBm scaled by a radial falloff (1 − d², d = distance from
+// the map centre, normalised to the corner): a definite island centred on the
+// map, sea on every edge. The land mask is every sample above the water
+// level — the level crossing gives the undulating coastline and the real
+// relief.
 function generateWorldMap(params){
   if (!params || typeof params !== 'object') params = worldMapParams();
   const key = [params.seed, params.scale, params.octaves, params.persistence, params.lacunarity, params.water].join('|');
   if (worldMapData && worldMapData.key === key) return worldMapData;
   const R = WORLD_MAP_RES;
-  const fbmH = fbm(R, R, params.seed, params.scale, params.octaves,
-                   params.persistence, params.lacunarity);
+  const raw = fbm(R, R, params.seed, params.scale, params.octaves,
+                  params.persistence, params.lacunarity);
+  const c = (R - 1) / 2;
+  const dmax = Math.hypot(c, c);
+  const fbmH = new Float32Array(R * R);
   const land = new Uint8Array(R * R);
-  for (let p = 0; p < R * R; p++) land[p] = fbmH[p] > params.water ? 1 : 0;
+  for (let y = 0; y < R; y++){
+    for (let x = 0; x < R; x++){
+      const d = Math.hypot(x - c, y - c) / dmax;
+      const h = (1 - d * d) * (0.5 + 0.5 * raw[y * R + x]);
+      fbmH[y * R + x] = h;
+      land[y * R + x] = h > params.water ? 1 : 0;
+    }
+  }
   worldMapData = { key, seed: params.seed, scale: params.scale, octaves: params.octaves, persistence: params.persistence, lacunarity: params.lacunarity, water: params.water, fbmH, land };
   return worldMapData;
 }
@@ -6668,9 +6683,11 @@ function worldMapPoint(edge, offset){
 // 'free' (freeform: the land rises out of the height field, not a forced land
 // edge). The low water threshold is what keeps a coastal tile's non-coast
 // edges (which face mostly land) 'free': only edges that are clearly on the
-// sea read as 'water'. No tile gets a 'land' edge by default. The patch is
-// read from the cached map (see generateWorldMap), so changing the world map
-// parameters recomputes every tile's classification.
+// sea read as 'water'. No tile gets a 'land' edge by default. Ocean tiles get
+// no forced water border at all — the radial falloff makes every map edge
+// sea, so their edges are all 'free'. The patch is read from the cached map
+// (see generateWorldMap), so changing the world map parameters recomputes
+// every tile's classification.
 function tileWorldClassification(c, r){
   const { land } = generateWorldMap();
   const R = WORLD_MAP_RES;
@@ -6702,9 +6719,12 @@ function tileWorldClassification(c, r){
   const type = frac < 0.25 ? 'sea' : frac > 0.75 ? 'inland' : 'coastal';
   // Clearly-water edges are 'water'; everything else is 'free' (freeform) —
   // the coastline is the tile's own business, not a forced land edge. 'land'
-  // is never assigned by the classification.
+  // is never assigned by the classification. Ocean tiles get no forced water
+  // border at all: the radial falloff makes every map edge sea, so a
+  // sea-tile edge is 'free' (the edge water forcing would only sink an edge
+  // that is already under the ocean datum).
   const edges = {};
-  for (const e of ['n', 'e', 's', 'w']) edges[e] = edgeLand(e) < WORLD_MAP_EDGE_WATER ? 'water' : 'free';
+  for (const e of ['n', 'e', 's', 'w']) edges[e] = (type !== 'sea' && edgeLand(e) < WORLD_MAP_EDGE_WATER) ? 'water' : 'free';
   return { type, edges, water };
 }
 
