@@ -864,40 +864,14 @@
     <div id="worldPanel">
       <div class="cardhead"><h3>world map</h3><span class="pill" id="worldPanelMap"></span></div>
       <canvas id="worldMapCanvas" width="520" height="520"></canvas>
-      <h4>river</h4>
+      <h4>rivers</h4>
       <div class="row">
-        <div class="cornerrow">
-          <label>enter <select id="wMapEnterEdge"></select></label>
-          <label>exit <select id="wMapExitEdge"></select></label>
-        </div>
+        <label>river count <span class="val" id="wMapRiverCountVal">4</span></label>
+        <input type="number" id="wMapRiverCountInput" min="0" max="16" step="1" value="4" title="how many rivers (the N largest drainage basins)">
       </div>
       <div class="row">
-        <label>enter offset <span class="val" id="wMapEnterOffsetVal">0.50</span></label>
-        <input type="range" id="wMapEnterOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="where the river starts along the enter edge (0 = first corner, 1 = second)">
-      </div>
-      <div class="row">
-        <label>exit offset <span class="val" id="wMapExitOffsetVal">0.50</span></label>
-        <input type="range" id="wMapExitOffsetSlider" min="0" max="1" step="0.05" value="0.5" title="where the river ends along the exit edge (0 = first corner, 1 = second)">
-      </div>
-      <div class="row">
-        <label>river width <span class="val" id="wRiverWidthVal">4</span></label>
-        <input type="range" id="wRiverWidthSlider" min="1" max="20" step="1" value="4" title="river width in tiles (per-tile scale)">
-      </div>
-      <div class="row">
-        <label>river depth <span class="val" id="wRiverDepthVal">0.50</span></label>
-        <input type="range" id="wRiverDepthSlider" min="0" max="1" step="0.05" value="0.5" title="how deep the valley is (normalised height)">
-      </div>
-      <div class="row">
-        <label>river slope <span class="val" id="wRiverSlopeVal">0.25</span></label>
-        <input type="range" id="wRiverSlopeSlider" min="0" max="1" step="0.05" value="0.25" title="how much the riverbed drops from enter to exit (longitudinal)">
-      </div>
-      <div class="row">
-        <label>valley slope <span class="val" id="wRiverValleySlopeVal">1.00</span></label>
-        <input type="range" id="wRiverValleySlopeSlider" min="0" max="1" step="0.05" value="1" title="cross-section shape (0 = flat bottom, 1 = sharp V)">
-      </div>
-      <div class="row">
-        <button id="wMapSetBtn" type="button" style="width:100%">set river</button>
-        <button id="wMapClearBtn" type="button" style="width:100%">clear river</button>
+        <label>erosion <span class="val" id="wMapErosionVal">0.15</span></label>
+        <input type="range" id="wMapErosionSlider" min="0" max="0.5" step="0.01" value="0.15" title="how much the rivers erode the pristine surface (max carve depth, normalised height)">
       </div>
       <div class="row">
         <label>world map seed <span class="val" id="worldMapSeedVal">1337</span></label>
@@ -998,7 +972,7 @@ let riverSlope = 0.25;     // how much the bed drops from enter to exit (0..1)
 let valleySlope = 1;       // cross-section shape: 0 = flat bottom, 1 = sharp V
 let riverEnterOffset = 0.5; // how far along the enter edge the river meets it (0..1)
 let riverExitOffset = 0.5;  // how far along the exit edge the river meets it (0..1)
-let riverBedFactor = 1;     // fraction of the full riverbed this tile keeps — world rivers are split across tiles, so each tile's bed is scaled to stay continuous at tile boundaries (1 for a local river)
+let riverBedFactor = 1;     // fraction of the full riverbed this tile keeps (1 for a local river)
 let biomeSeed = 987654;     // random seed for the biome noise field (independent of the terrain seed)
 let biomeScale = 16;        // noise cell size for the biome layer (smaller = finer detail)
 let biomeWeights = { grassland: 1 / 3, scrubland: 1 / 3, forest: 1 / 3 }; // relative land-biome shares (normalised at assignment)
@@ -2737,9 +2711,8 @@ function applyRiver(arr = H, opts){
   if (halfW < 0.5) return;
   // the water datum is an absolute level in the scaled heightmap units, so in
   // this normalised space the waterline sits at water / heightScale; the bed
-  // is kept just below it so the channel always reads as water. For a world
-  // river split across tiles the bed is scaled by bedFactor so the bed height
-  // is continuous at tile boundaries.
+  // is kept just below it so the channel always reads as water. The bed is
+  // scaled by bedFactor (1 for a local river).
   const hs = o.heightScale !== undefined ? o.heightScale : heightScale;
   const waterH = o.water !== undefined ? o.water : water;
   const bedFactor = o.bedFactor !== undefined ? o.bedFactor : riverBedFactor;
@@ -3669,11 +3642,12 @@ function setEdgeRadius(r){
   document.getElementById('edgeRadiusVal').textContent = edgeRadius.toFixed(2);
 }
 
-// The per-tile river controls were removed in the world-river phase (a river is
-// now only ever created at world level, then split into per-tile local rivers).
+// The per-tile river controls were removed in the world-river phase (world
+// rivers are now a D8-flow hydrology simulation on the world map; the local
+// tile river is generated from these parameters on "new terrain").
 // These setters remain as pure state recorders: they update the live globals that
 // newTerrain() reads, and are exercised by gen-features-e2e.js against the shared
-// river-rendering machinery (applyRiver) that the world river reuses. No DOM
+// river-rendering machinery (applyRiver). No DOM
 // readouts — the controls no longer exist.
 function setRiverOn(on){
   // non-live: record the river switch; the terrain is rebuilt when "new terrain" is pressed
@@ -3721,12 +3695,6 @@ function fillEdgeSelects(){
     document.getElementById(id).innerHTML = modeOpts;
 }
 
-// populate the world map river enter/exit edge selects (edges n/e/s/w)
-function fillWorldRiverSelects(){
-  const edgeOpts = '<option value="n">N</option><option value="e">E</option><option value="s">S</option><option value="w">W</option>';
-  for (const id of ['wMapEnterEdge', 'wMapExitEdge'])
-    document.getElementById(id).innerHTML = edgeOpts;
-}
 
 function setBiomeSeed(seed){
   // non-live: record the biome seed; the biomes are re-assigned when "new terrain" is pressed
@@ -4766,21 +4734,6 @@ document.getElementById('zoneColour').addEventListener('change', () => {
   dirty = true; // the zone overlay colour changes the render
 });
 
-// world map river controls: the river is a world-level segment (enter/exit
-// on the world map's edges) that is carved onto the tiles it crosses
-document.getElementById('wMapSetBtn').addEventListener('click', () => {
-  setWorldRiver(
-    { edge: document.getElementById('wMapEnterEdge').value, offset: +document.getElementById('wMapEnterOffsetSlider').value },
-    { edge: document.getElementById('wMapExitEdge').value, offset: +document.getElementById('wMapExitOffsetSlider').value },
-    +document.getElementById('wRiverWidthSlider').value,
-    +document.getElementById('wRiverDepthSlider').value,
-    +document.getElementById('wRiverSlopeSlider').value,
-    +document.getElementById('wRiverValleySlopeSlider').value
-  );
-});
-document.getElementById('wMapClearBtn').addEventListener('click', () => {
-  clearWorldRiver();
-});
 document.getElementById('worldMapRegenBtn').addEventListener('click', () => {
   setWorldMapParams({
     seed: +document.getElementById('worldMapSeedInput').value,
@@ -4789,13 +4742,12 @@ document.getElementById('worldMapRegenBtn').addEventListener('click', () => {
     persistence: +document.getElementById('worldMapPersistenceSlider').value,
     lacunarity: +document.getElementById('worldMapLacunaritySlider').value,
     water: +document.getElementById('worldMapWaterSlider').value,
+    riverCount: +document.getElementById('wMapRiverCountInput').value,
+    erosion: +document.getElementById('wMapErosionSlider').value,
   });
 });
-document.getElementById('wMapEnterOffsetSlider').addEventListener('input', () => {
-  document.getElementById('wMapEnterOffsetVal').textContent = parseFloat(document.getElementById('wMapEnterOffsetSlider').value).toFixed(2);
-});
-document.getElementById('wMapExitOffsetSlider').addEventListener('input', () => {
-  document.getElementById('wMapExitOffsetVal').textContent = parseFloat(document.getElementById('wMapExitOffsetSlider').value).toFixed(2);
+document.getElementById('wMapErosionSlider').addEventListener('input', () => {
+  document.getElementById('wMapErosionVal').textContent = parseFloat(document.getElementById('wMapErosionSlider').value).toFixed(2);
 });
 document.getElementById('barWorld').addEventListener('click', () => {
   if (worldViewOpen) hideWorldView(); else showWorldView();
@@ -6254,9 +6206,6 @@ window.__terrain = {
   freshTiles,
   worldTileIndex,
   worldRc,
-  setWorldRiver,
-  clearWorldRiver,
-  deriveWorldRiver,
   generateTileBase,
   showWorldView,
   hideWorldView,
@@ -6266,15 +6215,12 @@ window.__terrain = {
   generateWorldMap,
   worldMapParams,
   worldMapSeed,
-  worldMapPoint,
-  worldMapEndpoint,
   tileWorldWaterLevel,
   tileWorldClassification,
   setWorldMapParams,
   renderWorldMap,
   syncWorldMapInputs,
   get worldSelectedTile(){ return worldSelectedTile; },
-  get worldRivers(){ return world ? world.rivers : []; },
   get world(){ return world; },
   get activeTile(){ return world ? world.activeTile : null; },
   exportScene,
@@ -6310,7 +6256,7 @@ let _suppressSave = false;
 // datum or world heightfield.
 const WORLD_KEY = 'terrain-world-v1';
 const WORLD_N = 32;
-let world = null; // { version, n, activeTile, tiles[], rivers[] } or null
+let world = null; // { version, n, activeTile, tiles[], worldMap } or null
 
 // Build the scene object from the current state.
 function buildScene(){
@@ -6411,187 +6357,7 @@ function ensureActiveTile(){
   if (idx >= 0 && !world.tiles[idx]) world.tiles[idx] = buildWorldTile();
   return idx;
 }
-// ---------- world river: a world-level path split into per-tile local rivers ----------
-// A world river is the straight segment between two endpoints, each given as a
-// point on a world-map edge (world tile coordinates, where tile (c, r) occupies
-// the unit square [c, c+1] x [r, r+1]). The segment is clipped against every
-// tile it crosses; each crossed tile gets a local river whose enter/exit are
-// the segment's entry/exit points on that tile's edges (resolved with the
-// edgePos convention), so the local rivers reconstruct the same straight line.
-// The bed is kept continuous across tile boundaries by scaling each tile's bed
-// by bedFactor and matching the local longitudinal slope (see deriveWorldRiver).
-
-// World-tile-coord position of a world-map river endpoint {edge, offset},
-// using the worldMapPoint (display) convention scaled to the WORLD_N-tile world:
-// offsets run corner-to-corner, no edge reversal.
-function worldMapEndpoint(ep){
-  const R = WORLD_N;
-  if (ep.edge === 'n') return [ep.offset * R, 0];
-  if (ep.edge === 's') return [ep.offset * R, R];
-  if (ep.edge === 'w') return [0, ep.offset * R];
-  return [R, ep.offset * R]; // e
-}
-
-// Which edge of tile (c, r) the world-tile-coord point (px, py) lies on, or null
-// if it is not on any edge (corner ties resolve n -> e -> s -> w).
-function tileEdgeForPoint(px, py, c, r){
-  const eps = 1e-9;
-  if (Math.abs(py - r) < eps && px >= c - eps && px <= c + 1 + eps) return 'n';
-  if (Math.abs(px - (c + 1)) < eps && py >= r - eps && py <= r + 1 + eps) return 'e';
-  if (Math.abs(py - (r + 1)) < eps && px >= c - eps && px <= c + 1 + eps) return 's';
-  if (Math.abs(px - c) < eps && py >= r - eps && py <= r + 1 + eps) return 'w';
-  return null;
-}
-
-// Offset (0..1) of the world-tile-coord point (px, py) along edge of tile (c, r),
-// the inverse of edgePos: edgePos(edge, offset, 1) maps back to the point.
-function tileOffset(px, py, c, r, edge){
-  if (edge === 'n') return px - c;
-  if (edge === 'e') return py - r;
-  if (edge === 's') return (c + 1) - px;
-  return (r + 1) - py; // w
-}
-
-// Clip the segment (ax,ay)-(bx,by) to the rectangle [xmin,xmax] x [ymin,ymax]
-// with Liang-Barsky slab clipping. Returns [t0, t1] (the parameter values along
-// the segment where it enters and exits the rectangle) or null if the segment
-// does not meet the rectangle.
-function clipSegmentToRect(ax, ay, bx, by, xmin, ymin, xmax, ymax){
-  const dx = bx - ax, dy = by - ay;
-  const p = [-dx, dx, -dy, dy];
-  const q = [ax - xmin, xmax - ax, ay - ymin, ymax - ay];
-  let t0 = 0, t1 = 1;
-  for (let i = 0; i < 4; i++){
-    if (p[i] === 0){
-      if (q[i] < 0) return null; // parallel to the edge and outside it
-    } else {
-      const r = q[i] / p[i];
-      if (p[i] < 0){ // entering edge
-        if (r > t1) return null;
-        if (r > t0) t0 = r;
-      } else { // leaving edge
-        if (r < t0) return null;
-        if (r < t1) t1 = r;
-      }
-    }
-  }
-  return [t0, t1];
-}
-
-// Split a world-level river into per-tile local rivers. Returns { crossTiles },
-// where each entry is { c, r, enter: {edge, offset}, exit: {edge, offset},
-// width, depth, slope, valleySlope, bedFactor } — the local river params to
-// write onto that tile's gen.river.
-function deriveWorldRiver(river){
-  const A = worldMapEndpoint(river.enter);
-  const B = worldMapEndpoint(river.exit);
-  const crossTiles = [];
-  for (let r = 0; r < WORLD_N; r++){
-    for (let c = 0; c < WORLD_N; c++){
-      const t = clipSegmentToRect(A[0], A[1], B[0], B[1], c, r, c + 1, r + 1);
-      if (!t) continue;
-      const t0 = t[0], t1 = t[1];
-      if (t1 - t0 < 1e-9) continue; // only grazes a corner: degenerate
-      const p0 = [A[0] + t0 * (B[0] - A[0]), A[1] + t0 * (B[1] - A[1])];
-      const p1 = [A[0] + t1 * (B[0] - A[0]), A[1] + t1 * (B[1] - A[1])];
-      const e0 = tileEdgeForPoint(p0[0], p0[1], c, r);
-      const e1 = tileEdgeForPoint(p1[0], p1[1], c, r);
-      if (!e0 || !e1) continue;
-      const o0 = clamp(tileOffset(p0[0], p0[1], c, r, e0), 0, 1);
-      const o1 = clamp(tileOffset(p1[0], p1[1], c, r, e1), 0, 1);
-      // Bed continuity: the global bed is bed * (1 - slope * t) for t in [0,1].
-      // This tile spans t in [t0, t1]; scale the bed by bedFactor and match the
-      // local slope so the bed is continuous at both boundaries.
-      const bedFactor = clamp(1 - river.slope * t0, 0, 1);
-      const localSlope = bedFactor < 1e-9 ? 0 : clamp(1 - (1 - river.slope * t1) / bedFactor, 0, 1);
-      crossTiles.push({
-        c, r,
-        enter: { edge: e0, offset: o0 },
-        exit: { edge: e1, offset: o1 },
-        width: river.width,
-        depth: river.depth,
-        slope: localSlope,
-        valleySlope: river.valleySlope,
-        bedFactor,
-      });
-    }
-  }
-  return { crossTiles };
-}
-
-// Set a world-level river. `enter`/`exit` are {edge, offset} points on the
-// world map's edges; the rest are the river params (width, depth, slope,
-// valleySlope). The previous world river (if any) is cleared first, then the
-// new river is written onto the crossed tiles. The active tile is regenerated
-// in place if it was affected.
-function setWorldRiver(enter, exit, width, depth, slope, valleySlope){
-  if (!world) return false;
-  // the active tile may be unmaterialized (fresh load, before the first
-  // flushWorld); build it from the live state so the crossed-tile writes and
-  // the in-place regeneration below can read it
-  const activeIdx = ensureActiveTile();
-  // turn off the previous world river's crossed tiles first
-  const oldCross = world.rivers.length ? deriveWorldRiver(world.rivers[0]).crossTiles : [];
-  for (const t of oldCross){
-    const idx = t.r * WORLD_N + t.c;
-    if (world.tiles[idx]) world.tiles[idx].gen.river.on = false;
-  }
-  // derive and write the new river onto its crossed tiles
-  const derived = deriveWorldRiver({ enter, exit, width, depth, slope, valleySlope });
-  for (const t of derived.crossTiles){
-    const idx = t.r * WORLD_N + t.c;
-    if (!world.tiles[idx]) continue;
-    world.tiles[idx].gen.river = {
-      on: true,
-      enter: t.enter.edge,
-      exit: t.exit.edge,
-      width: t.width,
-      depth: t.depth,
-      slope: t.slope,
-      valleySlope: t.valleySlope,
-      enterOffset: t.enter.offset,
-      exitOffset: t.exit.offset,
-      bedFactor: t.bedFactor,
-    };
-  }
-  world.rivers = [{ enter, exit, width, depth, slope, valleySlope }];
-  // if the active tile's river changed, regenerate it in place so the live
-  // heightmap reflects the (un)new river
-  const affected = oldCross.concat(derived.crossTiles).some(t => t.r * WORLD_N + t.c === activeIdx);
-  if (affected){
-    applyScene(world.tiles[activeIdx]);
-    syncSliders();
-  }
-  flushWorld();
-  renderWorldView();
-  return true;
-}
-
-// Clear the world river (turn off the river on every tile it crossed, without
-// touching any tile's local river that is not part of it).
-function clearWorldRiver(){
-  if (!world || !world.rivers.length) return false;
-  // the active tile may be unmaterialized (fresh load, before the first
-  // flushWorld); build it from the live state so the in-place regeneration
-  // below can read it
-  const activeIdx = ensureActiveTile();
-  const crossTiles = deriveWorldRiver(world.rivers[0]).crossTiles;
-  for (const t of crossTiles){
-    const idx = t.r * WORLD_N + t.c;
-    if (world.tiles[idx]) world.tiles[idx].gen.river.on = false;
-  }
-  world.rivers = [];
-  const affected = crossTiles.some(t => t.r * WORLD_N + t.c === activeIdx);
-  if (affected){
-    applyScene(world.tiles[activeIdx]);
-    syncSliders();
-  }
-  flushWorld();
-  renderWorldView();
-  return true;
-}
-
-// ---------- world map: fBm heightmap + world river (carved into tiles) ----------
+// ---------- world map: fBm heightmap + rivers (carved by erosion) ----------
 // The world map is a single fBm heightmap of the whole world, generated with
 // the exact same noise code as the tile terrain: land is every sample above
 // the water level, so the coastline is the fBm level crossing — irregular,
@@ -6600,10 +6366,13 @@ function clearWorldRiver(){
 // the world is a definite island centred on the map with sea on every map
 // edge — the falloff shapes the relief; the level crossing still sets the
 // coast. It drives every tile's water level at generation time (ocean / coast
-// / land, by the land fraction of the tile's 16×16 patch). The world river is
-// a straight segment between two world-map edges; it is clipped into the
-// tiles it crosses, and each crossed tile gets a local river (see
-// deriveWorldRiver).
+// / land, by the land fraction of the tile's 16×16 patch). The rivers are
+// computed by D8 flow accumulation over the heightmap: the N largest drainage
+// basins (by mouth flow) become the rivers, and their channels are carved
+// into the surface (erosion) — so they start in the highlands, form
+// confluences as tributaries merge, and flow downhill to the sea; where the
+// carved bed falls below the water level the channel is water, above it a
+// dry valley (see computeWorldRivers).
 const WORLD_MAP_RES = 512;          // world map resolution (samples)
 const WORLD_MAP_SEED = 1337;        // world map seed (default; persisted in world.worldMap)
 // An edge is 'water' only when it is predominantly water (land fraction
@@ -6640,8 +6409,18 @@ const WORLD_MAP_COAST_OFFSET = 0.10;
 // deep sea: waterColorNum(1) at the deepest band (k=1, top=B), so the palette
 // matches the tiles' water gradient
 const WORLD_MAP_SEA = [17, 44, 69];
+// How many rivers the world map has: the N boundary cells with the highest
+// accumulated flow become the river mouths (N = 0 gives no rivers).
+const WORLD_MAP_RIVER_COUNT = 4;
+// How much the rivers erode the pristine fBm surface: the maximum carve
+// depth at the main stem, in normalised height units (0 = untouched, 0.5 =
+// the deepest possible valleys).
+const WORLD_MAP_EROSION = 0.15;
+// Minimum flow accumulation (in cells) for a cell to be part of a channel —
+// prunes the smallest tributaries so the network reads as rivers, not noise.
+const WORLD_MAP_RIVER_THRESHOLD = 16;
 
-let worldMapData = null; // cached { key, seed, scale, octaves, persistence, lacunarity, water, fbmH, land }
+let worldMapData = null; // cached { key, seed, scale, octaves, persistence, lacunarity, water, riverCount, erosion, fbmH, land, channels }
 // World map parameters: the persisted world.worldMap, with defaults filled
 // in for any missing fields (legacy saves store only the seed).
 function worldMapParams(){
@@ -6653,6 +6432,8 @@ function worldMapParams(){
     persistence: typeof w.persistence === 'number' ? w.persistence : WORLD_MAP_NOISE.persistence,
     lacunarity: typeof w.lacunarity === 'number' ? w.lacunarity : WORLD_MAP_NOISE.lacunarity,
     water: typeof w.water === 'number' ? w.water : WORLD_MAP_WATER,
+    riverCount: typeof w.riverCount === 'number' ? w.riverCount : WORLD_MAP_RIVER_COUNT,
+    erosion: typeof w.erosion === 'number' ? w.erosion : WORLD_MAP_EROSION,
   };
 }
 // Generate (and cache) the world map: the fBm heightmap plus the land mask.
@@ -6663,7 +6444,9 @@ function worldMapParams(){
 // relief.
 function generateWorldMap(params){
   if (!params || typeof params !== 'object') params = worldMapParams();
-  const key = [params.seed, params.scale, params.octaves, params.persistence, params.lacunarity, params.water].join('|');
+  const riverCount = params.riverCount === undefined ? WORLD_MAP_RIVER_COUNT : params.riverCount;
+  const erosion = params.erosion === undefined ? WORLD_MAP_EROSION : params.erosion;
+  const key = [params.seed, params.scale, params.octaves, params.persistence, params.lacunarity, params.water, riverCount, erosion].join('|');
   if (worldMapData && worldMapData.key === key) return worldMapData;
   const R = WORLD_MAP_RES;
   const raw = fbm(R, R, params.seed, params.scale, params.octaves,
@@ -6671,17 +6454,110 @@ function generateWorldMap(params){
   const c = (R - 1) / 2;
   const dmax = Math.hypot(c, c);
   const fbmH = new Float32Array(R * R);
-  const land = new Uint8Array(R * R);
   for (let y = 0; y < R; y++){
     for (let x = 0; x < R; x++){
       const d = Math.hypot(x - c, y - c) / dmax;
-      const h = (1 - d * d) * (0.5 + 0.5 * raw[y * R + x]);
-      fbmH[y * R + x] = h;
-      land[y * R + x] = h > params.water ? 1 : 0;
+      fbmH[y * R + x] = (1 - d * d) * (0.5 + 0.5 * raw[y * R + x]);
     }
   }
-  worldMapData = { key, seed: params.seed, scale: params.scale, octaves: params.octaves, persistence: params.persistence, lacunarity: params.lacunarity, water: params.water, fbmH, land };
+  // the rivers: D8 flow accumulation picks the N largest drainage basins, the
+  // channels are carved into the surface (erosion), and the land mask follows
+  // the carved height — a channel is water where its bed falls below the water
+  // level and a dry valley where it stays above
+  const { fbmH: H, land, channels } = computeWorldRivers(fbmH, R, riverCount, erosion, params.water);
+  worldMapData = { key, seed: params.seed, scale: params.scale, octaves: params.octaves, persistence: params.persistence, lacunarity: params.lacunarity, water: params.water, riverCount, erosion, fbmH: H, land, channels };
   return worldMapData;
+}
+
+// The world map river hydrology: D8 flow accumulation over the heightmap.
+// Every interior cell drains to its lowest neighbour (ties broken by linear
+// index); boundary cells are sinks (the sea). The N boundary cells with the
+// highest accumulated flow become river mouths, and every interior cell that
+// drains into one of them with at least WORLD_MAP_RIVER_THRESHOLD units of
+// flow is a channel cell. The channels are carved into the heightmap: the
+// carve depth is erosion · (0.3 + 0.7 · sqrt(A/Amax)) — the main stem is
+// deepest, tributaries shallower — smoothed with a 3×3 box blur. Because the
+// land mask follows the carved height, a channel becomes water where the bed
+// drops below the water level and a dry valley where the highland stays
+// above it — rivers start in the highlands, form confluences as tributaries
+// merge, and flow downhill to the sea.
+function computeWorldRivers(fbmH, R, riverCount, erosion, water){
+  const N = R * R;
+  const isBoundary = i => { const x = i % R, y = Math.floor(i / R); return x === 0 || x === R - 1 || y === 0 || y === R - 1; };
+  const dx = [1, -1, 0, 0, 1, 1, -1, -1];
+  const dy = [0, 0, 1, -1, 1, -1, 1, -1];
+  // each interior cell drains to its lowest neighbour (total order: height,
+  // then linear index) — the boundary ring is the sink (the sea)
+  const lower = new Int32Array(N).fill(-1);
+  for (let y = 1; y < R - 1; y++){
+    for (let x = 1; x < R - 1; x++){
+      const i = y * R + x;
+      let best = -1, bestH = Infinity;
+      for (let k = 0; k < 8; k++){
+        const nx = x + dx[k], ny = y + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        const h = fbmH[ni];
+        if (h < bestH || (h === bestH && (best === -1 || ni < best))){ bestH = h; best = ni; }
+      }
+      lower[i] = best;
+    }
+  }
+  // process highest-first so the accumulation flows downhill
+  const order = new Array(N).fill(0).map((_, i) => i).sort((a, b) => (fbmH[a] - fbmH[b]) || (a - b));
+  const A = new Float32Array(N).fill(1);
+  for (let i = N - 1; i >= 0; i--){
+    const c0 = order[i];
+    const t = lower[c0];
+    if (t >= 0) A[t] += A[c0];
+  }
+  // the mouths: the N boundary cells with the highest accumulated flow
+  const boundary = [];
+  for (let i = 0; i < N; i++) if (isBoundary(i)) boundary.push(i);
+  boundary.sort((a, b) => (A[b] - A[a]) || (a - b));
+  const isOutlet = new Uint8Array(N);
+  for (let i = 0; i < Math.min(riverCount, boundary.length); i++) isOutlet[boundary[i]] = 1;
+  // which mouth every cell drains into
+  const outlet = new Int32Array(N).fill(-1);
+  for (let i = 0; i < N; i++){
+    const c0 = order[i];
+    if (isBoundary(c0)) outlet[c0] = c0;
+    else outlet[c0] = outlet[lower[c0]];
+  }
+  // channel cells: interior, draining into a mouth, with enough accumulated flow
+  const channels = new Uint8Array(N);
+  let Amax = 0;
+  for (let i = 0; i < N; i++){
+    if (!isBoundary(i) && isOutlet[outlet[i]] && A[i] >= WORLD_MAP_RIVER_THRESHOLD){
+      channels[i] = 1;
+      if (A[i] > Amax) Amax = A[i];
+    }
+  }
+  // carve depth per channel cell (main stem deepest), then a 3×3 box blur
+  const carve = new Float32Array(N);
+  if (Amax > 0 && erosion > 0){
+    for (let i = 0; i < N; i++)
+      if (channels[i]) carve[i] = erosion * (0.3 + 0.7 * Math.sqrt(A[i] / Amax));
+    for (let y = 1; y < R - 1; y++){
+      for (let x = 1; x < R - 1; x++){
+        let s = 0;
+        for (let dy2 = -1; dy2 <= 1; dy2++)
+          for (let dx2 = -1; dx2 <= 1; dx2++)
+            s += carve[(y + dy2) * R + (x + dx2)];
+        carve[y * R + x] = s / 9;
+      }
+    }
+  }
+  // apply the erosion (clamped at 0) and derive the land mask from the carved
+  // heights
+  const H = new Float32Array(N);
+  const land = new Uint8Array(N);
+  for (let i = 0; i < N; i++){
+    const h = fbmH[i] - carve[i];
+    H[i] = h < 0 ? 0 : h;
+    land[i] = H[i] > water ? 1 : 0;
+  }
+  return { channels, fbmH: H, land };
 }
 
 // The world map seed: the persisted world state, or the default.
@@ -6689,14 +6565,6 @@ function worldMapSeed(){
   return worldMapParams().seed;
 }
 
-// Map-space (0..RES-1) point for a map river endpoint {edge, offset}.
-function worldMapPoint(edge, offset){
-  const R = WORLD_MAP_RES - 1;
-  if (edge === 'n') return [offset * R, 0];
-  if (edge === 's') return [offset * R, R];
-  if (edge === 'w') return [0, offset * R];
-  return [R, offset * R]; // e
-}
 
 // Classify the tile at world position (c, r) from its 16×16 patch on the
 // world map: sea (almost pure ocean), inland (mostly land) or coastal
@@ -6802,12 +6670,14 @@ function tileWorldWaterLevel(c, r){
   return tileWorldClassification(c, r).water;
 }
 
-// Change the world map parameters (seed + fBm noise settings + water level):
-// recompute the map (cached by the full parameter set), then recompute every
-// tile's water level and coastline edges from its patch — overwriting any
-// per-tile override (no override tracking). The active tile is regenerated in
-// place so the live heightmap reflects the new datum. `params` must carry all
-// six fields; the world-map dialog reads them from its inputs.
+// Change the world map parameters (seed + fBm noise settings + water level +
+// river count and erosion): recompute the map (cached by the full parameter
+// set), then recompute every tile's water level and coastline edges from its
+// patch — overwriting any per-tile override (no override tracking). The active
+// tile is regenerated in place so the live heightmap reflects the new datum.
+// The first six fields are required; riverCount and erosion are optional and
+// default to WORLD_MAP_RIVER_COUNT / WORLD_MAP_EROSION. The world-map dialog
+// reads them from its inputs.
 function setWorldMapParams(params){
   if (!world) return false;
   if (!params || typeof params !== 'object') return false;
@@ -6817,12 +6687,16 @@ function setWorldMapParams(params){
   const persistence = Number(params.persistence);
   const lacunarity = Number(params.lacunarity);
   const water = Number(params.water);
+  const riverCount = params.riverCount === undefined ? WORLD_MAP_RIVER_COUNT : Math.round(Number(params.riverCount));
+  const erosion = params.erosion === undefined ? WORLD_MAP_EROSION : Number(params.erosion);
   if (!Number.isInteger(seed) || seed < 0 || seed > 999999) return false;
   if (!Number.isInteger(scale) || scale < 2 || scale > 256) return false;
   if (!Number.isInteger(octaves) || octaves < 1 || octaves > 8) return false;
   if (!(persistence >= 0 && persistence <= 1)) return false;
   if (!(lacunarity >= 1 && lacunarity <= 4)) return false;
   if (!(water >= 0 && water <= 1)) return false;
+  if (!Number.isInteger(riverCount) || riverCount < 0 || riverCount > 16) return false;
+  if (!(erosion >= 0 && erosion <= 0.5)) return false;
   if (!world.worldMap || typeof world.worldMap !== 'object') world.worldMap = {};
   world.worldMap.seed = seed;
   world.worldMap.scale = scale;
@@ -6830,6 +6704,8 @@ function setWorldMapParams(params){
   world.worldMap.persistence = persistence;
   world.worldMap.lacunarity = lacunarity;
   world.worldMap.water = water;
+  world.worldMap.riverCount = riverCount;
+  world.worldMap.erosion = erosion;
   // Materialize the active tile first so the loop recomputes its water level
   // too (it is unmaterialized on a fresh load) — the parameter change applies
   // to every tile, not just the materialized ones
@@ -6853,13 +6729,14 @@ function setWorldMapParams(params){
 }
 
 // Render the world map into #worldMapCanvas: the sea (flat deep blue), land
-// in height bands (matching the tiles' palette), and the centreline of every
-// map river. The land and water colours come from the same helpers the main
-// render uses, so the mini map stays in the scene's palette.
+// in height bands (matching the tiles' palette), and the river channel
+// network (the channels from the D8 flow-accumulation hydrology, including
+// the dry highland reaches). The land and water colours come from the same
+// helpers the main render uses, so the mini map stays in the scene's palette.
 function renderWorldMap(){
   const canvas = document.getElementById('worldMapCanvas');
   if (!canvas || !world) return;
-  const { fbmH, land, water } = generateWorldMap();
+  const { fbmH, land, water, channels, riverCount } = generateWorldMap();
   const R = WORLD_MAP_RES;
   const W = canvas.width, H = canvas.height;
   const g = canvas.getContext('2d');
@@ -6905,21 +6782,36 @@ function renderWorldMap(){
     g.lineTo(W - 1, p);
     g.stroke();
   }
-  const rivers = world.rivers || [];
   const pill = document.getElementById('worldPanelMap');
-  if (pill) pill.textContent = rivers.length ? (rivers.length + ' river' + (rivers.length > 1 ? 's' : '')) : 'no rivers';
-  if (rivers.length){
+  if (pill) pill.textContent = riverCount ? (riverCount + ' river' + (riverCount > 1 ? 's' : '')) : 'no rivers';
+  // the channel network: every link between adjacent channel cells, drawn as
+  // one batched path so the full system is visible, including the dry
+  // highland reaches that the land/water fill does not show
+  if (channels && riverCount > 0){
     g.strokeStyle = 'rgba(180, 225, 235, 0.9)';
-    g.lineWidth = 2;
+    g.lineWidth = 1.5;
     g.lineJoin = 'round';
-    for (const r of rivers){
-      const [ax, ay] = worldMapPoint(r.enter.edge, r.enter.offset);
-      const [bx, by] = worldMapPoint(r.exit.edge, r.exit.offset);
-      g.beginPath();
-      g.moveTo(ax * (W - 1) / (R - 1), ay * (H - 1) / (R - 1));
-      g.lineTo(bx * (W - 1) / (R - 1), by * (H - 1) / (R - 1));
-      g.stroke();
+    const toX = x => x * (W - 1) / (R - 1);
+    const toY = y => y * (H - 1) / (R - 1);
+    const dx8 = [1, -1, 0, 0, 1, 1, -1, -1];
+    const dy8 = [0, 0, 1, -1, 1, -1, 1, -1];
+    g.beginPath();
+    for (let y = 0; y < R; y++){
+      for (let x = 0; x < R; x++){
+        const i = y * R + x;
+        if (!channels[i]) continue;
+        for (let k = 0; k < 8; k++){
+          const nx = x + dx8[k], ny = y + dy8[k];
+          if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+          const ni = ny * R + nx;
+          if (ni > i && channels[ni]){
+            g.moveTo(toX(x), toY(y));
+            g.lineTo(toX(nx), toY(ny));
+          }
+        }
+      }
     }
+    g.stroke();
   }
   // highlight the selected tile (the one shown in the side panel)
   if (worldSelectedTile != null){
@@ -6932,38 +6824,20 @@ function renderWorldMap(){
   }
 }
 
-// Sync the world-map river controls with the persisted world state.
+// Sync the world-map river and noise controls with the persisted world state.
 function syncWorldMapInputs(){
   if (!world) return;
-  const rivers = world.rivers || [];
-  const r = rivers[0];
-  const enterEdge = document.getElementById('wMapEnterEdge');
-  const exitEdge = document.getElementById('wMapExitEdge');
-  const enterOffset = document.getElementById('wMapEnterOffsetSlider');
-  const exitOffset = document.getElementById('wMapExitOffsetSlider');
-  const enterVal = document.getElementById('wMapEnterOffsetVal');
-  const exitVal = document.getElementById('wMapExitOffsetVal');
-  const wWidth = document.getElementById('wRiverWidthSlider');
-  const wDepth = document.getElementById('wRiverDepthSlider');
-  const wSlope = document.getElementById('wRiverSlopeSlider');
-  const wValley = document.getElementById('wRiverValleySlopeSlider');
-  const wWidthVal = document.getElementById('wRiverWidthVal');
-  const wDepthVal = document.getElementById('wRiverDepthVal');
-  const wSlopeVal = document.getElementById('wRiverSlopeVal');
-  const wValleyVal = document.getElementById('wRiverValleySlopeVal');
-  if (enterEdge) enterEdge.value = r ? r.enter.edge : 'n';
-  if (exitEdge) exitEdge.value = r ? r.exit.edge : 's';
-  if (enterOffset) enterOffset.value = r ? r.enter.offset : 0.5;
-  if (exitOffset) exitOffset.value = r ? r.exit.offset : 0.5;
-  if (enterVal) enterVal.textContent = parseFloat(enterOffset.value).toFixed(2);
-  if (exitVal) exitVal.textContent = parseFloat(exitOffset.value).toFixed(2);
-  if (wWidth) { wWidth.value = r ? r.width : 4; if (wWidthVal) wWidthVal.textContent = wWidth.value; }
-  if (wDepth) { wDepth.value = r ? r.depth : 0.5; if (wDepthVal) wDepthVal.textContent = parseFloat(wDepth.value).toFixed(2); }
-  if (wSlope) { wSlope.value = r ? r.slope : 0.25; if (wSlopeVal) wSlopeVal.textContent = parseFloat(wSlope.value).toFixed(2); }
-  if (wValley) { wValley.value = r ? r.valleySlope : 1; if (wValleyVal) wValleyVal.textContent = parseFloat(wValley.value).toFixed(2); }
   // the world map parameters (persisted with the world; defaults for legacy
   // saves that store only the seed)
   const p = worldMapParams();
+  const riverCountInput = document.getElementById('wMapRiverCountInput');
+  const riverCountVal = document.getElementById('wMapRiverCountVal');
+  if (riverCountInput) riverCountInput.value = p.riverCount;
+  if (riverCountVal) riverCountVal.textContent = p.riverCount;
+  const erosionInput = document.getElementById('wMapErosionSlider');
+  const erosionVal = document.getElementById('wMapErosionVal');
+  if (erosionInput) erosionInput.value = p.erosion;
+  if (erosionVal) erosionVal.textContent = p.erosion.toFixed(2);
   const seedInput = document.getElementById('worldMapSeedInput');
   const seedVal = document.getElementById('worldMapSeedVal');
   if (seedInput) seedInput.value = p.seed;
@@ -7345,7 +7219,7 @@ function buildWorld(){
   const tiles = world.tiles.slice();
   const idx = worldTileIndex(world.activeTile);
   if (idx >= 0 && idx < tiles.length) tiles[idx] = buildWorldTile();
-  return { version: 1, n: world.n, activeTile: world.activeTile, tiles, rivers: world.rivers.slice(), worldMap: worldMapParams() };
+  return { version: 1, n: world.n, activeTile: world.activeTile, tiles, worldMap: worldMapParams() };
 }
 // Read + validate the world key. Returns the world object or null.
 function readWorld(){
@@ -7425,9 +7299,8 @@ function applyScene(scene){
       if (typeof scene.gen.river.valleySlope === 'number') valleySlope = clamp(scene.gen.river.valleySlope, 0, 1);
       if (typeof scene.gen.river.enterOffset === 'number') riverEnterOffset = clamp(scene.gen.river.enterOffset, 0, 1);
       if (typeof scene.gen.river.exitOffset === 'number') riverExitOffset = clamp(scene.gen.river.exitOffset, 0, 1);
-      // world rivers are split across tiles, so each tile's bed carries a
-      // fraction of the full riverbed (1 for a standalone local river); older
-      // saves predate it, in which case the full bed is kept
+      // local rivers always carry the full bed (1); old saves with world
+      // rivers kept a fraction — preserve it if present
       if (typeof scene.gen.river.bedFactor === 'number') riverBedFactor = clamp(scene.gen.river.bedFactor, 0, 1);
     }
   }
@@ -7535,7 +7408,6 @@ function loadWorld(){
     // saves predate it)
     if (!w.worldMap || typeof w.worldMap !== 'object') w.worldMap = {};
     w.worldMap.seed = typeof w.worldMap.seed === 'number' ? w.worldMap.seed : WORLD_MAP_SEED;
-    if (!Array.isArray(w.rivers)) w.rivers = [];
     world = w;
     flushScene();
     return;
@@ -7568,7 +7440,7 @@ function loadWorld(){
   const tiles = new Array(WORLD_N * WORLD_N).fill(null);
   for (let idx = 1; idx < WORLD_N * WORLD_N; idx++)
     tiles[idx] = freshTile(idx % WORLD_N, Math.floor(idx / WORLD_N));
-  world = { version: 1, n: WORLD_N, activeTile: '0-0', tiles, rivers: [], worldMap: worldMapParams() };
+  world = { version: 1, n: WORLD_N, activeTile: '0-0', tiles, worldMap: worldMapParams() };
   // migration (or fresh): persist both keys, then drop the legacy keys so
   // stale per-store data cannot resurface if the scene key is lost
   if (flushScene()) LEGACY_KEYS.forEach(k => localStorage.removeItem(k));
@@ -7700,7 +7572,6 @@ updateLightSelect();
 updateFieldsDialog();
 updateZonesDialog();
 fillEdgeSelects();
-fillWorldRiverSelects();
 syncSliders();
 requestAnimationFrame(frame);
 
