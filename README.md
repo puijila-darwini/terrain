@@ -1093,8 +1093,8 @@ without a regeneration.
   datum, so rivers can flow from highland tiles down to lowland tiles and tiles
   can carry very different absolute heights — with no world datum and no world
   heightfield in between. A fresh tile's datum is initialised from the world
-  map's classification of its 16×16 patch (ocean → 0.65, coast → 0.30, land →
-  0.30 — coastal tiles share the land datum because the coast edge forcing alone
+  map's classification of its 16×16 patch (ocean → 0.65, coast and inland →
+  0.25 — coastal tiles share the land datum because the coast edge forcing alone
   places their water); the **water** slider is a free local override — it records
   a level that is applied on *new terrain*, with no override tracking.
 
@@ -1124,7 +1124,7 @@ current world river's crossed tiles — a tile's local river is never touched.
 **world map** — a 512×512 heightmap of the *whole world*, rendered as a
 520×520 mini map above the per-tile schematic. It is the single source of
 each tile's water level: a fresh tile's datum is initialised from the
-classification of its 16×16 patch (ocean → 0.65, coast and inland → 0.30,
+classification of its 16×16 patch (ocean → 0.65, coast and inland → 0.25,
 see `tileWorldWaterLevel`), and changing the map never alters any tile's
 heightmap — only the water datums. The map is generated with the **same
 noise code as the tiles** (`fbm()`): the fBm is scaled by a radial falloff
@@ -1134,7 +1134,7 @@ map with sea on every map edge — the falloff shapes the relief, and the
 water level (`land = fbmH > water`) still sets the coastline: irregular,
 undulating, with real relief. All six parameters — seed (0–999999), noise
 scale (2–256), octaves (1–8), persistence (0–1), lacunarity (1–4), water
-level (0–1) — default to `{1337, 100, 5, 0.5, 2, 0.55}`, are persisted in
+level (0–1) — default to `{1337, 100, 5, 0.5, 2, 0.60}`, are persisted in
 `world.worldMap`, and are exposed in the world panel (seed, scale, octaves,
 persistence, lacunarity, water level — scale and octaves are sliders, like
 the main map generation dialog) with a **regen** button — changing any of
@@ -1148,10 +1148,11 @@ terrain above the waterline).
 
 **Tile classification** (`tileWorldClassification`): each tile is classified
 from its 16×16 patch on the world map and returns `{ type, edges, water }`.
-`type` follows the patch's land fraction — `< 0.25` → `sea`, `> 0.75` →
-`inland`, else `coastal` — and `water` is the datum for the class
-(`WORLD_MAP_WATER_OCEAN` = 0.65, `WORLD_MAP_WATER_COAST` = 0.30,
-`WORLD_MAP_WATER_LAND` = 0.30 — coast shares the land datum). Each edge is
+`type` follows the patch's land fraction — `< 0.05` → `sea`
+(`WORLD_MAP_SEA_FRACTION`), `> 0.75` → `inland`, else `coastal` — and `water`
+is the datum for the class (`WORLD_MAP_WATER_OCEAN` = 0.65,
+`WORLD_MAP_WATER_COAST` = 0.25, `WORLD_MAP_WATER_LAND` = 0.25 — coast shares
+the land datum). Each edge is
 classified from its 16 boundary
 pixels: an edge whose land fraction is below `WORLD_MAP_EDGE_WATER` (0.3)
 is `water`, otherwise `free` (freeform — the land rises out of the height
@@ -1166,7 +1167,16 @@ tiles are `free` on all four edges (no forced water border — the radial
 falloff makes every map edge sea, so the edge water forcing would only sink
 an edge that is already under the ocean datum), inland tiles are `free` on
 all four, and coastal tiles are `water` on their water-side edges and `free`
-on their land-side edges. The classification
+on their land-side edges. There is an extra coastal pass on top of the base
+classification: a non-sea tile whose patch shows no coastline at all (no
+`water` edge) but that borders one or more sea tiles is made `coastal`, with
+`water` = `WORLD_MAP_WATER_COAST` and `water` edges on the sea-facing side(s),
+and a short per-edge radius (`WORLD_MAP_COAST_OFFSET` = 0.10, stored as
+`gen.edgeRadii`) so there is only a hint of water at the edge. This catches
+the case where the coastline falls exactly on a 32×32 gridline, leaving a land
+tile with no detected coastline. The pass is computed once per world-map
+parameter set (cached in `tileWorldClassifications`, keyed on the map's data
+key) and never alters a sea tile. The classification
 feeds the tile's generation params directly: `freshTile` initialises
 `gen.edgeModes` (N/E/S/W — the per-edge water/land/free constraints of the
 terrain dialog) and `water` from it, and
@@ -1778,37 +1788,39 @@ button loads the selected tile and hides the overlay.
 
 `world-map-e2e.js` verifies the world map (fBm heightmap — the single
 source of every tile's water level): that `generateWorldMap` returns a
-512×512 fbm in [0,1] with an exact land pixel count (seed 1337, water 0.55 →
-111949 land pixels — the level crossing with radial falloff) and substantial
+512×512 fbm in [0,1] with an exact land pixel count (seed 1337, water 0.60 →
+85022 land pixels — the level crossing with radial falloff) and substantial
 land (30–70% of the map), cached by the full parameter set (same params →
 same object, different params → different object); that `worldMapPoint`
 maps edges to the map boundary in map-space (R = 511, offset 0.5 → midpoint
 255.5, corners included); that `worldMapEndpoint` maps edges to tile-space
 (R = 32, offset 0.5 → 16); that `tileWorldWaterLevel` classifies the tile's
 16×16 patch into three classes — corner (0,0) ocean (0.65), center (15,15)
-land (0.30), left-edge (0,15) sea (0.65) — with exactly two water levels
-present, the exact 3-class distribution at the defaults (570 ocean / 419
-inland / 35 coastal), and land the inner majority (>400 tiles); that the
+land (0.25), left-edge (0,15) sea (0.65) — with exactly two water levels
+present, the exact 3-class distribution at the defaults (656 ocean / 305
+inland / 63 coastal), and land the inner majority (>400 tiles); that the
 rendered mini map (520×520, world view open) has sea corners (17,44,69) with
 sea and land both dominant, no river pixels initially (centreline signature
 count = 0) and the pill reading "no rivers"; that `setWorldMapParams` rejects
 invalid values (null, non-object, missing field, out-of-range
 seed/scale/octaves/persistence/lacunarity/water — `world.worldMap` untouched),
 rounds a fractional seed (0.5 → 1), accepts 4321 and recomputes every tile's
-water level to match the new map (0 mismatches, exact distribution 458 ocean
-/ 491 inland / 75 coastal), that the water-level param itself changes the
-classification (4321 @ 0.8 → center is ocean, 1012 ocean / 12 coastal), and
+water level to match the new map (0 mismatches, exact distribution 419 ocean
+/ 489 inland / 116 coastal), that the water-level param itself changes the
+classification (4321 @ 0.8 → center is ocean, 1004 ocean / 20 coastal, 0
+inland), and
 that the full param set and per-tile water consistency persist across a reload.
 
 `world-classify-e2e.js` verifies the per-tile classification: that every tile
 gets a valid type (`inland`/`sea`/`coastal`) and every edge is `water` or
 `free` (never `land`), that the water level matches the class
-(0.65 sea / 0.30 inland & coastal), that all three types are present, that the
+(0.65 sea / 0.25 inland & coastal), that all three types are present, that the
 corner tile (0,0) is sea with all free edges (no forced water border), the
 center tile (15,15) is inland with all free edges, and the left-edge tile
 (0,15) is sea — the island is centred, map edges are sea — that the edge rule
-matches an independent recount of the land array, that `freshTile` carries the
-classification's water level and edge modes for all 1024 tiles, that
+matches an independent recount of the land array (including the extra coastal
+pass), that `freshTile` carries the classification's water level, edge modes
+and edge radii for all 1024 tiles, that
 `setWorldMapParams` recomputes both for every materialized tile, that the
 rendered mini map shows all 31 internal grid boundaries — checked along each
 line's full height, where dark (r < 16) pixels only exist where the line
