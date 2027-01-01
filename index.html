@@ -6473,8 +6473,11 @@ function generateWorldMap(params){
 // Every interior cell drains to its lowest neighbour (ties broken by linear
 // index); boundary cells are sinks (the sea). The N boundary cells with the
 // highest accumulated flow become river mouths, and every interior cell that
-// drains into one of them with at least WORLD_MAP_RIVER_THRESHOLD units of
-// flow is a channel cell. The channels are carved into the heightmap: the
+// is land (above the water level) and drains into one of them with at least
+// WORLD_MAP_RIVER_THRESHOLD units of flow is a channel cell. Restricting the
+// channels to land keeps the rivers in the highlands — they start in the middle
+// of the map and terminate where they hit the shore, rather than forming
+// across the surrounding sea. The channels are carved into the heightmap: the
 // carve depth is erosion · (0.3 + 0.7 · sqrt(A/Amax)) — the main stem is
 // deepest, tributaries shallower — smoothed with a 3×3 box blur. Because the
 // land mask follows the carved height, a channel becomes water where the bed
@@ -6524,11 +6527,14 @@ function computeWorldRivers(fbmH, R, riverCount, erosion, water){
     if (isBoundary(c0)) outlet[c0] = c0;
     else outlet[c0] = outlet[lower[c0]];
   }
-  // channel cells: interior, draining into a mouth, with enough accumulated flow
+  // channel cells: interior, land (above the water level), draining into a
+  // mouth, with enough accumulated flow. Restricting to land keeps the rivers
+  // in the highlands: they start in the middle of the map and terminate where
+  // they hit the shore, instead of forming across the surrounding sea.
   const channels = new Uint8Array(N);
   let Amax = 0;
   for (let i = 0; i < N; i++){
-    if (!isBoundary(i) && isOutlet[outlet[i]] && A[i] >= WORLD_MAP_RIVER_THRESHOLD){
+    if (!isBoundary(i) && fbmH[i] > water && isOutlet[outlet[i]] && A[i] >= WORLD_MAP_RIVER_THRESHOLD){
       channels[i] = 1;
       if (A[i] > Amax) Amax = A[i];
     }

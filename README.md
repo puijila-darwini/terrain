@@ -1100,9 +1100,13 @@ from a **D8 flow-accumulation hydrology** over the map's heightmap. Every
 interior cell drains to its lowest of its eight neighbours (ties broken by
 linear index); the boundary ring is the sink (the sea). The `riverCount`
 boundary cells with the highest accumulated flow become river mouths, and
-every interior cell that drains into one of them with at least
-`WORLD_MAP_RIVER_THRESHOLD` (16) units of accumulated flow is a channel
-cell. The channels are then carved into the surface: the carve depth is
+every interior cell that is **land (above the water level)** and drains into
+one of them with at least `WORLD_MAP_RIVER_THRESHOLD` (16) units of
+accumulated flow is a channel cell. Restricting the channels to land keeps the
+rivers in the highlands: they start in the middle of the map and terminate
+where they hit the shore, instead of forming across the surrounding sea (whose
+low-lying basin would otherwise accumulate flow and draw channels to the map
+edge). The channels are then carved into the surface: the carve depth is
 `erosion · (0.3 + 0.7 · sqrt(A/Amax))` — the main stem is deepest,
 tributaries shallower — smoothed with a 3×3 box blur (applied in place, so
 the smear extends a little beyond the channels in the sweep direction), and
@@ -1745,23 +1749,24 @@ is not. It also asserts no unexpected page/console errors.
 `world-river-e2e.js` verifies the D8 flow-accumulation hydrology: that the
 computed channel set is byte-identical to an independent D8 recomputation
 run inside the page (lowest-of-8-neighbours drainage, total order on ties,
-boundary ring as sink, `WORLD_MAP_RIVER_THRESHOLD` = 16), that 4496 channels
-and 84813 land cells exist at the defaults (rc=4, er=0.15), that channels are
+boundary ring as sink, `WORLD_MAP_RIVER_THRESHOLD` = 16, and the land
+restriction to above-water cells), that 245 channels
+and 84778 land cells exist at the defaults (rc=4, er=0.15), that channels are
 interior-only (no boundary cell is a channel), that every channel drains to
 the sea, that flow is strictly downhill along every channel chain, that
-confluences exist (231 at defaults), that dry highland reaches exist (167
-channels above the water level) and wet reaches exist (4329 below), and that
+confluences exist (10 at defaults), that dry highland reaches exist (144
+channels above the water level) and wet reaches exist (101 below), and that
 channel heights span the water level; that riverCount=0 gives no channels,
-riverCount=1 gives 1405, riverCount=16 gives 13291, and that the network is
+riverCount=1 gives 2, riverCount=16 gives 624, and that the network is
 a monotone superset in river count (rc=4 ⊆ rc=16); that erosion=0 leaves the
-pristine land mask (85022) while erosion=0.30 lowers it (84670, monotone in
+pristine land mask (85022) while erosion=0.30 lowers it (84575, monotone in
 erosion), that the channel set is invariant to erosion, that erosion only
 lowers the surface (no cell rises), and that erosion carves every channel
 cell (no channel left pristine — the in-place 3×3 box blur smears the carve
 beyond the channel cells in the sweep direction, so the invariant is
 "all channels carved", not "all carved cells within 1 of a channel"); that
 `setWorldMapParams` accepts riverCount=8/erosion=0.25, stores them in
-`world.worldMap`, and gives 7499 channels / 84556 land; that the parameters
+`world.worldMap`, and gives 341 channels / 84442 land; that the parameters
 and the channels survive a reload; that the channel network renders (river
 pixels > 0, counted by the `g > r && b > r && r > 140` classifier — no land
 band colour satisfies it, and sea is excluded by r<140); that the pill shows
@@ -1778,7 +1783,7 @@ button loads the selected tile and hides the overlay.
 `world-map-e2e.js` verifies the world map (fBm heightmap — the single
 source of every tile's water level): that `generateWorldMap` returns a
 512×512 fbm in [0,1] with an exact land pixel count (seed 1337, water 0.60,
-4 rivers, erosion 0.15 → 84813 land cells — the level crossing of the carved
+4 rivers, erosion 0.15 → 84778 land cells — the level crossing of the carved
 surface with radial falloff) and substantial land (30–70% of the map),
 cached by the full parameter set (same params → same object, different
 params → different object, defaults recompute); that
