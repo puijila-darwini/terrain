@@ -1114,7 +1114,18 @@ with no mouth restriction: more rivers means a lower threshold and a denser
 network reaching further upstream. The land restriction keeps the rivers in the
 highlands: they start in the middle of the map and terminate where they hit
 the shore, instead of forming across the surrounding sea (whose low-lying
-basin would otherwise accumulate flow and draw channels to the map edge). The
+basin would otherwise accumulate flow and draw channels to the map edge). A
+cleanup pass then prunes the raw network before it is carved: each 8-connected
+component is one river, and (1) short dead-end branches — a path from a
+branching node through exactly-one-child nodes to a leaf, shorter than 6 cells
+— are removed and merged into the main stem (iterated to a fixed point), and
+(2) rivers that run very close together are merged — a river is dropped when
+no tile it crosses already holds 2 kept rivers, or it is within 2 cells of an
+already-kept river, considering the rivers in descending order of their peak
+accumulated flow so the strongest survive. The pruned network is the one that
+is carved; the dropped cells' carve falls away and their tiles read as land
+again. Because pruning is a non-monotone display cleanup, the monotone-superset
+invariant holds on the raw (unpruned) channel set, not the pruned one. The
 channels are then carved into the surface: the carve depth is
 `erosion · (0.3 + 0.7 · sqrt(A/Amax))` — the main stem is deepest,
 tributaries shallower — smoothed with a 3×3 box blur (applied in place, so
@@ -1762,24 +1773,27 @@ recomputation run inside the page (Dijkstra minimax fill-to-spill with the
 boundary ring as sea at level 0, flat components resolved by BFS to the
 neighbour nearest the component's exit, the threshold derived from
 riverCount — `max(2, round(64 / riverCount))` — and the land restriction to
-above-water cells), that 4714 channels
-and 83247 land cells exist at the defaults (rc=1, er=0.15), that channels are
+above-water cells), that the raw (unpruned) channel set is byte-identical to
+an independent hydrology recomputation, that the pruned channel set is too
+(the page prunes its own channels with its own flow field), that 4161 channels
+and 83610 land cells exist at the defaults (rc=1, er=0.15), that channels are
 interior-only (no boundary cell is a channel), that every channel drains to
 the sea, that flow is non-increasing in filled height along every channel
-chain, that confluences exist (214 at defaults), that dry highland reaches
-exist (3948 channels above the water level) and wet reaches exist (766
+chain, that confluences exist (111 at defaults), that dry highland reaches
+exist (3565 channels above the water level) and wet reaches exist (596
 below), and that channel heights span the water level; that riverCount=0
-gives no channels, riverCount=1 gives 4714 channels, riverCount=16 gives
-52067 channels, and that the network is a monotone superset in river count
-(rc=1 ⊆ rc=16); that erosion=0 leaves the pristine land mask (85022) while
-erosion=0.30 lowers it (75622, monotone in erosion, both measured at rc=4),
+gives no channels, riverCount=1 gives 4161 channels, riverCount=16 gives
+37842 channels, and that the raw hydrology is a monotone superset in river
+count (rc=1 ⊆ rc=16); that erosion=0 leaves the pristine land mask (85022)
+while erosion=0.30 lowers it (79036, monotone in erosion, both measured at
+rc=4),
 that the channel set is invariant to erosion, that erosion only lowers the
 surface (no cell rises), and that erosion carves every channel cell (no
 channel left pristine — the in-place 3×3 box blur smears the carve beyond
 the channel cells in the sweep direction, so the invariant is "all channels
 carved", not "all carved cells within 1 of a channel"); that
 `setWorldMapParams` accepts riverCount=1/erosion=0.25, stores them in
-`world.worldMap`, and gives 4714 channels / 81778 land; that the parameters
+`world.worldMap`, and gives 4161 channels / 82367 land; that the parameters
 and the channels survive a reload; that the channel network renders (river
 pixels > 0, counted by the `g > r && b > r && r > 140` classifier — no land
 band colour satisfies it, and sea is excluded by r<140); that the pill
@@ -1810,15 +1824,15 @@ button loads the selected tile and hides the overlay.
 `world-map-e2e.js` verifies the world map (fBm heightmap — the single
 source of every tile's water level): that `generateWorldMap` returns a
 512×512 fbm in [0,1] with an exact land pixel count (seed 1337, water 0.60,
-1 river, erosion 0.15 → 83247 land cells — the level crossing of the carved
+1 river, erosion 0.15 → 83610 land cells — the level crossing of the carved
 surface with radial falloff) and substantial land (30–70% of the map),
 cached by the full parameter set (same params → same object, different
 params → different object, defaults recompute); that
 `tileWorldWaterLevel` classifies the tile's 16×16 patch into three classes —
 corner (0,0) ocean (0.65), center (15,15) land (0.25), left-edge (0,15) sea
 (0.65) — with exactly two water levels present, the exact 3-class
-distribution at the defaults (658 ocean / 366 coastal+inland), and land
-(coastal+inland) tiles a substantial fraction of the island (366 at defaults);
+distribution at the defaults (657 ocean / 367 coastal+inland), and land
+(coastal+inland) tiles a substantial fraction of the island (367 at defaults);
 that the rendered mini map (520×520, world view open) has sea corners
 (17,44,69) with sea and land both dominant, the river channel network drawn
 (rivers present) and the pill reading the river count ("1 river" at defaults);

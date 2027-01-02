@@ -6530,6 +6530,16 @@ const WORLD_MAP_RIVER_COUNT = 1;
 // depth at the main stem, in normalised height units (0 = untouched, 0.5 =
 // the deepest possible valleys).
 const WORLD_MAP_EROSION = 0.15;
+// Post-pruning of the world map's river network: each tile holds at most this
+// many rivers, and rivers that run within this many cells of each other are
+// merged into one (the stronger river keeps). Keeps the network readable at
+// the default density instead of a tangle of near-parallel channels.
+const WORLD_MAP_MAX_RIVERS_PER_TILE = 2;
+const WORLD_MAP_CLOSE_DIST = 2;
+// A dead-end branch (a tributary stub) shorter than this many cells is
+// pruned and merged into its main stem; a straight river with no confluences
+// and shorter than this is dropped as noise.
+const WORLD_MAP_MAX_BRANCH_LEN = 6;
 
 let worldMapData = null; // cached { key, seed, scale, octaves, persistence, lacunarity, water, riverCount, erosion, fbmH, land, channels }
 // World map parameters: the persisted world.worldMap, with defaults filled
@@ -6580,6 +6590,173 @@ function generateWorldMap(params){
   const { fbmH: H, land, channels } = computeWorldRivers(fbmH, R, riverCount, erosion, params.water);
   worldMapData = { key, seed: params.seed, scale: params.scale, octaves: params.octaves, persistence: params.persistence, lacunarity: params.lacunarity, water: params.water, riverCount, erosion, fbmH: H, land, channels };
   return worldMapData;
+}
+
+// Prune the world map's river network: (1) prune short dead-end branches,
+// merging tributary stubs into their main stem; (2) merge rivers that run
+// very close together into one, and cap the number of rivers crossing any
+// single tile. The channel set is a forest of 8-adjacent components, each
+// component being one river (its main stem plus tributaries), and a flow
+// tree: every cell drains to its downstream neighbour (lo), so the upstream
+// children of a cell are the cells that flow into it. A dead-end branch is a
+// path from a branching node (two or more children) to a leaf (no children)
+// through non-branching nodes only; branches shorter than
+// WORLD_MAP_MAX_BRANCH_LEN are pruned (merged into the main stem). Rivers are
+// then considered in descending order of their peak accumulated flow, so the
+// strongest rivers survive and a river is dropped when (a) no tile it crosses
+// already holds WORLD_MAP_MAX_RIVERS_PER_TILE kept rivers, and (b) it is not
+// within WORLD_MAP_CLOSE_DIST cells of an already-kept river. Mutates
+// channels in place; the dropped cells' carve falls away and their tiles read
+// as land again (the land mask follows the carved height downstream).
+function pruneWorldRivers(channels, lo, A, R, branchLen){
+  const N = R * R;
+  const pw = R / WORLD_N; // cells per tile (16)
+  const isCh = i => channels[i] === 1;
+  const dx = [1, -1, 0, 0, 1, 1, -1, -1];
+  const dy = [0, 0, 1, -1, 1, -1, 1, -1];
+  // Pass 1: prune short dead-end branches. children[i] = the upstream channel
+  // cells that flow into i. A dead-end branch from a branching node v via
+  // child c walks up through nodes with exactly one child until it reaches a
+  // leaf; it is pruned when its length is below branchLen. Iterating to a
+  // fixed point catches branches exposed by earlier prunes.
+  branchLen = branchLen === undefined ? WORLD_MAP_MAX_BRANCH_LEN : branchLen;
+  for (let pass = 0; pass < 64; pass++){
+    const children = new Array(N);
+    for (let i = 0; i < N; i++) children[i] = null;
+    for (let i = 0; i < N; i++){
+      if (!isCh(i)) continue;
+      const p = lo[i];
+      if (p >= 0 && isCh(p)) (children[p] = children[p] || []).push(i);
+    }
+    let changed = false;
+    for (let v = 0; v < N; v++){
+      if (!isCh(v)) continue;
+      const cs = children[v];
+      if (!cs || cs.length < 2) continue; // only branching nodes
+      for (const c of cs){
+        const path = [c];
+        let cur = c;
+        while (children[cur] && children[cur].length === 1){
+          cur = children[cur][0];
+          path.push(cur);
+        }
+        if (!children[cur]){ // reached a leaf: a dead-end branch
+          if (path.length < branchLen){
+            for (const i of path) channels[i] = 0;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!changed) break;
+  }
+  // 8-adjacent connected components; each is one river
+  const comp = new Int32Array(N).fill(-1);
+  const compCells = [];
+  let ci = -1;
+  for (let i = 0; i < N; i++){
+    if (!isCh(i) || comp[i] !== -1) continue;
+    ci++;
+    const q = [i]; comp[i] = ci; compCells.push([]);
+    let qh = 0;
+    while (qh < q.length){
+      const c = q[qh++]; compCells[ci].push(c);
+      const x = c % R, y = Math.floor(c / R);
+      for (let k = 0; k < 8; k++){
+        const nx = x + dx[k], ny = y + dy[k];
+        if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+        const ni = ny * R + nx;
+        if (isCh(ni) && comp[ni] === -1){ comp[ni] = ci; q.push(ni); }
+      }
+    }
+  }
+  let nComp = ci + 1;
+  // Pass 2: drop rivers shorter than the branch threshold. After pass 1 every
+  // component with a confluence keeps at least one branch of length
+  // branchLen, so the only short survivors are straight rivers with no
+  // confluences — stubs, dropped entirely (their carve falls away).
+  if (nComp > 1){
+    for (let c = 0; c < nComp; c++){
+      if (compCells[c].length >= branchLen) continue;
+      for (const i of compCells[c]) channels[i] = 0;
+    }
+    // re-run the component pass so the per-tile cap is computed over the
+    // surviving set
+    comp.fill(-1);
+    compCells.length = 0;
+    ci = -1;
+    for (let i = 0; i < N; i++){
+      if (!isCh(i) || comp[i] !== -1) continue;
+      ci++;
+      const q = [i]; comp[i] = ci; compCells.push([]);
+      let qh = 0;
+      while (qh < q.length){
+        const c = q[qh++]; compCells[ci].push(c);
+        const x = c % R, y = Math.floor(c / R);
+        for (let k = 0; k < 8; k++){
+          const nx = x + dx[k], ny = y + dy[k];
+          if (nx < 0 || nx >= R || ny < 0 || ny >= R) continue;
+          const ni = ny * R + nx;
+          if (isCh(ni) && comp[ni] === -1){ comp[ni] = ci; q.push(ni); }
+        }
+      }
+    }
+    nComp = ci + 1;
+  }
+  if (nComp <= WORLD_MAP_MAX_RIVERS_PER_TILE) return;
+  // peak flow per component — the river that carries the most water keeps it
+  const strength = new Float64Array(nComp);
+  for (let c = 0; c < nComp; c++){
+    let m = 0;
+    for (const i of compCells[c]) if (A[i] > m) m = A[i];
+    strength[c] = m;
+  }
+  // the tiles each component crosses
+  const compTiles = new Array(nComp);
+  for (let c = 0; c < nComp; c++){
+    const s = new Set();
+    for (const i of compCells[c]){
+      const x = i % R, y = Math.floor(i / R);
+      s.add(Math.floor(y / pw) * WORLD_N + Math.floor(x / pw));
+    }
+    compTiles[c] = s;
+  }
+  // keep the strongest rivers first, subject to both constraints
+  const kept = new Uint8Array(nComp);
+  const tileCount = new Int32Array(WORLD_N * WORLD_N);
+  const order = Array.from({ length: nComp }, (_, i) => i);
+  order.sort((a, b) => strength[b] - strength[a]);
+  for (const c of order){
+    // (b) not within CLOSE_DIST cells of an already-kept river
+    let closeToKept = false;
+    for (const i of compCells[c]){
+      const x = i % R, y = Math.floor(i / R);
+      for (let oy = -WORLD_MAP_CLOSE_DIST; oy <= WORLD_MAP_CLOSE_DIST && !closeToKept; oy++){
+        const ny = y + oy;
+        if (ny < 0 || ny >= R) continue;
+        for (let ox = -WORLD_MAP_CLOSE_DIST; ox <= WORLD_MAP_CLOSE_DIST && !closeToKept; ox++){
+          const nx = x + ox;
+          if (nx < 0 || nx >= R) continue;
+          const ni = ny * R + nx;
+          const oc = comp[ni];
+          if (oc !== -1 && oc !== c && kept[oc]) { closeToKept = true; break; }
+        }
+      }
+    }
+    if (closeToKept) continue;
+    // (a) no tile it crosses already holds MAX_RIVERS_PER_TILE kept rivers
+    let fits = true;
+    for (const t of compTiles[c]){
+      if (tileCount[t] >= WORLD_MAP_MAX_RIVERS_PER_TILE){ fits = false; break; }
+    }
+    if (!fits) continue;
+    kept[c] = 1;
+    for (const t of compTiles[c]) tileCount[t]++;
+  }
+  // merge away the unkept rivers
+  for (let c = 0; c < nComp; c++){
+    if (!kept[c]) for (const i of compCells[c]) channels[i] = 0;
+  }
 }
 
 // The world map river hydrology: a D8 flow simulation over the heightmap.
@@ -6787,14 +6964,18 @@ function computeWorldRivers(fbmH, R, riverCount, erosion, water){
   // flow downhill to the sea, forming confluences as tributaries merge.
   const threshold = riverCount <= 0 ? Infinity : Math.max(2, Math.round(64 / riverCount));
   const channels = new Uint8Array(N);
-  let Amax = 0;
   for (let i = 1; i < N - 1; i++){
     if (isBoundary(i)) continue;
     if (fbmH[i] > water && A[i] >= threshold && outlet[i] >= 0){
       channels[i] = 1;
-      if (A[i] > Amax) Amax = A[i];
     }
   }
+  // cleanup pass: merge rivers that run very close together into one and cap
+  // the number of rivers crossing any single tile
+  if (riverCount > 0) pruneWorldRivers(channels, lo, A, R);
+  // deepest carve follows the peak flow — recompute over the pruned set
+  let Amax = 0;
+  for (let i = 0; i < N; i++) if (channels[i] && A[i] > Amax) Amax = A[i];
   // carve depth per channel cell (main stem deepest), then a 3×3 box blur
   const carve = new Float32Array(N);
   if (Amax > 0 && erosion > 0){
