@@ -1108,8 +1108,8 @@ component has an exit, so the flow field is acyclic by construction and every
 cell drains to the sea. Flow is accumulated highest-first; a channel cell is
 an interior cell that is **land (above the water level on the pristine
 heightmap)** with at least the threshold of accumulated flow. The threshold
-comes from `riverCount` — `max(2, round(64 / riverCount))` (0 → no rivers, 1
-→ 64, 2 → 32, 4 → 16, 8 → 8, 16 → 4) — and the network spans **every basin**,
+comes from `riverCount` — `max(2, round(64 / riverCount))` (0 → no rivers,
+1 → 64, 0.5 → 128, 0.1 → 640) — and the network spans **every basin**,
 with no mouth restriction: more rivers means a lower threshold and a denser
 network reaching further upstream. The land restriction keeps the rivers in the
 highlands: they start in the middle of the map and terminate where they hit
@@ -1125,10 +1125,10 @@ and flow downhill to the sea; a channel reads as water where the bed falls
 below the water level and as a dry valley where the highland stays above it.
 The channel set depends only on the *uncarved* heightmap (invariant to
 erosion) and is a monotone superset in river count (more rivers ⇒ more cells
-above the threshold). The river controls — **river count** (0–16, default 4,
-a number input; higher = a denser network reaching further into the
-highlands) and **erosion** (0–0.5, default 0.15, a slider) — live in the
-world panel; both are applied on **regen**, not live.
+above the threshold). The river controls — **river count** (0–1, default 1,
+a number input; 1 = the full network, lower = a sparser network that reaches
+less far into the highlands, 0 = no rivers) and **erosion** (0–0.5, default 0.15, a
+slider) — live in the world panel; both are applied on **regen**, not live.
 
 **World map (fBm heightmap)**: the world view's side panel also carries a
 **world map** — a 512×512 heightmap of the *whole world*, rendered as a
@@ -1144,8 +1144,8 @@ map with sea on every map edge — the falloff shapes the relief, and the
 water level (`land = fbmH > water`) still sets the coastline: irregular,
 undulating, with real relief. All eight parameters — seed (0–999999), noise
 scale (2–256), octaves (1–8), persistence (0–1), lacunarity (1–4), water
-level (0–1), river count (0–16) and erosion (0–0.5) — default to
-`{1337, 100, 5, 0.5, 2, 0.60, 4, 0.15}`, are persisted in `world.worldMap`,
+level (0–1), river count (0–1) and erosion (0–0.5) — default to
+`{1337, 100, 5, 0.5, 2, 0.60, 1, 0.15}`, are persisted in `world.worldMap`,
 and are exposed in the world panel (seed, scale, octaves, persistence,
 lacunarity, water level, river count, erosion — scale and octaves are
 sliders, like the main map generation dialog) with a **regen** button —
@@ -1762,28 +1762,43 @@ recomputation run inside the page (Dijkstra minimax fill-to-spill with the
 boundary ring as sea at level 0, flat components resolved by BFS to the
 neighbour nearest the component's exit, the threshold derived from
 riverCount — `max(2, round(64 / riverCount))` — and the land restriction to
-above-water cells), that 12884 channels
-and 80538 land cells exist at the defaults (rc=4, er=0.15), that channels are
+above-water cells), that 4714 channels
+and 83247 land cells exist at the defaults (rc=1, er=0.15), that channels are
 interior-only (no boundary cell is a channel), that every channel drains to
 the sea, that flow is non-increasing in filled height along every channel
-chain, that confluences exist (891 at defaults), that dry highland reaches
-exist (9979 channels above the water level) and wet reaches exist (2905
+chain, that confluences exist (214 at defaults), that dry highland reaches
+exist (3948 channels above the water level) and wet reaches exist (766
 below), and that channel heights span the water level; that riverCount=0
 gives no channels, riverCount=1 gives 4714 channels, riverCount=16 gives
 52067 channels, and that the network is a monotone superset in river count
-(rc=4 ⊆ rc=16); that erosion=0 leaves the pristine land mask (85022) while
-erosion=0.30 lowers it (75622, monotone in erosion), that the channel set is
-invariant to erosion, that erosion only lowers the surface (no cell rises),
-and that erosion carves every channel cell (no channel left pristine — the
-in-place 3×3 box blur smears the carve beyond the channel cells in the sweep
-direction, so the invariant is "all channels carved", not "all carved cells
-within 1 of a channel"); that `setWorldMapParams` accepts riverCount=8/
-erosion=0.25, stores them in `world.worldMap`, and gives 28870 channels /
-68270 land; that the parameters and the channels survive a reload; that the
-channel network renders (river pixels > 0, counted by the `g > r && b > r &&
-r > 140` classifier — no land band colour satisfies it, and sea is excluded
-by r<140); that the pill shows the river count ("8 rivers"); and that
-riverCount=0 draws no channels and says "no rivers".
+(rc=1 ⊆ rc=16); that erosion=0 leaves the pristine land mask (85022) while
+erosion=0.30 lowers it (75622, monotone in erosion, both measured at rc=4),
+that the channel set is invariant to erosion, that erosion only lowers the
+surface (no cell rises), and that erosion carves every channel cell (no
+channel left pristine — the in-place 3×3 box blur smears the carve beyond
+the channel cells in the sweep direction, so the invariant is "all channels
+carved", not "all carved cells within 1 of a channel"); that
+`setWorldMapParams` accepts riverCount=1/erosion=0.25, stores them in
+`world.worldMap`, and gives 4714 channels / 81778 land; that the parameters
+and the channels survive a reload; that the channel network renders (river
+pixels > 0, counted by the `g > r && b > r && r > 140` classifier — no land
+band colour satisfies it, and sea is excluded by r<140); that the pill
+shows the river count ("1 river"); and that riverCount=0 draws no channels
+and says "no rivers".
+
+`world-river-local-e2e.js` verifies the translation of the world map's river
+network onto the local per-tile maps: that at least one tile carries world
+river segments, that the sea tile (0,0) has none, that at least one segment
+reaches a tile edge, and that every segment endpoint is a cell centre or on
+a tile edge (entry/exit locations are respected); that the local confluences
+(counted from the per-tile segment graph — cell-centre nodes with degree ≥ 3,
+summed over all tiles) match the world map's confluences exactly (8-adjacent
+channel cells with degree ≥ 3), and that every local confluence sits at a
+cell centre; that `riverWidth` controls the carved extent (width 2 carves
+the tile, width 8 carves strictly more than width 2); and that `riverCount=0`
+falls back to the manual river (rc=0 + a position produces the same base as
+the manual river alone, while rc=1 + a position differs — the world river
+takes precedence).
 
 `world-view-e2e.js` verifies the flat 2D world view itself: the overlay is
 visible with 1024 canvases and a highlighted active tile, every canvas is
@@ -1795,26 +1810,26 @@ button loads the selected tile and hides the overlay.
 `world-map-e2e.js` verifies the world map (fBm heightmap — the single
 source of every tile's water level): that `generateWorldMap` returns a
 512×512 fbm in [0,1] with an exact land pixel count (seed 1337, water 0.60,
-4 rivers, erosion 0.15 → 80538 land cells — the level crossing of the carved
+1 river, erosion 0.15 → 83247 land cells — the level crossing of the carved
 surface with radial falloff) and substantial land (30–70% of the map),
 cached by the full parameter set (same params → same object, different
 params → different object, defaults recompute); that
 `tileWorldWaterLevel` classifies the tile's 16×16 patch into three classes —
 corner (0,0) ocean (0.65), center (15,15) land (0.25), left-edge (0,15) sea
 (0.65) — with exactly two water levels present, the exact 3-class
-distribution at the defaults (659 ocean / 365 coastal+inland), and land
-(coastal+inland) tiles a substantial fraction of the island (365 at defaults);
+distribution at the defaults (658 ocean / 366 coastal+inland), and land
+(coastal+inland) tiles a substantial fraction of the island (366 at defaults);
 that the rendered mini map (520×520, world view open) has sea corners
 (17,44,69) with sea and land both dominant, the river channel network drawn
-(rivers present) and the pill reading the river count ("4 rivers" at defaults);
+(rivers present) and the pill reading the river count ("1 river" at defaults);
 that `setWorldMapParams` rejects invalid values (null, non-object, missing
 field, out-of-range seed/scale/octaves/persistence/lacunarity/water/riverCount/erosion
 — `world.worldMap` untouched), rounds a fractional seed (0.5 → 1), accepts
 riverCount/erosion when in range, accepts a valid full param set (seed 4321)
 and recomputes every tile's water level to match the new map (0 mismatches,
-exact distribution 421 ocean / 603 coastal+inland), that the
+exact distribution 419 ocean / 605 coastal+inland), that the
 water-level param itself changes the classification (4321 @ 0.8 → center is
-ocean, 1005 ocean / 19 coastal+inland), and
+ocean, 1004 ocean / 20 coastal+inland), and
 that the full param set and per-tile water consistency persist across a reload
 (1024 tiles materialised).
 
